@@ -108,11 +108,27 @@ theorem pred0_post (args : List Val) (pc : SymBool) (rv : SymVal)
     | inl h0 =>
       rw [isLitU8_sound h0 env]; rw [← hMap]; dsimp only [Spec.botDispatchContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env statusE statusB, int_eval_var_u8_of_env roleE roleB,
         int_eval_var_u8_of_env kindE kindB, int_eval_var_u8_of_env callE callB]
-      have hS0 : ¬ (2 : Int) < Int.ofNat statusN := by subst hStatusNat; exact int_not_gt_of_le (Nat.zero_le 2); have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hKg : ¬ (2 : Int) < Int.ofNat kindN := int_not_gt_of_le hKindLe; have hCg : ¬ (2 : Int) < Int.ofNat callN := int_not_gt_of_le hCallLe; simp_all
+
+      refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun h => absurd h (int_ne_of_nat_ne hRoleNe), fun h => ?_⟩
+      cases h with
+      | inl h => exact absurd h (int_not_gt_of_le hRoleLe)
+      | inr h => cases h with
+        | inl h => subst hStatusNat; exact absurd h (int_not_gt_of_le (Nat.zero_le 2))
+        | inr h => cases h with
+          | inl h => exact absurd h (int_not_gt_of_le hKindLe)
+          | inr h => exact absurd h (int_not_gt_of_le hCallLe)
     | inr h64 =>
       rw [isLitU8_sound h64 env]; rw [← hMap]; dsimp only [Spec.botDispatchContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env statusE statusB, int_eval_var_u8_of_env roleE roleB,
         int_eval_var_u8_of_env kindE kindB, int_eval_var_u8_of_env callE callB]
-      have hS0 : ¬ (2 : Int) < Int.ofNat statusN := by subst hStatusNat; exact int_not_gt_of_le (Nat.zero_le 2); have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hKg : ¬ (2 : Int) < Int.ofNat kindN := int_not_gt_of_le hKindLe; have hCg : ¬ (2 : Int) < Int.ofNat callN := int_not_gt_of_le hCallLe; simp_all
+
+      refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun h => absurd h (int_ne_of_nat_ne hRoleNe), fun h => ?_⟩
+      cases h with
+      | inl h => exact absurd h (int_not_gt_of_le hRoleLe)
+      | inr h => cases h with
+        | inl h => subst hStatusNat; exact absurd h (int_not_gt_of_le (Nat.zero_le 2))
+        | inr h => cases h with
+          | inl h => exact absurd h (int_not_gt_of_le hKindLe)
+          | inr h => exact absurd h (int_not_gt_of_le hCallLe)
 theorem pred1_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_1 args) (hpc : pc.eval (envOfList args) = true) (hp : pred1 pc rv = true) :
     Spec.terminalRegistrationContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
@@ -124,7 +140,8 @@ theorem pred1_post (args : List Val) (pc : SymBool) (rv : SymVal)
   | inl hn =>
     let ⟨n, hr, hri, hc⟩ := closedNegativeU8_of_pred (env := env) hn; rw [hr]; rw [← hMap]; dsimp only [Spec.terminalRegistrationContract, Helpers.u8Val]; rw [hri]; exact ⟨fun _ => hc.1, fun _ => hc, fun _ => hc⟩
   | inr hp1 =>
-    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 3) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 2) hValid rfl; have hAnd2 := bool_and_left hp1; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd2) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right hp1) hpc roleE roleB (by decide); rw [isLitU8_sound hLit env]; rw [← hMap]; dsimp only [Spec.terminalRegistrationContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB]; have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; simp_all
+    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 3) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 2) hValid rfl; have hAnd2 := bool_and_left hp1; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd2) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right hp1) hpc roleE roleB (by decide); rw [isLitU8_sound hLit env]; rw [← hMap]; dsimp only [Spec.terminalRegistrationContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB];
+    refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun h => absurd h (int_ne_of_nat_ne hRoleNe), fun h => absurd h (int_not_gt_of_le hRoleLe)⟩
 theorem pred2_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_2 args) (hpc : pc.eval (envOfList args) = true) (hp : pred2 pc rv = true) :
     Spec.personalTerminalCmdContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
@@ -145,9 +162,23 @@ theorem pred2_post (args : List Val) (pc : SymBool) (rv : SymVal)
       | inr h => exact Or.inr (Or.inr (atomNeU8_of_hasAtom h hpc actE actB (by decide)))
     rw [bool_or_eq_true_iff] at hLit; cases hLit with
     | inl h0 =>
-      rw [isLitU8_sound h0 env]; rw [← hMap]; dsimp only [Spec.personalTerminalCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB]; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hAg : ¬ (2 : Int) < Int.ofNat actN := int_not_gt_of_le hActLe; simp_all
+      rw [isLitU8_sound h0 env]; rw [← hMap]; dsimp only [Spec.personalTerminalCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB];
+      refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun ⟨hBotF, hOwnF, hAct0⟩ => ?_, fun h => by cases h with | inl h => exact absurd h (int_not_gt_of_le hRoleLe) | inr h => exact absurd h (int_not_gt_of_le hActLe)⟩
+      dsimp only [env] at hBotF hOwnF
+      cases hAccess with
+      | inl hB => rw [hB] at hBotF; cases hBotF
+      | inr h2 => cases h2 with
+        | inl hO => rw [hO] at hOwnF; cases hOwnF
+        | inr hAN => exact absurd (Int.ofNat.inj hAct0) hAN
     | inr h65 =>
-      rw [isLitU8_sound h65 env]; rw [← hMap]; dsimp only [Spec.personalTerminalCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB]; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hAg : ¬ (2 : Int) < Int.ofNat actN := int_not_gt_of_le hActLe; simp_all
+      rw [isLitU8_sound h65 env]; rw [← hMap]; dsimp only [Spec.personalTerminalCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB];
+      refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun ⟨hBotF, hOwnF, hAct0⟩ => ?_, fun h => by cases h with | inl h => exact absurd h (int_not_gt_of_le hRoleLe) | inr h => exact absurd h (int_not_gt_of_le hActLe)⟩
+      dsimp only [env] at hBotF hOwnF
+      cases hAccess with
+      | inl hB => rw [hB] at hBotF; cases hBotF
+      | inr h2 => cases h2 with
+        | inl hO => rw [hO] at hOwnF; cases hOwnF
+        | inr hAN => exact absurd (Int.ofNat.inj hAct0) hAN
 theorem pred3_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_3 args) (hpc : pc.eval (envOfList args) = true) (hp : pred3 pc rv = true) :
     Spec.workerNodeCmdContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
@@ -161,9 +192,11 @@ theorem pred3_post (args : List Val) (pc : SymBool) (rv : SymVal)
   | inr hp3 =>
     let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 9) hValid rfl; let ⟨actN, actB, actE⟩ := env_u8_at (i := 14) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 4) hValid rfl; have hAnd3 := bool_and_left hp3; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd2) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right hAnd3) hpc roleE roleB (by decide); have hActLe := atomLeU8_of_hasAtom (bool_and_right hp3) hpc actE actB (by decide); rw [bool_or_eq_true_iff] at hLit; cases hLit with
     | inl h0 =>
-      rw [isLitU8_sound h0 env]; rw [← hMap]; dsimp only [Spec.workerNodeCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB]; have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hAg : ¬ (2 : Int) < Int.ofNat actN := int_not_gt_of_le hActLe; simp_all
+      rw [isLitU8_sound h0 env]; rw [← hMap]; dsimp only [Spec.workerNodeCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB];
+      refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun h => absurd h (int_ne_of_nat_ne hRoleNe), fun h => by cases h with | inl h => exact absurd h (int_not_gt_of_le hRoleLe) | inr h => exact absurd h (int_not_gt_of_le hActLe)⟩
     | inr h65 =>
-      rw [isLitU8_sound h65 env]; rw [← hMap]; dsimp only [Spec.workerNodeCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB]; have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hAg : ¬ (2 : Int) < Int.ofNat actN := int_not_gt_of_le hActLe; simp_all
+      rw [isLitU8_sound h65 env]; rw [← hMap]; dsimp only [Spec.workerNodeCmdContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB];
+      refine ⟨fun h => by dsimp only [env] at h; rw [hSame] at h; cases h, fun h => absurd h (int_ne_of_nat_ne hRoleNe), fun h => by cases h with | inl h => exact absurd h (int_not_gt_of_le hRoleLe) | inr h => exact absurd h (int_not_gt_of_le hActLe)⟩
 theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_4 args) (hpc : pc.eval (envOfList args) = true) (hp : pred4 pc rv = true) :
     Spec.hermesOpsLiaisonContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
@@ -221,7 +254,7 @@ theorem body_2_contract : BodyContractSatisfied Captured.program 2 Captured.body
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 2000000 in
 theorem body_3_contract : BodyContractSatisfied Captured.program 3 Captured.body_3 Spec.workerNodeCmdContract :=
-  bodyContract_of_checkLeaves rfl rfl rfl rfl pred3_post
+  bodyContract_of_checkLeavesSplitBool (idx := 5) rfl rfl rfl rfl rfl pred3_post
 theorem body_4_contract : BodyContractSatisfied Captured.program 4 Captured.body_4 Spec.hermesOpsLiaisonContract :=
   bodyContract_of_checkLeaves rfl rfl rfl rfl pred4_post
 theorem body_5_contract : BodyContractSatisfied Captured.program 5 Captured.body_5 Spec.searchBroadScanContract :=
