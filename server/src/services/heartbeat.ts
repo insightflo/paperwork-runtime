@@ -53,6 +53,7 @@ import { createHeartbeatAgentCancellation, publishHeartbeatRunStatus } from "./h
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec, AdapterSessionUpdate } from "../adapters/index.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
 import { executeHeartbeatAdapter } from "./heartbeat-execute-adapter.js";
+import { buildVisionDelegationBrief } from "./heartbeat-execution-prepare.js";
 import { loadHeartbeatAgentMemoryBrief } from "./heartbeat-agent-memory-context.js";
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
@@ -3809,17 +3810,17 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         instructionInjectionPlan = forceFullInstructionInjection(context, instructionInjectionPlan);
         refreshStepInputManifest(context, taskKey);
       }
+      const contextBudgetVisionBrief = effectiveAdapterType === "claude_local" ? buildVisionDelegationBrief({ visionCommand: typeof runtimeConfig.visionCommand === "string" ? runtimeConfig.visionCommand : "", visionModel: typeof runtimeConfig.visionModel === "string" ? runtimeConfig.visionModel : "" }) : "";
       let contextBudgetPreflight = await evaluateContextBudgetPreflight({
-        runtimeConfig: agent.runtimeConfig,
-        adapterType: effectiveAdapterType,
-        adapterConfig: runtimeConfig,
-        agent,
+        runtimeConfig: agent.runtimeConfig, adapterType: effectiveAdapterType,
+        adapterConfig: runtimeConfig, agent,
         runId: run.id,
         context,
         hasResumableSession,
         cwd: executionWorkspace.cwd,
-        authTokenPresent:
-          typeof parseObject(resolvedConfig.env).PAPERCLIP_API_KEY === "string" || Boolean(authToken),
+        agentMemoryBrief,
+        visionBrief: contextBudgetVisionBrief,
+        authTokenPresent: typeof parseObject(resolvedConfig.env).PAPERCLIP_API_KEY === "string" || Boolean(authToken),
       });
       if (contextBudgetPreflight.blocked && hasResumableSession) {
         const previousSessionId = runtimeForAdapter.sessionDisplayId ?? runtimeForAdapter.sessionId ?? null;
@@ -3858,16 +3859,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         instructionInjectionPlan = forceFullInstructionInjection(context, instructionInjectionPlan);
         refreshStepInputManifest(context, taskKey);
         contextBudgetPreflight = await evaluateContextBudgetPreflight({
-          runtimeConfig: agent.runtimeConfig,
-          adapterType: effectiveAdapterType,
-          adapterConfig: runtimeConfig,
-          agent,
+          runtimeConfig: agent.runtimeConfig, adapterType: effectiveAdapterType,
+          adapterConfig: runtimeConfig, agent,
           runId: run.id,
           context,
           hasResumableSession,
           cwd: executionWorkspace.cwd,
-          authTokenPresent:
-            typeof parseObject(resolvedConfig.env).PAPERCLIP_API_KEY === "string" || Boolean(authToken),
+          agentMemoryBrief,
+          visionBrief: contextBudgetVisionBrief,
+          authTokenPresent: typeof parseObject(resolvedConfig.env).PAPERCLIP_API_KEY === "string" || Boolean(authToken),
         });
       }
       if (contextBudgetPreflight.blocked) {
@@ -3941,16 +3941,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           instructionInjectionPlan = forceFullInstructionInjection(context, instructionInjectionPlan);
           refreshStepInputManifest(context, taskKey);
           contextBudgetPreflight = await evaluateContextBudgetPreflight({
-            runtimeConfig: agent.runtimeConfig,
-            adapterType: effectiveAdapterType,
-            adapterConfig: runtimeConfig,
-            agent,
+            runtimeConfig: agent.runtimeConfig, adapterType: effectiveAdapterType,
+            adapterConfig: runtimeConfig, agent,
             runId: run.id,
             context,
             hasResumableSession,
             cwd: executionWorkspace.cwd,
-            authTokenPresent:
-              typeof parseObject(resolvedConfig.env).PAPERCLIP_API_KEY === "string" || Boolean(authToken),
+            agentMemoryBrief,
+            visionBrief: contextBudgetVisionBrief,
+            authTokenPresent: typeof parseObject(resolvedConfig.env).PAPERCLIP_API_KEY === "string" || Boolean(authToken),
           });
           if (contextBudgetPreflight.blocked) {
             refreshStepInputManifest(context, taskKey);
@@ -4090,7 +4089,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             executeHeartbeatAdapter({
               adapter, adapterType: effectiveAdapterType, runId: run.id,
               agent: { ...agent, adapterConfig: runtimeConfig }, runtime: runtimeForAdapter,
-              config: runtimeConfig, context, agentMemoryBrief, onLog, onActivity, onMeta: onAdapterMeta,
+              config: runtimeConfig, context, agentMemoryBrief, excludedContextSectionIds: contextBudgetPreflight.excludedSectionIds, onLog, onActivity, onMeta: onAdapterMeta,
               onSessionUpdate: onAdapterSessionUpdate, sessionCodec, authToken: authToken ?? undefined,
               onSpawn: async (meta) => { adapterProcessStarted = true; await persistRunProcessMetadata(run.id, meta); },
             })));

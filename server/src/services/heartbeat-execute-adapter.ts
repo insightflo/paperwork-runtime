@@ -47,6 +47,7 @@ export interface ExecuteHeartbeatAdapterInput {
   config: Record<string, unknown>;
   context: Record<string, unknown>;
   agentMemoryBrief?: string | null;
+  excludedContextSectionIds?: string[];
   onLog: (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
   onActivity?: (signal?: string) => void | Promise<void>;
   onMeta?: (meta: AdapterInvocationMeta) => Promise<void>;
@@ -184,7 +185,8 @@ export async function executeHeartbeatAdapter(input: ExecuteHeartbeatAdapterInpu
 
   try {
     const prepInput = {
-      adapterType, runId, agent, config, context, agentMemoryBrief: input.agentMemoryBrief, authToken, sessionCodec,
+      adapterType, runId, agent, config, context, agentMemoryBrief: input.agentMemoryBrief,
+      excludedContextSectionIds: input.excludedContextSectionIds, authToken, sessionCodec,
       skillsDir: skills.skillsDir, desiredSkills: skills.desiredSkills, guardPolicy, onLog,
     };
     const prepared = await prepareHeartbeatAdapterExecution({ ...prepInput, runtime });

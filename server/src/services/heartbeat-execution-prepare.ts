@@ -31,6 +31,7 @@ export interface PrepareHeartbeatAdapterExecutionInput {
   config: Record<string, unknown>;
   context: Record<string, unknown>;
   agentMemoryBrief?: string | null;
+  excludedContextSectionIds?: string[];
   authToken?: string;
   sessionCodec?: AdapterSessionCodec | null;
   resumeSessionIdOverride?: string | null;
@@ -199,14 +200,18 @@ export async function prepareHeartbeatAdapterExecution(
         })
       : "";
   const systemPrompt = instructionsContent ? renderTemplate(instructionsContent, templateData) : undefined;
-  const prompt = joinPromptSections([renderedBootstrapPrompt, runtimeBrief, visionBrief, input.agentMemoryBrief, renderedHeartbeatPrompt]);
+  const excluded = new Set(input.excludedContextSectionIds ?? []);
+  const effectiveBootstrapPrompt = excluded.has("bootstrap_prompt") ? "" : renderedBootstrapPrompt;
+  const effectiveVisionBrief = excluded.has("vision_delegation_brief") ? "" : visionBrief;
+  const effectiveAgentMemoryBrief = excluded.has("agent_memory") ? "" : input.agentMemoryBrief;
+  const prompt = joinPromptSections([effectiveBootstrapPrompt, runtimeBrief, effectiveVisionBrief, effectiveAgentMemoryBrief, renderedHeartbeatPrompt]);
   const promptMetrics: Record<string, number> = {
     promptChars: prompt.length,
-    bootstrapPromptChars: renderedBootstrapPrompt.length,
+    bootstrapPromptChars: effectiveBootstrapPrompt.length,
     sessionHandoffChars: runtimeBrief.length,
     heartbeatPromptChars: renderedHeartbeatPrompt.length,
     ...(systemPrompt !== undefined ? { systemPromptChars: systemPrompt.length } : {}),
-    ...(visionBrief ? { visionDelegationPromptChars: visionBrief.length } : {}),
+    ...(effectiveVisionBrief ? { visionDelegationPromptChars: effectiveVisionBrief.length } : {}),
   };
 
   const guardPolicy = input.guardPolicy ?? resolvePreparedAdapterGuardPolicy({ adapterType, config });
