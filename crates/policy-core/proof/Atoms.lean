@@ -4,13 +4,16 @@ public import Init.Data.Nat.Basic
 public import Init.Data.BitVec.BasicAux
 public import Spec
 public import Anneal.InitLemmas
+public import Anneal.MirWp
 public import Anneal.MirSymExec
+public import Anneal.MirSymExecCall
 public import Anneal.MirSymExec.SymTree
 public import Anneal.PureLift.BvLin
 public import Helpers
 @[expose] public section
 namespace Atoms
-open Trusted.MirAst Trusted.MirSemantics Anneal.MirSymExec Anneal.MirSymExec.SymTree Anneal.PureLift.BvLin
+open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp Anneal.MirTotal
+open Anneal.MirSymExec Anneal.MirSymExecCall Anneal.MirSymExec.SymTree Anneal.PureLift.BvLin
 open Helpers Anneal.InitLemmas
 def hasAtom (pc : SymBool) (atom : SymBool → Bool) : Bool :=
   atom pc || match pc with
@@ -58,28 +61,28 @@ def atomEqU8 (idx k : Nat) : SymBool → Bool | .cmp .eq (.var i .i8 false) (.li
 def atomNeU8 (idx k : Nat) : SymBool → Bool | .cmp .ne (.var i .i8 false) (.lit ⟨.i8, false, bits⟩) => decide (i = idx) && decide (bits.toNat = k) | .not (.cmp .eq (.var i .i8 false) (.lit ⟨.i8, false, bits⟩)) => decide (i = idx) && decide (bits.toNat = k) | _ => false
 def atomLeU8 (idx k : Nat) : SymBool → Bool | .cmp .le (.var i .i8 false) (.lit ⟨.i8, false, bits⟩) => decide (i = idx) && decide (bits.toNat = k) | .not (.cmp .gt (.var i .i8 false) (.lit ⟨.i8, false, bits⟩)) => decide (i = idx) && decide (bits.toNat = k) | _ => false
 theorem bits_eq_ofNat_of_toNat {bits : BitVec 128} {k : Nat} (h : bits.toNat = k) : bits = BitVec.ofNat 128 k := by rw [← h, bv_ofNat_toNat bits]
-theorem eval_cmp_eq_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .eq (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = (Int.ofNat n == Int.ofNat k) := by
+theorem eval_cmp_eq_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .eq (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = (Int.ofNat n == Int.ofNat k) := by
   dsimp only [SymBool.eval, SymScalar.eval]
   rw [hEnv]
-  dsimp only [u8Val]
+  dsimp only [Helpers.u8Val]
   rw [truncateBitsComp_u8_of_lt n hn, truncateBitsComp_u8_of_lt k hk, evalBinOpComp_eq, (evalBinOp_cmp_eq .i8 false (BitVec.ofNat 128 n) (BitVec.ofNat 128 k)).1, decodeScalar_u8 n hn, decodeScalar_u8 k hk]
-theorem eval_cmp_ne_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .ne (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = (Int.ofNat n != Int.ofNat k) := by
+theorem eval_cmp_ne_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .ne (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = (Int.ofNat n != Int.ofNat k) := by
   dsimp only [SymBool.eval, SymScalar.eval]
   rw [hEnv]
-  dsimp only [u8Val]
+  dsimp only [Helpers.u8Val]
   rw [truncateBitsComp_u8_of_lt n hn, truncateBitsComp_u8_of_lt k hk, evalBinOpComp_eq, (evalBinOp_cmp_eq .i8 false (BitVec.ofNat 128 n) (BitVec.ofNat 128 k)).2.1, decodeScalar_u8 n hn, decodeScalar_u8 k hk]
-theorem eval_cmp_le_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .le (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = decide (Int.ofNat n ≤ Int.ofNat k) := by
+theorem eval_cmp_le_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .le (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = decide (Int.ofNat n ≤ Int.ofNat k) := by
   dsimp only [SymBool.eval, SymScalar.eval]
   rw [hEnv]
-  dsimp only [u8Val]
+  dsimp only [Helpers.u8Val]
   rw [truncateBitsComp_u8_of_lt n hn, truncateBitsComp_u8_of_lt k hk, evalBinOpComp_eq, (evalBinOp_cmp_eq .i8 false (BitVec.ofNat 128 n) (BitVec.ofNat 128 k)).2.2.2.1, decodeScalar_u8 n hn, decodeScalar_u8 k hk]
-theorem eval_cmp_gt_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .gt (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = decide (Int.ofNat n > Int.ofNat k) := by
+theorem eval_cmp_gt_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : (SymBool.cmp .gt (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 k⟩)).eval env = decide (Int.ofNat n > Int.ofNat k) := by
   dsimp only [SymBool.eval, SymScalar.eval]
   rw [hEnv]
-  dsimp only [u8Val]
+  dsimp only [Helpers.u8Val]
   rw [truncateBitsComp_u8_of_lt n hn, truncateBitsComp_u8_of_lt k hk, evalBinOpComp_eq, (evalBinOp_cmp_eq .i8 false (BitVec.ofNat 128 n) (BitVec.ofNat 128 k)).2.2.2.2.1, decodeScalar_u8 n hn, decodeScalar_u8 k hk]
 theorem eval_not_sym (env : SymEnv) (b : SymBool) : (SymBool.not b).eval env = !(b.eval env) := rfl
-theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomEqU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n = k := by
+theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomEqU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n = k := by
   unfold atomEqU8 at ha; split at ha
   · rename_i i bits
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
@@ -96,7 +99,7 @@ theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     | true => exact Int.ofNat.inj (Anneal.MirSymExec.int_beq_iff_eq.mp hq)
     | false => simp [bne] at he; exact Int.ofNat.inj he
   · cases ha
-theorem atomNeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomNeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≠ k := by
+theorem atomNeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomNeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≠ k := by
   unfold atomNeU8 at ha; split at ha
   · rename_i i bits
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
@@ -110,7 +113,7 @@ theorem atomNeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
     intro hnk; subst hnk; rw [eval_not_sym] at he; rw [eval_cmp_eq_u8 hEnv hn hn] at he; simp at he
   · cases ha
-theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomLeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≤ k := by
+theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomLeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≤ k := by
   unfold atomLeU8 at ha; split at ha
   · rename_i i bits
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
@@ -143,7 +146,7 @@ def isLitBool (rv : SymVal) (b : Bool) : Bool :=
   match rv with
   | .bool (.lit x) => decide (x = b)
   | _ => false
-theorem isClosedNegU8_sound {rv : SymVal} (h : isClosedNegU8 rv = true) (env : SymEnv) : ∃ n, 1 ≤ n ∧ n ≤ 31 ∧ rv.eval env = u8Val n := by
+theorem isClosedNegU8_sound {rv : SymVal} (h : isClosedNegU8 rv = true) (env : SymEnv) : ∃ n, 1 ≤ n ∧ n ≤ 31 ∧ rv.eval env = Helpers.u8Val n := by
   unfold isClosedNegU8 at h; split at h
   · rename_i bits
     have h1 : 1 ≤ bits.toNat := of_decide_eq_true (Anneal.InitLemmas.bool_and_left h)
@@ -161,10 +164,10 @@ theorem closedNegative_of_range {n : Nat} (h1 : 1 ≤ n) (h31 : n ≤ 31) : Spec
     exact (Nat.not_le_of_gt (by decide : 31 < 64)) h31
   · intro h; have hn : n = 65 := Int.ofNat.inj h; subst hn
     exact (Nat.not_le_of_gt (by decide : 31 < 65)) h31
-theorem isClosedNegU8_spec {rv : SymVal} {env : SymEnv} (h : isClosedNegU8 rv = true) : ∃ n, rv.eval env = u8Val n ∧ Spec.closedNegative (Int.ofNat n) := by
+theorem isClosedNegU8_spec {rv : SymVal} {env : SymEnv} (h : isClosedNegU8 rv = true) : ∃ n, rv.eval env = Helpers.u8Val n ∧ Spec.closedNegative (Int.ofNat n) := by
   let ⟨n,h1,h31,hv⟩ := isClosedNegU8_sound h env
   exact ⟨n,hv,closedNegative_of_range h1 h31⟩
-theorem isLitU8_sound {rv : SymVal} {k : Nat} (h : isLitU8 rv k = true) (env : SymEnv) : rv.eval env = u8Val k := by
+theorem isLitU8_sound {rv : SymVal} {k : Nat} (h : isLitU8 rv k = true) (env : SymEnv) : rv.eval env = Helpers.u8Val k := by
   unfold isLitU8 at h; split at h
   · rename_i bits
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_left h)
@@ -173,11 +176,11 @@ theorem isLitU8_sound {rv : SymVal} {k : Nat} (h : isLitU8 rv k = true) (env : S
     dsimp only [SymVal.eval, SymScalar.eval]
     rw [hb, truncateBitsComp_u8_of_lt k hk]; rfl
   · cases h
-theorem isVarU8_sound {rv : SymVal} {idx n : Nat} (h : isVarU8 rv idx = true) (env : SymEnv) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) : rv.eval env = u8Val n := by
+theorem isVarU8_sound {rv : SymVal} {idx n : Nat} (h : isVarU8 rv idx = true) (env : SymEnv) (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) : rv.eval env = Helpers.u8Val n := by
   unfold isVarU8 at h; split at h
   · rename_i i
     have hi : i = idx := of_decide_eq_true h; subst hi
-    dsimp only [SymVal.eval, SymScalar.eval]; rw [hEnv]; dsimp only [u8Val]; rw [truncateBitsComp_u8_of_lt n hn]
+    dsimp only [SymVal.eval, SymScalar.eval]; rw [hEnv]; dsimp only [Helpers.u8Val]; rw [truncateBitsComp_u8_of_lt n hn]
   · cases h
 theorem isLitBool_sound {rv : SymVal} {b : Bool} (h : isLitBool rv b = true) (env : SymEnv) : rv.eval env = Val.bool b := by
   unfold isLitBool at h; split at h
