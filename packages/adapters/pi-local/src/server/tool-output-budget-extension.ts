@@ -20,6 +20,7 @@ import {
   utf8Bytes,
 } from "./tool-output-budget-cap.js";
 import type { PiToolDefinition } from "./run-harness-extension.js";
+import { compactToolResultMessages } from "./tool-result-context-compactor.js";
 import { cleanupSpillDirectory, createToolOutputSpillStore, formatSpillMarker, validateSpillDirectory } from "./tool-output-spill-store.js";
 
 export {
@@ -93,6 +94,8 @@ type PiToolResultPatch = {
   details?: unknown;
 };
 type PiToolResultHandler = (event: PiToolResultEvent) => Promise<PiToolResultPatch | undefined>;
+type PiContextEvent = { messages?: unknown };
+type PiContextHandler = (event: PiContextEvent) => { messages: unknown[] } | undefined;
 
 export function resolvePiToolOutputDedupEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const raw = (env.PAPERWORK_PI_TOOL_OUTPUT_DEDUP ?? env.PAPERCLIP_PI_TOOL_OUTPUT_DEDUP)?.trim().toLowerCase();
@@ -241,6 +244,7 @@ export function budgetToolResultPayload(
 type PiExtensionApi = {
   on(eventName: "tool_call", handler: PiToolCallHandler): void;
   on(eventName: "tool_result", handler: PiToolResultHandler): void;
+  on(eventName: "context", handler: PiContextHandler): void;
   on(eventName: "session_shutdown", handler: () => void): void;
   registerTool?(definition: PiToolDefinition): void;
 };
@@ -253,7 +257,13 @@ export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
     return (await nestedCliGuard(event)) ?? (await oversightSleepGuard(event));
   });
   const spill = resolveSpillStore();
-  pi.on("tool_result", createPiToolOutputBudgetHandler(resolvePiToolOutputBudgets(), resolvePiToolOutputDedupEnabled(), spill?.store ?? null));
+  const budgets = resolvePiToolOutputBudgets();
+  pi.on("tool_result", createPiToolOutputBudgetHandler(budgets, resolvePiToolOutputDedupEnabled(), spill?.store ?? null));
+  pi.on("context", (event) => {
+    if (!Array.isArray(event.messages)) return undefined;
+    const compacted = compactToolResultMessages(event.messages);
+    return compacted.compactedCount > 0 ? { messages: compacted.messages } : undefined;
+  });
   if (!spill) return;
   if (typeof pi.registerTool === "function") {
     pi.registerTool({
@@ -265,7 +275,8 @@ export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
         properties: { id: { type: "string" }, offsetLine: { type: "integer", minimum: 1 }, limitLines: { type: "integer", minimum: 1 }, query: { type: "string" }, maxBytes: { type: "integer", minimum: 256, maximum: 16_384 } },
       },
       execute: async (_toolCallId, params) => {
-        const res = spill.store.readSpill(params as Parameters<SpillStore["readSpill"]>[0]);
+        const requestedMaxBytes = (params as { maxBytes?: number }).maxBytes;
+        const res = spill.store.readSpill({ ...(params as Parameters<SpillStore["readSpill"]>[0]), maxBytes: Math.min(requestedMaxBytes ?? budgets.textBytes, budgets.textBytes) });
         return { content: [{ type: "text", text: res.ok ? res.text : res.error }], isError: !res.ok };
       },
     });
