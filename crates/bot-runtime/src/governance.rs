@@ -1,5 +1,6 @@
 //! Fail-closed governance evaluator for Paperwork multi-company bots, terminals, and channel relays.
 
+use paperwork_policy_core as policy;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,16 +11,6 @@ pub enum BotKind {
     Company,
 }
 
-impl BotKind {
-    fn scope_rank(self) -> u8 {
-        match self {
-            BotKind::Personal => 0,
-            BotKind::Team => 1,
-            BotKind::Company => 2,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CallableBy {
@@ -27,16 +18,6 @@ pub enum CallableBy {
     SelfOnly,
     Team,
     Company,
-}
-
-impl CallableBy {
-    fn scope_rank(self) -> u8 {
-        match self {
-            CallableBy::SelfOnly => 0,
-            CallableBy::Team => 1,
-            CallableBy::Company => 2,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -264,24 +245,112 @@ fn is_blank(s: &str) -> bool {
     s.trim().is_empty()
 }
 
+fn actor_context_valid(actor: &ActorContext) -> bool {
+    !is_blank(&actor.company_id) && !is_blank(&actor.user_id)
+}
+
+fn bot_descriptor_valid(bot: &BotDescriptor) -> bool {
+    !is_blank(&bot.bot_id) && !is_blank(&bot.company_id) && !is_blank(&bot.owner_user_id)
+}
+
 fn validate_actor(actor: &ActorContext) -> Result<(), GovernanceDecision> {
-    if is_blank(&actor.company_id) || is_blank(&actor.user_id) {
-        return Err(GovernanceDecision::deny(
-            "invalid_actor_context",
-            "actor company_id and user_id must be non-empty",
-        ));
+    if actor_context_valid(actor) {
+        return Ok(());
     }
-    Ok(())
+    Err(GovernanceDecision::deny(
+        "invalid_actor_context",
+        "actor company_id and user_id must be non-empty",
+    ))
 }
 
 fn validate_bot(bot: &BotDescriptor) -> Result<(), GovernanceDecision> {
-    if is_blank(&bot.bot_id) || is_blank(&bot.company_id) || is_blank(&bot.owner_user_id) {
-        return Err(GovernanceDecision::deny(
-            "invalid_bot_descriptor",
-            "bot_id, company_id, and owner_user_id must be non-empty",
-        ));
+    if bot_descriptor_valid(bot) {
+        return Ok(());
     }
-    Ok(())
+    Err(GovernanceDecision::deny(
+        "invalid_bot_descriptor",
+        "bot_id, company_id, and owner_user_id must be non-empty",
+    ))
+}
+
+fn nonblank(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| !is_blank(v))
+}
+
+fn same_nonblank_team(left: Option<&str>, right: Option<&str>) -> bool {
+    nonblank(left)
+        .zip(nonblank(right))
+        .is_some_and(|(left, right)| left == right)
+}
+
+fn deny_parts(code: u8) -> (&'static str, &'static str) {
+    match code {
+        policy::DENY_INVALID_ACTOR_CONTEXT => ("invalid_actor_context", "actor company_id and user_id must be non-empty"),
+        policy::DENY_INVALID_BOT_DESCRIPTOR => ("invalid_bot_descriptor", "bot_id, company_id, and owner_user_id must be non-empty"),
+        policy::DENY_INVALID_ACTOR_ROLE => ("invalid_actor_role", "actor role is outside the supported wire enum"),
+        policy::DENY_INVALID_BOT_STATUS => ("invalid_bot_status", "bot status is outside the supported wire enum"),
+        policy::DENY_INVALID_TERMINAL_ACTION => ("invalid_terminal_action", "terminal action is outside the supported wire enum"),
+        policy::DENY_DISPATCH_COMPANY_MISMATCH => ("company_mismatch", "actor and bot belong to different companies"),
+        policy::DENY_BOT_REVOKED => ("bot_revoked", "revoked bots cannot be dispatched"),
+        policy::DENY_BOT_PAUSED => ("bot_paused", "paused bots cannot be dispatched"),
+        policy::DENY_DISPATCH_VIEWER_FORBIDDEN => ("viewer_forbidden", "viewer role is not permitted to invoke bots"),
+        policy::DENY_NOT_BOT_OWNER => ("not_bot_owner", "personal or self-only bots can only be invoked by their owner"),
+        policy::DENY_DISPATCH_TEAM_MISMATCH => ("team_mismatch", "actor is not a member of the bot's team"),
+        policy::DENY_INVALID_SCOPE_RANK => ("invalid_scope_rank", "unrecognized bot scope configuration"),
+        policy::DENY_INVALID_TARGET_COMPANY => ("invalid_target_company", "target_company_id must be non-empty"),
+        policy::DENY_REGISTRATION_COMPANY_MISMATCH => ("company_mismatch", "cannot register a terminal in another company"),
+        policy::DENY_VIEWER_CANNOT_REGISTER_TERMINAL => ("viewer_cannot_register_terminal", "viewer role is blocked from registering terminals"),
+        policy::DENY_REGISTRATION_TEAM_MISMATCH => ("team_mismatch", "member can only register a terminal for their own team"),
+        policy::DENY_INVALID_TERMINAL_COMPANY => ("invalid_terminal_context", "terminal company_id must be non-empty"),
+        policy::DENY_INVALID_TERMINAL_OWNER => ("invalid_terminal_context", "personal_terminal requires a non-empty terminal_owner_user_id"),
+        policy::DENY_INVALID_TERMINAL_SCOPE => ("invalid_terminal_scope", "worker_node requires a non-empty terminal_team_id"),
+        policy::DENY_EMPTY_COMMAND => ("empty_command", "terminal command must be non-empty"),
+        policy::DENY_TERMINAL_COMPANY_MISMATCH => ("company_mismatch", "actor and terminal belong to different companies"),
+        policy::DENY_BOT_ACTOR_COMPANY_MISMATCH => ("company_mismatch", "bot actor and terminal belong to different companies"),
+        policy::DENY_INVALID_BOT_SCOPE => ("invalid_bot_scope", "bot actor is missing required owner_user_id or team_id for its kind"),
+        policy::DENY_TERMINAL_INACTIVE => ("terminal_inactive", "cannot execute commands on an inactive or revoked terminal"),
+        policy::DENY_PERSONAL_TERMINAL_BOT_ACCESS => ("personal_terminal_access_denied", "only the terminal owner's personal bot with explicit_owner_context may access a personal terminal"),
+        policy::DENY_TERMINAL_VIEWER_FORBIDDEN => ("viewer_forbidden", "viewer role cannot execute terminal commands"),
+        policy::DENY_PERSONAL_TERMINAL_EXEC => ("personal_terminal_exec_denied", "admin/owner may only stop or revoke another user's personal terminal, never exec"),
+        policy::DENY_PERSONAL_TERMINAL_ACTOR_ACCESS => ("personal_terminal_access_denied", "actor cannot access another user's personal terminal"),
+        policy::DENY_WORKER_NODE_VIEWER => ("worker_node_viewer_denied", "viewer role is denied access to worker node terminals"),
+        policy::DENY_WORKER_NODE_BOT_ACCESS => ("worker_node_access_denied", "bot actor is not an approved team/company bot for this worker node"),
+        policy::DENY_WORKER_NODE_ACTOR_ACCESS => ("worker_node_access_denied", "actor does not match worker node team"),
+        _ => ("invalid_policy_verdict", "unrecognized policy verdict"),
+    }
+}
+
+fn decision_from_code(code: u8, allow_reason: &'static str, allow_message: &'static str) -> GovernanceDecision {
+    match code {
+        policy::DECISION_ALLOW => GovernanceDecision::allow(allow_reason, allow_message),
+        policy::REQUIRE_APPROVAL_BOT_DISPATCH => GovernanceDecision::require_approval(
+            "bot_approval_required",
+            "bot requires explicit approval before dispatch",
+        ),
+        policy::REQUIRE_APPROVAL_TERMINAL_COMMAND => GovernanceDecision::require_approval(
+            "terminal_command_approval_required",
+            "terminal command requires approval before execution",
+        ),
+        _ => {
+            let (reason_code, message) = deny_parts(code);
+            GovernanceDecision::deny(reason_code, message)
+        }
+    }
+}
+
+fn eval_bot_access_code(actor: &ActorContext, bot: &BotDescriptor, requires_approval: bool) -> u8 {
+    policy::eval_bot_dispatch_code(
+        actor_context_valid(actor),
+        bot_descriptor_valid(bot),
+        actor.company_id == bot.company_id,
+        bot.status as u8,
+        actor.role as u8,
+        bot.kind as u8,
+        bot.callable_by as u8,
+        actor.user_id == bot.owner_user_id,
+        same_nonblank_team(bot.team_id.as_deref(), actor.team_id.as_deref()),
+        requires_approval,
+    )
 }
 
 /// Core fail-closed eligibility check shared by dispatch, capability scope, and channel invoke.
@@ -289,96 +358,20 @@ fn check_bot_base_access(
     actor: &ActorContext,
     bot: &BotDescriptor,
 ) -> Result<(), GovernanceDecision> {
-    validate_actor(actor)?;
-    validate_bot(bot)?;
-
-    if actor.company_id != bot.company_id {
-        return Err(GovernanceDecision::deny(
-            "company_mismatch",
-            "actor and bot belong to different companies",
-        ));
+    let code = eval_bot_access_code(actor, bot, false);
+    if code == policy::DECISION_ALLOW {
+        return Ok(());
     }
-
-    match bot.status {
-        BotStatus::Revoked => {
-            return Err(GovernanceDecision::deny(
-                "bot_revoked",
-                "revoked bots cannot be dispatched",
-            ));
-        }
-        BotStatus::Paused => {
-            return Err(GovernanceDecision::deny(
-                "bot_paused",
-                "paused bots cannot be dispatched",
-            ));
-        }
-        BotStatus::Active => {}
-    }
-
-    if actor.role == ActorRole::Viewer {
-        return Err(GovernanceDecision::deny(
-            "viewer_forbidden",
-            "viewer role is not permitted to invoke bots",
-        ));
-    }
-
-    // Fail-closed effective reachability: bounded by the stricter of `bot.kind` and `bot.callable_by`.
-    let effective_rank = bot.kind.scope_rank().min(bot.callable_by.scope_rank());
-
-    match effective_rank {
-        0 => {
-            // Self-only / Personal bot: only the owning user may invoke it.
-            if actor.user_id != bot.owner_user_id {
-                return Err(GovernanceDecision::deny(
-                    "not_bot_owner",
-                    "personal or self-only bots can only be invoked by their owner",
-                ));
-            }
-        }
-        1 => {
-            // Team-scoped bot: owner, privileged company admin/owner, or matching team member.
-            let same_team = bot
-                .team_id
-                .as_deref()
-                .filter(|t| !is_blank(t))
-                .zip(actor.team_id.as_deref().filter(|t| !is_blank(t)))
-                .is_some_and(|(bt, at)| bt == at);
-
-            if actor.user_id != bot.owner_user_id && !actor.role.is_privileged() && !same_team {
-                return Err(GovernanceDecision::deny(
-                    "team_mismatch",
-                    "actor is not a member of the bot's team",
-                ));
-            }
-        }
-        2 => {
-            // Company-scoped bot: any non-viewer member of the same company (already checked).
-        }
-        _ => {
-            return Err(GovernanceDecision::deny(
-                "invalid_scope_rank",
-                "unrecognized bot scope configuration",
-            ));
-        }
-    }
-
-    Ok(())
+    Err(decision_from_code(code, "ok", "bot dispatch allowed"))
 }
 
 /// Evaluates whether `actor` may dispatch `bot`.
 pub fn evaluate_bot_dispatch(req: &BotDispatchRequest) -> GovernanceDecision {
-    if let Err(denial) = check_bot_base_access(&req.actor, &req.bot) {
-        return denial;
-    }
-
-    if req.bot.requires_approval {
-        return GovernanceDecision::require_approval(
-            "bot_approval_required",
-            "bot requires explicit approval before dispatch",
-        );
-    }
-
-    GovernanceDecision::allow("ok", "bot dispatch allowed")
+    decision_from_code(
+        eval_bot_access_code(&req.actor, &req.bot, req.bot.requires_approval),
+        "ok",
+        "bot dispatch allowed",
+    )
 }
 
 /// Evaluates whether `bot` dispatched by `actor` may access data at `requested_scope`.
@@ -439,37 +432,16 @@ pub fn evaluate_capability_data_scope(req: &CapabilityDataScopeRequest) -> Gover
 /// Evaluates whether `actor` may register a new terminal under `target_company_id`.
 /// Always blocks `Viewer` role and cross-company registrations.
 pub fn evaluate_terminal_registration(req: &TerminalRegistrationRequest) -> GovernanceDecision {
-    if let Err(denial) = validate_actor(&req.actor) {
-        return denial;
-    }
-    if is_blank(&req.target_company_id) {
-        return GovernanceDecision::deny(
-            "invalid_target_company",
-            "target_company_id must be non-empty",
-        );
-    }
-    if req.actor.company_id != req.target_company_id {
-        return GovernanceDecision::deny(
-            "company_mismatch",
-            "cannot register a terminal in another company",
-        );
-    }
-    if req.actor.role == ActorRole::Viewer {
-        return GovernanceDecision::deny(
-            "viewer_cannot_register_terminal",
-            "viewer role is blocked from registering terminals",
-        );
-    }
-    if let Some(target_team) = req.target_team_id.as_deref().filter(|t| !is_blank(t)) {
-        if !req.actor.role.is_privileged() && req.actor.team_id.as_deref() != Some(target_team) {
-            return GovernanceDecision::deny(
-                "team_mismatch",
-                "member can only register a terminal for their own team",
-            );
-        }
-    }
-
-    GovernanceDecision::allow(
+    let target_team = nonblank(req.target_team_id.as_deref());
+    decision_from_code(
+        policy::eval_terminal_registration_code(
+            actor_context_valid(&req.actor),
+            !is_blank(&req.target_company_id),
+            req.actor.company_id == req.target_company_id,
+            req.actor.role as u8,
+            target_team.is_some(),
+            req.actor.team_id.as_deref() == target_team,
+        ),
         "terminal_registration_allowed",
         "terminal registration allowed",
     )
@@ -487,171 +459,62 @@ pub fn evaluate_terminal_registration(req: &TerminalRegistrationRequest) -> Gove
 ///   - Bot actors: only approved `team` bot matching `terminal_team_id`, or approved `company` bot.
 ///   - Human actors: `owner` allowed; `admin | member` allowed when matching `terminal_team_id`.
 pub fn evaluate_terminal_command(req: &TerminalCommandRequest) -> GovernanceDecision {
-    if let Err(denial) = validate_actor(&req.actor) {
-        return denial;
-    }
-    if is_blank(&req.terminal_company_id) {
-        return GovernanceDecision::deny(
-            "invalid_terminal_context",
-            "terminal company_id must be non-empty",
-        );
-    }
-    match req.terminal_kind {
-        TerminalKind::PersonalTerminal => {
-            if is_blank(&req.terminal_owner_user_id) {
-                return GovernanceDecision::deny(
-                    "invalid_terminal_context",
-                    "personal_terminal requires a non-empty terminal_owner_user_id",
-                );
-            }
-        }
-        TerminalKind::WorkerNode => {
-            if req
-                .terminal_team_id
-                .as_deref()
-                .filter(|t| !is_blank(t))
-                .is_none()
-            {
-                return GovernanceDecision::deny(
-                    "invalid_terminal_scope",
-                    "worker_node requires a non-empty terminal_team_id",
-                );
-            }
-        }
-    }
-    if req.action == TerminalAction::Exec && is_blank(&req.command) {
-        return GovernanceDecision::deny("empty_command", "terminal command must be non-empty");
-    }
-    if req.actor.company_id != req.terminal_company_id {
-        return GovernanceDecision::deny(
-            "company_mismatch",
-            "actor and terminal belong to different companies",
-        );
-    }
-    if let Some(bot_actor) = &req.bot_actor {
-        if is_blank(&bot_actor.bot_company_id)
-            || bot_actor.bot_company_id != req.terminal_company_id
-        {
-            return GovernanceDecision::deny(
-                "company_mismatch",
-                "bot actor and terminal belong to different companies",
-            );
-        }
-        let valid_bot_scope = match bot_actor.bot_kind {
-            BotKind::Company => true,
-            BotKind::Personal => bot_actor
-                .bot_owner_user_id
-                .as_deref()
-                .is_some_and(|u| !is_blank(u)),
-            BotKind::Team => bot_actor
-                .bot_team_id
-                .as_deref()
-                .is_some_and(|t| !is_blank(t)),
-        };
-        if !valid_bot_scope {
-            return GovernanceDecision::deny(
-                "invalid_bot_scope",
-                "bot actor is missing required owner_user_id or team_id for its kind",
-            );
-        }
-    }
-    if !req.terminal_active {
-        return GovernanceDecision::deny(
-            "terminal_inactive",
-            "cannot execute commands on an inactive or revoked terminal",
-        );
-    }
-
-    match req.terminal_kind {
-        TerminalKind::PersonalTerminal => {
-            if let Some(bot_actor) = &req.bot_actor {
-                let allowed = bot_actor.bot_kind == BotKind::Personal
-                    && bot_actor.explicit_owner_context
-                    && bot_actor.bot_owner_user_id.as_deref()
-                        == Some(req.terminal_owner_user_id.as_str());
-                if !allowed {
-                    return GovernanceDecision::deny(
-                        "personal_terminal_access_denied",
-                        "only the terminal owner's personal bot with explicit_owner_context may access a personal terminal",
-                    );
-                }
-            } else if req.actor.user_id == req.terminal_owner_user_id {
-                if req.actor.role == ActorRole::Viewer {
-                    return GovernanceDecision::deny(
-                        "viewer_forbidden",
-                        "viewer role cannot execute terminal commands",
-                    );
-                }
-            } else if req.actor.role.is_privileged() {
-                match req.action {
-                    TerminalAction::Stop | TerminalAction::Revoke => {}
-                    TerminalAction::Exec => {
-                        return GovernanceDecision::deny(
-                            "personal_terminal_exec_denied",
-                            "admin/owner may only stop or revoke another user's personal terminal, never exec",
-                        );
-                    }
-                }
-            } else {
-                return GovernanceDecision::deny(
-                    "personal_terminal_access_denied",
-                    "actor cannot access another user's personal terminal",
-                );
-            }
-        }
-        TerminalKind::WorkerNode => {
-            if req.actor.role == ActorRole::Viewer {
-                return GovernanceDecision::deny(
-                    "worker_node_viewer_denied",
-                    "viewer role is denied access to worker node terminals",
-                );
-            }
-            if let Some(bot_actor) = &req.bot_actor {
-                let bot_same_team = bot_actor
-                    .bot_team_id
-                    .as_deref()
-                    .filter(|t| !is_blank(t))
-                    .zip(req.terminal_team_id.as_deref().filter(|t| !is_blank(t)))
-                    .is_some_and(|(bt, tt)| bt == tt);
-                let team_allowed =
-                    bot_actor.bot_kind == BotKind::Team && bot_actor.bot_approved && bot_same_team;
-                let company_allowed =
-                    bot_actor.bot_kind == BotKind::Company && bot_actor.bot_approved;
-                if !(team_allowed || company_allowed) {
-                    return GovernanceDecision::deny(
-                        "worker_node_access_denied",
-                        "bot actor is not an approved team/company bot for this worker node",
-                    );
-                }
-            } else {
-                let same_team = req
-                    .terminal_team_id
-                    .as_deref()
-                    .filter(|t| !is_blank(t))
-                    .zip(req.actor.team_id.as_deref().filter(|t| !is_blank(t)))
-                    .is_some_and(|(tt, at)| tt == at);
-
-                let allowed = req.actor.role == ActorRole::Owner
-                    || (matches!(req.actor.role, ActorRole::Admin | ActorRole::Member)
-                        && same_team);
-                if !allowed {
-                    return GovernanceDecision::deny(
-                        "worker_node_access_denied",
-                        "actor does not match worker node team",
-                    );
-                }
-            }
-        }
-    }
-
-    if req.dangerous || req.requires_approval {
-        return GovernanceDecision::require_approval(
-            "terminal_command_approval_required",
-            "terminal command requires approval before execution",
-        );
-    }
-
-    GovernanceDecision::allow("terminal_command_allowed", "terminal command allowed")
+    let bot_actor = req.bot_actor.as_ref();
+    let bot_kind = bot_actor.map_or(policy::BOT_KIND_PERSONAL, |bot| bot.bot_kind as u8);
+    let bot_actor_same_company = bot_actor.is_none_or(|bot| {
+        !is_blank(&bot.bot_company_id) && bot.bot_company_id == req.terminal_company_id
+    });
+    let bot_actor_scope_valid = bot_actor.is_none_or(|bot| match bot.bot_kind {
+        BotKind::Company => true,
+        BotKind::Personal => nonblank(bot.bot_owner_user_id.as_deref()).is_some(),
+        BotKind::Team => nonblank(bot.bot_team_id.as_deref()).is_some(),
+    });
+    let command_nonempty = !is_blank(&req.command);
+    let same_company = req.actor.company_id == req.terminal_company_id;
+    let approval_required = req.dangerous || req.requires_approval;
+    let code = match req.terminal_kind {
+        TerminalKind::PersonalTerminal => policy::eval_personal_terminal_cmd_code(
+            actor_context_valid(&req.actor),
+            !is_blank(&req.terminal_company_id),
+            !is_blank(&req.terminal_owner_user_id),
+            command_nonempty,
+            same_company,
+            bot_actor.is_some(),
+            bot_actor_same_company,
+            bot_actor_scope_valid,
+            req.terminal_active,
+            bot_kind,
+            bot_actor.is_some_and(|bot| {
+                bot.explicit_owner_context
+                    && bot.bot_owner_user_id.as_deref() == Some(req.terminal_owner_user_id.as_str())
+            }),
+            req.actor.user_id == req.terminal_owner_user_id,
+            req.actor.role as u8,
+            req.action as u8,
+            approval_required,
+        ),
+        TerminalKind::WorkerNode => policy::eval_worker_node_cmd_code(
+            actor_context_valid(&req.actor),
+            !is_blank(&req.terminal_company_id),
+            nonblank(req.terminal_team_id.as_deref()).is_some(),
+            command_nonempty,
+            same_company,
+            bot_actor.is_some(),
+            bot_actor_same_company,
+            bot_actor_scope_valid,
+            req.terminal_active,
+            req.actor.role as u8,
+            bot_kind,
+            bot_actor.is_some_and(|bot| bot.bot_approved),
+            bot_actor.is_some_and(|bot| {
+                same_nonblank_team(bot.bot_team_id.as_deref(), req.terminal_team_id.as_deref())
+            }),
+            same_nonblank_team(req.terminal_team_id.as_deref(), req.actor.team_id.as_deref()),
+            req.action as u8,
+            approval_required,
+        ),
+    };
+    decision_from_code(code, "terminal_command_allowed", "terminal command allowed")
 }
 
 /// Evaluates channel-originated bot invocations.
