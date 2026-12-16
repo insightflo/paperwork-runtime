@@ -233,7 +233,7 @@ theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     rw [eval_not_sym] at he; rw [eval_cmp_ne_u8 hEnv hn hk] at he
     cases hq : (Int.ofNat n == Int.ofNat k) with
     | true => exact Int.ofNat.inj (Anneal.MirSymExec.int_beq_iff_eq.mp hq)
-    | false => simp [bne, hq] at he
+    | false => simp [bne] at he; exact Int.ofNat.inj he
   · cases ha
 theorem atomNeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomNeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≠ k := by
   unfold atomNeU8 at ha; split at ha
@@ -267,7 +267,7 @@ theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     | false =>
       have hlt : k < n := Nat.lt_of_not_ge (of_decide_eq_false hle)
       have hgt : Int.ofNat n > Int.ofNat k := (Anneal.InitLemmas.int_ofNat_lt_iff k n).mpr hlt
-      simp [hgt] at he
+      simp at he; exact absurd hgt he
   · cases ha
 def isClosedNegU8 : SymVal → Bool | .scalar (.lit ⟨.i8, false, bits⟩) => decide (1 ≤ bits.toNat) && decide (bits.toNat ≤ 31) | _ => false
 def isLitU8 (rv : SymVal) (k : Nat) : Bool :=
