@@ -2,10 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import {
-  evaluateContextBudgetPreflight,
-  type ContextBudgetEstimate,
-} from "../services/context-budget-preflight.js";
+import { evaluateContextBudgetPreflight, parseContextBudgetPreflightPolicy, type ContextBudgetEstimate } from "../services/context-budget-preflight.js";
 import { computePreflightSectionAllocation } from "../services/context-budget-section-allocation.js";
 
 const tempDirs: string[] = [];
@@ -102,12 +99,15 @@ describe("computePreflightSectionAllocation", () => {
     expect(allZero?.topSection).toBeNull();
   });
 
-  it("derives budget tokens, excludes overflowing optional sections, and breaks ties deterministically", () => {
+  it("derives budget tokens, drops optional sections, protects runtime brief, and breaks ties deterministically", () => {
     const estimate = makeEstimate({
-      renderedPromptChars: 120,
-      instructionsChars: 120,
+      renderedPromptChars: 80,
+      instructionsChars: 80,
+      bootstrapPromptChars: 8,
       renderedBootstrapPromptChars: 80,
-      sessionHandoffChars: 120,
+      agentMemoryChars: 80,
+      visionBriefChars: 80,
+      sessionHandoffChars: 80,
       runtimeNoteChars: 40,
     });
 
@@ -131,13 +131,20 @@ describe("computePreflightSectionAllocation", () => {
     expect(tokenOnly?.budgetTokens).toBe(80);
     expect(dualLimit?.budgetTokens).toBe(60);
 
-    // 30 (rendered_prompt) + 30 (instructions) + 20 (bootstrap) = 80 fits; +40 handoff/note overflows
+    // Required sections use 70/80 tokens; all 20-token optional sections overflow and are dropped.
     expect(tokenOnly?.windowDecision.includedIds).toEqual([
       "rendered_prompt",
       "instructions",
-      "bootstrap_prompt",
+      "session_handoff_and_runtime_note",
     ]);
-    expect(tokenOnly?.windowDecision.excludedIds).toEqual(["session_handoff_and_runtime_note"]);
+    expect(tokenOnly?.windowDecision.excludedIds).toEqual([
+      "bootstrap_prompt",
+      "agent_memory",
+      "vision_delegation_brief",
+    ]);
+    expect(tokenOnly?.windowDecision.excludedIds).not.toContain("session_handoff_and_runtime_note");
+    expect(tokenOnly?.windowDecision.overflowRequiredTokens).toBe(0);
+    expect(tokenOnly?.sectionChars.session_handoff_and_runtime_note).toBe(120);
     expect(tokenOnly?.sectionBudgets.allocatedTotal).toBe(80);
 
     // Equal-token tie: rendered_prompt (30) vs instructions (30) with 0 optional -> rendered_prompt wins
@@ -146,6 +153,26 @@ describe("computePreflightSectionAllocation", () => {
       { enabled: true, maxEstimatedChars: 0, maxEstimatedTokens: 100 },
     );
     expect(tied?.topSection).toEqual({ name: "rendered_prompt", tokens: 30 });
+  });
+
+  it("reserveOutputTokens shrinks the input window while omitting it preserves the full token budget", () => {
+    const estimate = makeEstimate({
+      renderedPromptChars: 120,
+      instructionsChars: 80,
+      renderedBootstrapPromptChars: 80,
+      sessionHandoffChars: 40,
+    });
+    const fullPolicy = parseContextBudgetPreflightPolicy({ heartbeat: { contextBudgetPreflight: { maxEstimatedTokens: 80 } } });
+    const reservedPolicy = parseContextBudgetPreflightPolicy({ heartbeat: { contextBudgetPreflight: { maxEstimatedTokens: 80, reserveOutputTokens: 20 } } });
+    const fullInput = computePreflightSectionAllocation(estimate, fullPolicy);
+    const reserved = computePreflightSectionAllocation(estimate, reservedPolicy);
+
+    expect(fullPolicy?.reserveOutputTokens).toBe(0);
+    expect(reservedPolicy?.reserveOutputTokens).toBe(20);
+    expect(fullInput?.windowDecision.availableInputTokens).toBe(80);
+    expect(fullInput?.windowDecision.includedIds).toContain("bootstrap_prompt");
+    expect(reserved?.windowDecision.availableInputTokens).toBe(60);
+    expect(reserved?.windowDecision.excludedIds).toContain("bootstrap_prompt");
   });
 });
 
@@ -171,6 +198,46 @@ describe("evaluateContextBudgetPreflight section allocation integration", () => 
     expect(underBudget.blocked).toBe(false);
     expect(underBudget.allocation).not.toBeNull();
     expect(underBudget.allocation?.windowDecision.overflowRequiredTokens).toBe(0);
+    expect(underBudget.excludedSectionIds).toEqual([]);
+  });
+
+  it("drops optional sections to bring an over-budget run back under budget", async () => {
+    const result = await evaluateContextBudgetPreflight({
+      ...basePreflightInput,
+      runtimeConfig: { heartbeat: { contextBudgetPreflight: { maxEstimatedTokens: 80 } } },
+      adapterConfig: {
+        promptTemplate: "Go.",
+        bootstrapPromptTemplate: "b".repeat(80),
+      },
+      context: {},
+      hasResumableSession: false,
+      agentMemoryBrief: "m".repeat(160),
+      visionBrief: "v".repeat(120),
+    });
+
+    expect(result.blocked).toBe(false);
+    expect(result.reason).toBeNull();
+    expect(result.excludedSectionIds).toEqual(["bootstrap_prompt", "agent_memory", "vision_delegation_brief"]);
+    expect(result.excludedSectionIds).not.toContain("session_handoff_and_runtime_note");
+    expect(result.estimate.agentMemoryChars).toBe(160);
+    expect(result.estimate.visionBriefChars).toBe(120);
+    expect(result.estimate.estimatedTokens).toBeGreaterThan(80);
+  });
+
+  it("keeps maxEstimatedChars blocking when required sections still exceed the char budget", async () => {
+    const result = await evaluateContextBudgetPreflight({
+      ...basePreflightInput,
+      runtimeConfig: { heartbeat: { contextBudgetPreflight: { maxEstimatedChars: 265 } } },
+      adapterConfig: { promptTemplate: "Go.", bootstrapPromptTemplate: "b".repeat(80) },
+      context: {},
+      hasResumableSession: false,
+      agentMemoryBrief: "m".repeat(160),
+      visionBrief: "v".repeat(120),
+    });
+
+    expect(result.blocked).toBe(true);
+    expect(result.reason).toContain("chars exceeds budget");
+    expect(result.allocation?.windowDecision.overflowRequiredTokens).toBe(0);
   });
 
   it("enriches token-budget and char-budget block reasons with top section", async () => {

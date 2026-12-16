@@ -15,6 +15,7 @@ export interface ContextBudgetPreflightPolicy {
   enabled: boolean;
   maxEstimatedChars: number;
   maxEstimatedTokens: number;
+  reserveOutputTokens?: number;
 }
 
 export interface ContextBudgetEstimate {
@@ -25,6 +26,8 @@ export interface ContextBudgetEstimate {
   instructionsChars: number;
   sessionHandoffChars: number;
   runtimeNoteChars: number;
+  agentMemoryChars?: number;
+  visionBriefChars?: number;
   estimatedChars: number;
   estimatedTokens: number;
 }
@@ -34,6 +37,7 @@ export interface ContextBudgetPreflightResult {
   policy: ContextBudgetPreflightPolicy | null;
   estimate: ContextBudgetEstimate;
   reason: string | null;
+  excludedSectionIds: string[];
   allocation?: ContextBudgetSectionAllocation | null;
 }
 
@@ -49,12 +53,14 @@ export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): Conte
   const enabled = asBoolean(raw.enabled, true);
   const maxEstimatedChars = Math.max(0, Math.floor(asNumber(raw.maxEstimatedChars, 0)));
   const maxEstimatedTokens = Math.max(0, Math.floor(asNumber(raw.maxEstimatedTokens, 0)));
+  const reserveOutputTokens = Math.max(0, Math.floor(asNumber(raw.reserveOutputTokens, 0)));
 
   if (!enabled) {
     return {
       enabled: false,
       maxEstimatedChars,
       maxEstimatedTokens,
+      reserveOutputTokens,
     };
   }
 
@@ -66,6 +72,7 @@ export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): Conte
     enabled,
     maxEstimatedChars,
     maxEstimatedTokens,
+    reserveOutputTokens,
   };
 }
 
@@ -83,6 +90,8 @@ export async function evaluateContextBudgetPreflight(input: {
   hasResumableSession: boolean;
   cwd: string;
   authTokenPresent?: boolean;
+  agentMemoryBrief?: string | null;
+  visionBrief?: string | null;
 }): Promise<ContextBudgetPreflightResult> {
   const policy = parseContextBudgetPreflightPolicy(input.runtimeConfig);
   const promptTemplate = String(input.adapterConfig.promptTemplate ?? DEFAULT_HEARTBEAT_PROMPT).trim() || DEFAULT_HEARTBEAT_PROMPT;
@@ -116,6 +125,8 @@ export async function evaluateContextBudgetPreflight(input: {
     cwd: input.cwd,
     piSystemPromptChars: renderedPiDefaultPrompt.length,
   });
+  const agentMemoryBrief = typeof input.agentMemoryBrief === "string" ? input.agentMemoryBrief.trim() : "";
+  const visionBrief = typeof input.visionBrief === "string" ? input.visionBrief.trim() : "";
   const runtimeBrief = buildPaperclipRuntimeBrief(input.context);
   const sessionHandoffChars = runtimeBrief.length;
   const promptTemplateChars = promptTemplate.length;
@@ -136,6 +147,8 @@ export async function evaluateContextBudgetPreflight(input: {
     instructionsChars: instructions.estimatedChars,
     instructionsSystemPromptChars: instructions.systemPromptChars,
     runtimeNoteChars,
+    agentMemoryBrief,
+    visionBrief,
   });
   const estimatedTokens = estimateTokensFromChars(estimatedChars);
   const estimate: ContextBudgetEstimate = {
@@ -146,6 +159,8 @@ export async function evaluateContextBudgetPreflight(input: {
     instructionsChars: instructions.estimatedChars,
     sessionHandoffChars,
     runtimeNoteChars,
+    agentMemoryChars: agentMemoryBrief.length,
+    visionBriefChars: visionBrief.length,
     estimatedChars,
     estimatedTokens,
   };
@@ -156,42 +171,49 @@ export async function evaluateContextBudgetPreflight(input: {
       policy,
       estimate,
       reason: null,
+      excludedSectionIds: [],
       allocation: null,
     };
   }
 
   const allocation = computePreflightSectionAllocation(estimate, policy);
+  const excludedSectionIds = allocation?.windowDecision.excludedIds ?? [];
   const topSectionSuffix = allocation?.topSection
     ? ` (top section: ${allocation.topSection.name}=${allocation.topSection.tokens} tok)`
     : "";
+  const reserveOutputTokens = policy.reserveOutputTokens ?? 0;
+  const effectiveTokenLimit = policy.maxEstimatedTokens > 0
+    ? Math.max(0, policy.maxEstimatedTokens - reserveOutputTokens)
+    : Number.POSITIVE_INFINITY;
+  const exceedsChars = policy.maxEstimatedChars > 0 && estimatedChars > policy.maxEstimatedChars;
+  const exceedsTokens = estimatedTokens > effectiveTokenLimit;
 
-  if (policy.maxEstimatedChars > 0 && estimatedChars > policy.maxEstimatedChars) {
-    return {
-      blocked: true,
-      policy,
-      estimate,
-      reason: `Estimated prompt context ${estimatedChars} chars exceeds budget ${policy.maxEstimatedChars} chars${topSectionSuffix}`,
-      allocation,
-    };
+  if (exceedsChars || exceedsTokens) {
+    const reason = exceedsChars
+      ? `Estimated prompt context ${estimatedChars} chars exceeds budget ${policy.maxEstimatedChars} chars${topSectionSuffix}`
+      : reserveOutputTokens > 0
+        ? `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${effectiveTokenLimit} tokens after reserving output tokens${topSectionSuffix}`
+        : `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens${topSectionSuffix}`;
+
+    if (allocation && excludedSectionIds.length > 0 && allocation.windowDecision.overflowRequiredTokens === 0) {
+      const droppedOptionalChars = excludedSectionIds.reduce(
+        (sum, sectionId) => sum + (allocation.sectionChars[sectionId] ?? 0),
+        0,
+      );
+      const effectiveEstimatedChars = Math.max(0, estimatedChars - droppedOptionalChars);
+      const effectiveEstimatedTokens = estimateTokensFromChars(effectiveEstimatedChars);
+      if (
+        effectiveEstimatedTokens <= effectiveTokenLimit &&
+        (!policy.maxEstimatedChars || effectiveEstimatedChars <= policy.maxEstimatedChars)
+      ) {
+        return { blocked: false, policy, estimate, reason: null, excludedSectionIds, allocation };
+      }
+    }
+
+    return { blocked: true, policy, estimate, reason, excludedSectionIds, allocation };
   }
 
-  if (policy.maxEstimatedTokens > 0 && estimatedTokens > policy.maxEstimatedTokens) {
-    return {
-      blocked: true,
-      policy,
-      estimate,
-      reason: `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens${topSectionSuffix}`,
-      allocation,
-    };
-  }
-
-  return {
-    blocked: false,
-    policy,
-    estimate,
-    reason: null,
-    allocation,
-  };
+  return { blocked: false, policy, estimate, reason: null, excludedSectionIds, allocation };
 }
 
 async function readInstructionsPayload(input: {
