@@ -146,7 +146,8 @@ theorem bodyContract_of_checkLeaves {p : Program} {defId : DefId} {body : Body} 
     let ⟨lf, hMem, hPc, hOutEq⟩ := hSat.2 out hOut
     subst hOutEq
     exact hPred args lf.pathCond lf.retVal hValid hPc
-      (Anneal.InitLemmas.bool_and_right (listAll_sound hChk hMem))
+      (Anneal.InitLemmas.bool_and_right (listAll_sound (xs := leaves)
+        (f := fun lf => lf.conds.isEmpty && pred lf.pathCond lf.retVal) (x := lf) hChk hMem))
 theorem bodyVerified_of_contract {p : Program} {defId : DefId} {body : Body} {c : FnContract} {safetyPre : List Val → Prop} (hSafe : body.isUnsafe = false) (hC : BodyContractSatisfied p defId body c) : BodyVerified p defId body safetyPre := by
   refine ⟨hC.1, hC.2.1, fun args hValid _ => ?_⟩
   exact (hC.2.2 args hValid).1 (fun hUnsafe => by rw [hSafe] at hUnsafe; cases hUnsafe)
@@ -165,11 +166,11 @@ theorem hasAtom_sound {pc : SymBool} {atom : SymBool → Bool} {env : SymEnv} (h
       have hf : hasAtom (.not a) atom = atom (.not a) := by dsimp [hasAtom]; cases atom (.not a) <;> rfl
       rw [hf, ha] at h; cases h
   | bin op l r ihl ihr =>
-    cases op with
-    | bitAnd =>
-      cases ha : atom (.bin .bitAnd l r) with
-      | true => exact ⟨.bin .bitAnd l r, ha, hev⟩
-      | false =>
+    cases ha : atom (.bin op l r) with
+    | true => exact ⟨.bin op l r, ha, hev⟩
+    | false =>
+      cases op with
+      | bitAnd =>
         dsimp only [SymBool.eval, evalBinOpComp] at hev
         have hl : l.eval env = true := Anneal.InitLemmas.bool_and_left hev
         have hr : r.eval env = true := Anneal.InitLemmas.bool_and_right hev
@@ -177,13 +178,10 @@ theorem hasAtom_sound {pc : SymBool} {atom : SymBool → Bool} {env : SymEnv} (h
         cases hlft : hasAtom l atom with
         | true => exact ihl hlft hl
         | false => rw [hlft] at hh; exact ihr (by simpa using hh) hr
-    | _ =>
-      rename_i op
-      cases ha : atom (.bin op l r) with
-      | true => exact ⟨.bin op l r, ha, hev⟩
-      | false =>
-        have hf : hasAtom (.bin op l r) atom = atom (.bin op l r) := by dsimp [hasAtom]; cases atom (.bin op l r) <;> rfl
-        rw [hf, ha] at h; cases h
+      | _ =>
+        dsimp only [hasAtom] at h
+        rw [ha] at h
+        cases h
   | cmp op l r => exact ⟨.cmp op l r, by simpa [hasAtom] using h, hev⟩
 def atomBool (idx : Nat) (val : Bool) : SymBool → Bool | .var i => val && decide (i = idx) | .not (.var i) => (!val) && decide (i = idx) | .not (.not (.var i)) => val && decide (i = idx) | _ => false
 theorem atomBool_sound {sub : SymBool} {env : SymEnv} {idx : Nat} {val b : Bool} (ha : atomBool idx val sub = true) (he : sub.eval env = true) (hEnv : env idx = Val.bool b) : b = val := by
