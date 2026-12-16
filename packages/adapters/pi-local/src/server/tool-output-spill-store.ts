@@ -27,8 +27,10 @@ export function createSpillDirectory(baseTmpDir?: string): string {
 }
 
 export function validateSpillDirectory(dir: string): boolean {
+  if (!dir || !path.isAbsolute(dir)) return false;
+  const target = path.resolve(dir);
   try {
-    const stat = lstatSync(dir);
+    const stat = lstatSync(target);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
     const uid = process.getuid?.();
     if (uid !== undefined && stat.uid !== uid) return false;
@@ -40,14 +42,15 @@ export function validateSpillDirectory(dir: string): boolean {
 }
 
 export function cleanupSpillDirectory(dir: string | undefined | null): void {
-  if (!dir) return;
+  if (!dir || !path.isAbsolute(dir)) return;
+  const target = path.resolve(dir);
   try {
-    const stat = lstatSync(dir);
+    const stat = lstatSync(target);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return;
-    if (!path.basename(dir).startsWith(SPILL_DIR_PREFIX)) return;
+    if (!path.basename(target).startsWith(SPILL_DIR_PREFIX)) return;
     const uid = process.getuid?.();
     if (uid !== undefined && stat.uid !== uid) return;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
   } catch {
     return;
   }
@@ -80,11 +83,7 @@ function spillPath(spillDir: string, id: string): string {
 }
 
 function expiredError(id: string): SpillReadResult {
-  return {
-    ok: false,
-    expired: true,
-    error: `Spill '${id}' is no longer available (expired or from a previous run). Re-run the tool if needed.`,
-  };
+  return { ok: false, expired: true, error: `Spill '${id}' is no longer available (expired or from a previous run). Re-run the tool if needed.` };
 }
 
 function clampReadBytes(value: number | undefined): number {
@@ -95,11 +94,6 @@ function clampReadBytes(value: number | undefined): number {
 function positiveReadLine(value: number | undefined, fallback: number, maximum: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return Math.min(maximum, Math.max(1, Math.floor(value)));
-}
-
-function capReadText(text: string, maxBytes: number): { text: string; capped: boolean } {
-  if (utf8Bytes(text) <= maxBytes) return { text, capped: false };
-  return { text: sliceUtf8Head(text, maxBytes), capped: true };
 }
 
 function writeAtomic(filePath: string, text: string): void {
@@ -168,7 +162,7 @@ export function createToolOutputSpillStore(opts: {
     query?: string;
     maxBytes?: number;
   }): SpillReadResult {
-    if (!SPILL_ID_RE.test(params.id)) {
+    if (typeof params.id !== "string" || !SPILL_ID_RE.test(params.id)) {
       return { ok: false, error: `Invalid spill id '${params.id}'.` };
     }
     if (!validateSpillDirectory(opts.spillDir)) return expiredError(params.id);
@@ -192,44 +186,48 @@ export function createToolOutputSpillStore(opts: {
       ? params.query.toLowerCase()
       : null;
 
-    let output = "";
     let startLine = offsetLine;
-    let endLine = offsetLine - 1;
     let hasMore = false;
+    let candidates: Array<{ lineNumber: number; text: string }> = [];
     if (query === null) {
       const startIndex = Math.min(offsetLine - 1, totalLines);
       const endIndex = Math.min(startIndex + limitLines, totalLines);
-      output = lines.slice(startIndex, endIndex).join("\n");
+      candidates = lines.slice(startIndex, endIndex).map((line, index) => ({ lineNumber: startIndex + index + 1, text: line }));
       startLine = totalLines === 0 ? offsetLine : startIndex + 1;
-      endLine = endIndex === startIndex ? startLine - 1 : endIndex;
       hasMore = endIndex < totalLines;
     } else {
       const matches = lines
         .map((line, index) => ({ line, lineNumber: index + 1 }))
         .filter((entry) => entry.lineNumber >= offsetLine && entry.line.toLowerCase().includes(query));
-      const selected = matches.slice(0, limitLines);
-      output = selected.map((entry) => `${entry.lineNumber}: ${entry.line}`).join("\n");
-      if (selected.length > 0) {
-        startLine = selected[0].lineNumber;
-        endLine = selected[selected.length - 1].lineNumber;
-      } else {
-        startLine = Math.min(offsetLine, totalLines + 1);
-        endLine = startLine - 1;
-      }
-      hasMore = matches.length > selected.length;
+      candidates = matches.slice(0, limitLines).map((entry) => ({ lineNumber: entry.lineNumber, text: `${entry.lineNumber}: ${entry.line}` }));
+      startLine = candidates.length > 0 ? candidates[0].lineNumber : Math.min(offsetLine, totalLines + 1);
+      hasMore = matches.length > candidates.length;
     }
 
-    const capped = capReadText(output, maxBytes);
-    return {
-      ok: true,
-      id: params.id,
-      totalLines,
-      totalBytes,
-      startLine,
-      endLine,
-      hasMore: hasMore || capped.capped,
-      text: capped.text,
-    };
+    let output = "";
+    let endLine = startLine - 1;
+    let usedBytes = 0;
+    let included = false;
+    for (const candidate of candidates) {
+      const separatorBytes = included ? 1 : 0;
+      const candidateBytes = utf8Bytes(candidate.text);
+      if (!included && candidateBytes > maxBytes) {
+        output = sliceUtf8Head(candidate.text, maxBytes);
+        endLine = candidate.lineNumber;
+        hasMore = true;
+        break;
+      }
+      if (usedBytes + separatorBytes + candidateBytes > maxBytes) {
+        hasMore = true;
+        break;
+      }
+      output += `${included ? "\n" : ""}${candidate.text}`;
+      usedBytes += separatorBytes + candidateBytes;
+      endLine = candidate.lineNumber;
+      included = true;
+    }
+
+    return { ok: true, id: params.id, totalLines, totalBytes, startLine, endLine, hasMore, text: output };
   }
 
   return { writeSpill, readSpill };
