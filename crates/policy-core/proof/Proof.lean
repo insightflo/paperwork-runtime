@@ -209,12 +209,21 @@ theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
     rw [bool_or_eq_true_iff] at hpAB
     cases hpAB with
     | inl hpA =>
-      have hOrB := bool_and_right hpA; rw [isLitU8_sound (bool_and_left hpA) env]; rw [← hMap]; dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env modeE modeB]
+      have hOrB := bool_and_right hpA
+      rw [isLitU8_sound (bool_and_left hpA) env]; rw [← hMap]
+      dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]
+      rw [int_eval_var_u8_of_env modeE modeB, decodeScalar_u8 255 (by decide)]
       cases (bool_or_eq_true_iff _ _).mp hOrB with
       | inl h =>
-        have hA := atomBool_eval_of_hasAtom h hpc adapterE; simp_all
+        have hA := atomBool_eval_of_hasAtom h hpc adapterE
+        refine ⟨fun _ => rfl,
+          fun ⟨h1, _, _⟩ => by dsimp only [env] at h1; rw [hA] at h1; cases h1,
+          fun ⟨h1, _, _⟩ => by dsimp only [env] at h1; rw [hA] at h1; cases h1⟩
       | inr h =>
-        have hM := atomBool_eval_of_hasAtom h hpc markerE; simp_all
+        have hM := atomBool_eval_of_hasAtom h hpc markerE
+        refine ⟨fun _ => rfl,
+          fun ⟨_, h2, _⟩ => by dsimp only [env] at h2; rw [hM] at h2; cases h2,
+          fun ⟨_, h2, _⟩ => by dsimp only [env] at h2; rw [hM] at h2; cases h2⟩
     | inr hpB =>
       have hAnd2 := bool_and_left hpB; have hAnd1 := bool_and_left hAnd2; have hVar := bool_and_left hAnd1; have hA := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_right hAnd2) hpc markerE; have hOr := bool_and_right hpB; have hMode : modeN = 1 ∨ modeN = 2 ∨ modeN = 3 := by
         cases (bool_or_eq_true_iff _ _).mp hOr with
@@ -223,9 +232,51 @@ theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
           | inl h => exact Or.inl (atomEqU8_of_hasAtom h hpc modeE modeB (by decide))
           | inr h => exact Or.inr (Or.inl (atomEqU8_of_hasAtom h hpc modeE modeB (by decide)))
         | inr h => exact Or.inr (Or.inr (atomEqU8_of_hasAtom h hpc modeE modeB (by decide)))
-      rw [isVarU8_sound hVar env modeE modeB]; rw [← hMap]; dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env modeE modeB]; simp_all
+      rw [isVarU8_sound hVar env modeE modeB]; rw [← hMap]
+      dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]
+      rw [int_eval_var_u8_of_env modeE modeB, decodeScalar_u8 modeN modeB]
+      refine ⟨fun h => by dsimp only [env] at h; cases h with | inl h1 => rw [hA] at h1; cases h1 | inr h2 => rw [hM] at h2; cases h2,
+        fun ⟨_, _, hBad⟩ => ?_, fun _ => rfl⟩
+      cases hMode with
+      | inl h1 =>
+        subst h1
+        cases hBad with
+        | inl h0 => exact absurd (Int.ofNat.inj h0) (by decide)
+        | inr hgt => exact absurd ((int_ofNat_lt_iff 3 1).mp hgt) (by decide)
+      | inr h23 =>
+        cases h23 with
+        | inl h2 =>
+          subst h2
+          cases hBad with
+          | inl h0 => exact absurd (Int.ofNat.inj h0) (by decide)
+          | inr hgt => exact absurd ((int_ofNat_lt_iff 3 2).mp hgt) (by decide)
+        | inr h3 =>
+          subst h3
+          cases hBad with
+          | inl h0 => exact absurd (Int.ofNat.inj h0) (by decide)
+          | inr hgt => exact absurd ((int_ofNat_lt_iff 3 3).mp hgt) (by decide)
   | inr hpC =>
-    have hAnd4 := bool_and_left hpC; have hAnd3 := bool_and_left hAnd4; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have h0 := bool_and_left hAnd1; have hA := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_right hAnd2) hpc markerE; have hN1 := atomNeU8_of_hasAtom (bool_and_right hAnd3) hpc modeE modeB (by decide); have hN2 := atomNeU8_of_hasAtom (bool_and_right hAnd4) hpc modeE modeB (by decide); have hN3 := atomNeU8_of_hasAtom (bool_and_right hpC) hpc modeE modeB (by decide); rw [isLitU8_sound h0 env]; rw [← hMap]; dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]; rw [int_eval_var_u8_of_env modeE modeB]; have hI1 : Int.ofNat modeN ≠ 1 := int_ne_of_nat_ne hN1; have hI2 : Int.ofNat modeN ≠ 2 := int_ne_of_nat_ne hN2; have hI3 : Int.ofNat modeN ≠ 3 := int_ne_of_nat_ne hN3; simp_all
+    have hAnd4 := bool_and_left hpC; have hAnd3 := bool_and_left hAnd4; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have h0 := bool_and_left hAnd1; have hA := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_right hAnd2) hpc markerE; have hN1 := atomNeU8_of_hasAtom (bool_and_right hAnd3) hpc modeE modeB (by decide); have hN2 := atomNeU8_of_hasAtom (bool_and_right hAnd4) hpc modeE modeB (by decide); have hN3 := atomNeU8_of_hasAtom (bool_and_right hpC) hpc modeE modeB (by decide)
+    rw [isLitU8_sound h0 env]; rw [← hMap]
+    dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]
+    rw [int_eval_var_u8_of_env modeE modeB, decodeScalar_u8 0 (by decide)]
+    refine ⟨fun h => by dsimp only [env] at h; cases h with | inl h1 => rw [hA] at h1; cases h1 | inr h2 => rw [hM] at h2; cases h2,
+      fun _ => rfl, fun ⟨_, _, hGe1, hLe3⟩ => ?_⟩
+    have hGe1N : 1 ≤ modeN := (int_ofNat_le_iff 1 modeN).mp hGe1
+    have hLe3N : modeN ≤ 3 := (int_ofNat_le_iff modeN 3).mp hLe3
+    cases modeN with
+    | zero => exact absurd hGe1N (by decide)
+    | succ m1 =>
+      cases m1 with
+      | zero => exact absurd rfl hN1
+      | succ m2 =>
+        cases m2 with
+        | zero => exact absurd rfl hN2
+        | succ m3 =>
+          cases m3 with
+          | zero => exact absurd rfl hN3
+          | succ m4 =>
+            exact absurd (Nat.le_trans (Nat.succ_le_succ (Nat.succ_le_succ (Nat.succ_le_succ (Nat.succ_le_succ (Nat.zero_le m4))))) hLe3N) (by decide)
 theorem pred5_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_5 args) (hpc : pc.eval (envOfList args) = true) (hp : pred5 pc rv = true) :
     Spec.searchBroadScanContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
