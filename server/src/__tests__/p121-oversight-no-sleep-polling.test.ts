@@ -203,17 +203,18 @@ describe("P1-21 Layer 2b: oversight-sleep-guard", () => {
 describe("P1-21 Layer 2c: composed tool-output-budget-extension", () => {
   it("keeps a single tool_call registration and enforces nestedCliGuard then oversightSleepGuard", async () => {
     vi.stubEnv("PAPERCLIP_ISSUE_ORIGIN_KIND", "mission_main_executor_oversight");
-    const registrations: Record<string, number> = { tool_call: 0, tool_result: 0 };
-    const handlers: { tool_call?: PiToolCallHandler; tool_result?: unknown } = {};
+    vi.stubEnv("PAPERWORK_PI_SPILL_DIR", "");
+    const registrations: Record<string, number> = { tool_call: 0, tool_result: 0, session_shutdown: 0 };
+    const handlers: { tool_call?: PiToolCallHandler; tool_result?: unknown; session_shutdown?: unknown } = {};
     const pi = {
-      on(eventName: "tool_call" | "tool_result", fn: unknown) {
-        registrations[eventName] += 1;
+      on(eventName: "tool_call" | "tool_result" | "session_shutdown", fn: unknown) {
+        registrations[eventName] = (registrations[eventName] ?? 0) + 1;
         handlers[eventName] = fn as never;
       },
     };
 
     paperclipToolOutputBudget(pi as Parameters<typeof paperclipToolOutputBudget>[0]);
-    expect(registrations).toEqual({ tool_call: 1, tool_result: 1 });
+    expect(registrations).toEqual({ tool_call: 1, tool_result: 1, session_shutdown: 0 });
 
     const toolCall = handlers.tool_call!;
     const sleepBlocked = await toolCall({ toolName: "bash", input: { command: "sleep 180" } });

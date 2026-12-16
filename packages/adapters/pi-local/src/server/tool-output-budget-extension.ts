@@ -19,6 +19,8 @@ import {
   type ToolContentBlock,
   utf8Bytes,
 } from "./tool-output-budget-cap.js";
+import type { PiToolDefinition } from "./run-harness-extension.js";
+import { cleanupSpillDirectory, createToolOutputSpillStore, formatSpillMarker, validateSpillDirectory } from "./tool-output-spill-store.js";
 
 export {
   capDetailsValue,
@@ -137,29 +139,67 @@ function duplicateNote(toolName: string, omittedBytes: number): string {
   return `[Paperwork output budget: duplicate of earlier ${tool} result above; ${omittedBytes} identical bytes omitted]`;
 }
 
-function createPiToolOutputBudgetHandler(budgets: PiToolOutputBudgets, dedupEnabled: boolean): PiToolResultHandler {
+type SpillStore = ReturnType<typeof createToolOutputSpillStore>;
+
+function resolveSpillStore(env: Record<string, string | undefined> = process.env): { spillDir: string; store: SpillStore } | null {
+  if (env.PAPERWORK_PI_TOOL_SPILL === "0") return null;
+  const spillDir = env.PAPERWORK_PI_SPILL_DIR;
+  if (!spillDir || !validateSpillDirectory(spillDir)) return null;
+  return { spillDir, store: createToolOutputSpillStore({ spillDir }) };
+}
+
+function spillOversizedTextBlocks(
+  content: unknown, budgets: PiToolOutputBudgets, spillStore: SpillStore | null, toolName: string,
+): { content: unknown; changed: boolean } {
+  if (!spillStore || toolName === "read_spill" || !Array.isArray(content)) return { content, changed: false };
+  let changed = false;
+  const next = content.map((block) => {
+    const record = typeof block === "object" && block !== null && !Array.isArray(block) ? block as ToolContentBlock : null;
+    if (record?.type !== "text" || typeof record.text !== "string" || utf8Bytes(record.text) <= budgets.textBytes) return block;
+    const info = spillStore.writeSpill(record.text, { toolName });
+    if (!info) return block;
+    const marker = formatSpillMarker(info);
+    const preview = capUtf8Text(record.text, Math.max(1, budgets.textBytes - utf8Bytes(marker) - 2)).text;
+    changed = true;
+    return { ...record, text: `${preview}\n\n${marker}` };
+  });
+  return { content: changed ? next : content, changed };
+}
+
+function createPiToolOutputBudgetHandler(
+  budgets: PiToolOutputBudgets, dedupEnabled: boolean, spillStore: SpillStore | null = null,
+): PiToolResultHandler {
   const seen = new Set<string>();
   return async (event) => {
-    const budgetPatch = budgetToolResultPayload(event, budgets);
-    if (!dedupEnabled || event.isError === true) return budgetPatch ?? undefined;
-    const content = budgetPatch?.content ?? event.content;
-    const structuredContent = budgetPatch && Object.prototype.hasOwnProperty.call(budgetPatch, "structuredContent")
-      ? budgetPatch.structuredContent
-      : event.structuredContent;
     const toolName = typeof event.toolName === "string" && event.toolName.trim().length > 0 ? event.toolName : "unknown";
+    const spilled = spillOversizedTextBlocks(event.content, budgets, spillStore, toolName);
+    const spillEvent = spilled.changed ? { ...event, content: spilled.content } : event;
+    const budgetPatch = budgetToolResultPayload(spillEvent, budgets);
+    let resultPatch = budgetPatch;
+    if (spilled.changed) {
+      resultPatch = { ...(budgetPatch ?? {}) };
+      if (!Object.prototype.hasOwnProperty.call(resultPatch, "content")) resultPatch.content = spilled.content;
+      if (event.structuredContent !== undefined && !Object.prototype.hasOwnProperty.call(resultPatch, "structuredContent")) resultPatch.structuredContent = event.structuredContent;
+      if (event.details !== undefined && !Object.prototype.hasOwnProperty.call(resultPatch, "details")) resultPatch.details = event.details;
+    }
+    if (!dedupEnabled || event.isError === true) return resultPatch ?? undefined;
+    const content = resultPatch?.content ?? event.content;
+    const structuredContent = resultPatch && Object.prototype.hasOwnProperty.call(resultPatch, "structuredContent")
+      ? resultPatch.structuredContent
+      : event.structuredContent;
     const fingerprint = duplicateFingerprint(toolName, content, structuredContent, structuredContent !== undefined);
-    if (!fingerprint || fingerprint.bytes < PI_TOOL_OUTPUT_DEDUP_MIN_BYTES) return budgetPatch ?? undefined;
+    if (!fingerprint || fingerprint.bytes < PI_TOOL_OUTPUT_DEDUP_MIN_BYTES) return resultPatch ?? undefined;
     if (seen.has(fingerprint.key)) {
       const dupPatch: PiToolResultPatch = {
         content: [{ type: "text", text: duplicateNote(toolName, fingerprint.bytes) }],
       };
-      if (budgetPatch && Object.prototype.hasOwnProperty.call(budgetPatch, "details")) {
-        dupPatch.details = budgetPatch.details;
+      if (resultPatch && Object.prototype.hasOwnProperty.call(resultPatch, "details")) {
+        dupPatch.details = resultPatch.details;
       }
       return dupPatch;
     }
     seen.add(fingerprint.key);
-    return budgetPatch ?? undefined;
+    return resultPatch ?? undefined;
   };
 }
 
@@ -201,6 +241,8 @@ export function budgetToolResultPayload(
 type PiExtensionApi = {
   on(eventName: "tool_call", handler: PiToolCallHandler): void;
   on(eventName: "tool_result", handler: PiToolResultHandler): void;
+  on(eventName: "session_shutdown", handler: () => void): void;
+  registerTool?(definition: PiToolDefinition): void;
 };
 
 export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
@@ -210,5 +252,23 @@ export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
   pi.on("tool_call", async (event) => {
     return (await nestedCliGuard(event)) ?? (await oversightSleepGuard(event));
   });
-  pi.on("tool_result", createPiToolOutputBudgetHandler(resolvePiToolOutputBudgets(), resolvePiToolOutputDedupEnabled()));
+  const spill = resolveSpillStore();
+  pi.on("tool_result", createPiToolOutputBudgetHandler(resolvePiToolOutputBudgets(), resolvePiToolOutputDedupEnabled(), spill?.store ?? null));
+  if (!spill) return;
+  if (typeof pi.registerTool === "function") {
+    pi.registerTool({
+      name: "read_spill",
+      label: "Read Spill",
+      description: "Read a run-scoped spilled tool output by id with line pagination or search.",
+      parameters: {
+        type: "object", additionalProperties: false, required: ["id"],
+        properties: { id: { type: "string" }, offsetLine: { type: "integer", minimum: 1 }, limitLines: { type: "integer", minimum: 1 }, query: { type: "string" }, maxBytes: { type: "integer", minimum: 256, maximum: 16_384 } },
+      },
+      execute: async (_toolCallId, params) => {
+        const res = spill.store.readSpill(params as Parameters<SpillStore["readSpill"]>[0]);
+        return { content: [{ type: "text", text: res.ok ? res.text : res.error }], isError: !res.ok };
+      },
+    });
+  }
+  pi.on("session_shutdown", () => cleanupSpillDirectory(spill.spillDir));
 }
