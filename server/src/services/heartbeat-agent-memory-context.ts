@@ -1,4 +1,5 @@
-import { AGENT_MEMORY_KINDS, type AgentMemoryKind, type Db } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
+import { AGENT_MEMORY_KINDS, type AgentMemoryKind } from "@paperwork/db/schema/agent_memory_facts";
 import {
   normalizeQueryTokens,
   recallAgentMemoryFacts,
