@@ -1,0 +1,118 @@
+name: Anneal Formal Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/policy-core/**'
+      - '.github/workflows/anneal-verify.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/policy-core/**'
+      - '.github/workflows/anneal-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANNEAL_VERSION: 0.2.0-alpha.17
+
+jobs:
+  verify:
+    name: Verify policy-core (Receipt v3)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run clippy on policy-core
+        run: cargo clippy --manifest-path crates/policy-core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run unit tests on policy-core
+        run: cargo test --manifest-path crates/policy-core/Cargo.toml
+
+      - name: Cache cargo-anneal binary
+        id: cache-cargo-anneal
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-anneal
+          key: cargo-anneal-${{ runner.os }}-x86_64-${{ env.ANNEAL_VERSION }}
+
+      - name: Install cargo-anneal
+        if: steps.cache-cargo-anneal.outputs.cache-hit != 'true'
+        run: cargo install cargo-anneal --version "${ANNEAL_VERSION}" --locked
+
+      - name: Cache Anneal toolchain and olean cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/anneal
+            ~/.cache/anneal-olean
+          key: anneal-toolchain-${{ runner.os }}-x86_64-${{ env.ANNEAL_VERSION }}-${{ hashFiles('crates/policy-core/request.json', 'crates/policy-core/proof/Spec.lean', 'crates/policy-core/proof/Helpers.lean', 'crates/policy-core/proof/Proof.lean') }}
+          restore-keys: |
+            anneal-toolchain-${{ runner.os }}-x86_64-${{ env.ANNEAL_VERSION }}-
+
+      - name: Provision Anneal toolchain
+        run: cargo anneal setup </dev/null
+
+      - name: Run cargo anneal verify (untainted Receipt v3)
+        run: |
+          rm -rf "$RUNNER_TEMP/anneal-artifacts"
+          mkdir -p "$HOME/.cache/anneal-olean"
+          export ANNEAL_OLEAN_CACHE_DIR="$HOME/.cache/anneal-olean"
+          cargo anneal verify \
+            --request crates/policy-core/request.json \
+            --receipt-out "$RUNNER_TEMP/policy-core-receipt.json" \
+            --artifacts "$RUNNER_TEMP/anneal-artifacts"
+
+      - name: Show retained Anneal diagnostics on failure
+        if: failure()
+        run: |
+          echo "=== $RUNNER_TEMP/anneal-artifacts files ==="
+          find "$RUNNER_TEMP/anneal-artifacts" -maxdepth 3 -type f 2>/dev/null || true
+          for f in "$RUNNER_TEMP/anneal-artifacts/generated/Expected.lean" "$RUNNER_TEMP/anneal-artifacts/capture/Captured.lean"; do
+            if [ -f "$f" ]; then
+              echo "=== $f ==="
+              head -n 300 "$f"
+            fi
+          done
+
+      - name: Upload retained Anneal diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: policy-core-anneal-diagnostics
+          path: ${{ runner.temp }}/anneal-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Inspect and assert untainted Receipt v3
+        run: |
+          cargo anneal inspect \
+            --require-untainted \
+            --require-crate-scope \
+            --require-containment \
+            --require-kernel-replay 1 \
+            --verify-artifacts "$RUNNER_TEMP/anneal-artifacts" \
+            --require-exact-artifacts \
+            --allowed-axioms propext \
+            --allow-anneal-unstable=capture_alpha,mir_ast,mir_semantics \
+            "$RUNNER_TEMP/policy-core-receipt.json"
+
+      - name: Upload Receipt v3 artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: policy-core-receipt-v3
+          path: ${{ runner.temp }}/policy-core-receipt.json
+          retention-days: 14
+          if-no-files-found: warn
