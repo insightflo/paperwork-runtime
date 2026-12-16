@@ -57,7 +57,7 @@ jobs:
           path: |
             ~/.cache/anneal
             ~/.cache/anneal-olean
-          key: anneal-toolchain-${{ runner.os }}-x86_64-${{ env.ANNEAL_VERSION }}-${{ hashFiles('crates/policy-core/request.json', 'crates/policy-core/proof/Spec.lean', 'crates/policy-core/proof/Helpers.lean', 'crates/policy-core/proof/Proof.lean') }}
+          key: anneal-toolchain-${{ runner.os }}-x86_64-${{ env.ANNEAL_VERSION }}-${{ hashFiles('crates/policy-core/request.json', 'crates/policy-core/proof/*.lean') }}
           restore-keys: |
             anneal-toolchain-${{ runner.os }}-x86_64-${{ env.ANNEAL_VERSION }}-
 
