@@ -45,3 +45,4 @@ export { toolService } from "./tools/registry.js";
 export { knowledgeService } from "./knowledge/base.js";
 export { createScheduler, scheduleStore, computeNextRun } from "./scheduler/index.js";
 export { searchGatewayToolsBm25, tokenizeToolText, type IndexableGatewayTool } from "./mcp-gateway/tool-bm25-index.js";
+export { executeLazyGatewayTool, GATEWAY_CALL_TOOL_DEF, GATEWAY_CALL_TOOL_NAME, GATEWAY_SEARCH_TOOL_DEF, GATEWAY_SEARCH_TOOL_NAME, isLazyGatewayVirtualTool, LazyGatewayToolError, projectLazyToolsList, resolveLazyToolConfigFromEnv, shouldActivateLazyMode, type LazyToolConfig } from "./mcp-gateway/lazy-tool-bridge.js";
