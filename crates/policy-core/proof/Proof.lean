@@ -3,9 +3,10 @@ prelude
 public import Expected
 import Init.Data.Nat.Basic
 import Helpers
+import Atoms
 namespace Proof
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirSymExec Anneal.MirSymExec.SymTree
-open Helpers Anneal.InitLemmas
+open Helpers Atoms Anneal.InitLemmas
 def pred0 (pc : SymBool) (rv : SymVal) : Bool :=
   isClosedNegU8 rv || ((isLitU8 rv 0 || isLitU8 rv 64) && hasAtom pc (atomBool 2 true) &&
     hasAtom pc (atomEqU8 3 0) && hasAtom pc (atomLeU8 4 3) && hasAtom pc (atomNeU8 4 3) &&
@@ -26,75 +27,8 @@ def pred4 (pc : SymBool) (rv : SymVal) : Bool :=
       (hasAtom pc (atomEqU8 2 1) || hasAtom pc (atomEqU8 2 2) || hasAtom pc (atomEqU8 2 3))) ||
     (isLitU8 rv 0 && hasAtom pc (atomBool 0 true) && hasAtom pc (atomBool 1 true) &&
       hasAtom pc (atomNeU8 2 1) && hasAtom pc (atomNeU8 2 2) && hasAtom pc (atomNeU8 2 3))
-def isBoolSym : SymVal → Bool | .bool _ => true | _ => false
-theorem isBoolSym_sound {rv : SymVal} (h : isBoolSym rv = true) (env : SymEnv) : ∃ b, rv.eval env = Val.bool b := by
-  unfold isBoolSym at h; split at h
-  · exact ⟨_, rfl⟩
-  · cases h
 def pred5 (pc : SymBool) (rv : SymVal) : Bool :=
   isLitBool rv true || (isBoolSym rv && hasAtom pc (atomBool 0 false))
-theorem env_bool_at {args : List Val} {tys : List MirTy} {i : Nat}
-    (hValid : checkArgsMatch args tys = true) (hty : Trusted.MirSemantics.getElem? tys i = some .bool) :
-    ∃ b, envOfList args i = .bool b := by
-  induction tys generalizing args i with
-  | nil => cases i <;> cases hty
-  | cons ty tys ih =>
-    cases args with
-    | nil => cases hValid
-    | cons v rest =>
-      have hv := bool_and_left hValid; have hrest := bool_and_right hValid
-      cases i with
-      | zero =>
-        injection hty with htyeq; subst htyeq; exact peel_bool hv
-      | succ j => exact ih (args := rest) hrest hty
-theorem env_u8_at {args : List Val} {tys : List MirTy} {i : Nat}
-    (hValid : checkArgsMatch args tys = true) (hty : Trusted.MirSemantics.getElem? tys i = some (.int .i8 false)) :
-    ∃ n, n < U8_MOD ∧ envOfList args i = Helpers.u8Val n := by
-  induction tys generalizing args i with
-  | nil => cases i <;> cases hty
-  | cons ty tys ih =>
-    cases args with
-    | nil => cases hValid
-    | cons v rest =>
-      have hv := bool_and_left hValid; have hrest := bool_and_right hValid
-      cases i with
-      | zero =>
-        injection hty with htyeq; subst htyeq; exact peel_u8 hv
-      | succ j => exact ih (args := rest) hrest hty
-theorem eval_var_bool_of_env {env : SymEnv} {idx : Nat} {b : Bool} (h : env idx = .bool b) :
-    (SymBool.var idx).eval env = b := by dsimp [SymBool.eval]; rw [h]
-theorem eval_var_u8_of_env {env : SymEnv} {idx n : Nat} (h : env idx = Helpers.u8Val n) (hn : n < U8_MOD) :
-    (SymScalar.var idx .i8 false).eval env = ⟨.i8, false, BitVec.ofNat 128 n⟩ := by
-  dsimp only [SymScalar.eval]; rw [h]; dsimp only [Helpers.u8Val]; rw [truncateBitsComp_u8_of_lt n hn]
-theorem int_eval_var_u8_of_env {env : SymEnv} {idx n : Nat} (h : env idx = Helpers.u8Val n) (hn : n < U8_MOD) :
-    scalarAsInt ((SymScalar.var idx .i8 false).eval env) = Int.ofNat n := by
-  rw [eval_var_u8_of_env h hn]; exact decodeScalar_u8 n hn
-theorem atomBool_eval_of_hasAtom {pc : SymBool} {env : SymEnv} {idx : Nat} {val b : Bool}
-    (hHas : hasAtom pc (atomBool idx val) = true) (hpc : pc.eval env = true) (hEnv : env idx = .bool b) :
-    (SymBool.var idx).eval env = val := by
-  let ⟨sub, ha, he⟩ := hasAtom_sound hHas hpc; rw [eval_var_bool_of_env hEnv, atomBool_sound ha he hEnv]
-theorem atomEqU8_of_hasAtom {pc : SymBool} {env : SymEnv} {idx k n : Nat}
-    (hHas : hasAtom pc (atomEqU8 idx k) = true) (hpc : pc.eval env = true)
-    (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n = k := by
-  let ⟨sub, ha, he⟩ := hasAtom_sound hHas hpc; exact atomEqU8_sound ha he hEnv hn hk
-theorem atomNeU8_of_hasAtom {pc : SymBool} {env : SymEnv} {idx k n : Nat}
-    (hHas : hasAtom pc (atomNeU8 idx k) = true) (hpc : pc.eval env = true)
-    (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≠ k := by
-  let ⟨sub, ha, he⟩ := hasAtom_sound hHas hpc; exact atomNeU8_sound ha he hEnv hn hk
-theorem atomLeU8_of_hasAtom {pc : SymBool} {env : SymEnv} {idx k n : Nat}
-    (hHas : hasAtom pc (atomLeU8 idx k) = true) (hpc : pc.eval env = true)
-    (hEnv : env idx = Helpers.u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≤ k := by
-  let ⟨sub, ha, he⟩ := hasAtom_sound hHas hpc; exact atomLeU8_sound ha he hEnv hn hk
-theorem int_not_gt_of_le {n k : Nat} (h : n ≤ k) : ¬ (Int.ofNat k < Int.ofNat n) := by
-  intro hlt; exact Nat.not_lt_of_le h ((int_ofNat_lt_iff k n).mp hlt)
-theorem int_ne_of_nat_ne {n k : Nat} (h : n ≠ k) : Int.ofNat n ≠ Int.ofNat k := by
-  intro hi; exact h (Int.ofNat.inj hi)
-theorem scalarAsInt_u8 (n : Nat) (hn : n < U8_MOD) :
-    scalarAsInt ⟨.i8, false, BitVec.ofNat 128 n⟩ = Int.ofNat n := decodeScalar_u8 n hn
-theorem closedNegativeU8_of_pred {rv : SymVal} {env : SymEnv} (h : isClosedNegU8 rv = true) :
-    ∃ n, rv.eval env = Helpers.u8Val n ∧
-      scalarAsInt ⟨.i8, false, BitVec.ofNat 128 n⟩ = Int.ofNat n ∧ Spec.closedNegative (Int.ofNat n) := by
-  let ⟨n, h1, h31, hv⟩ := isClosedNegU8_sound h env; have hn : n < U8_MOD := Nat.lt_of_le_of_lt h31 (by decide); exact ⟨n, hv, decodeScalar_u8 n hn, closedNegative_of_range h1 h31⟩
 theorem pred0_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_0 args) (hpc : pc.eval (envOfList args) = true) (hp : pred0 pc rv = true) :
     Spec.botDispatchContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
@@ -218,14 +152,10 @@ theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
       cases (bool_or_eq_true_iff _ _).mp hOrB with
       | inl h =>
         have hA := atomBool_eval_of_hasAtom h hpc adapterE
-        refine ⟨fun _ => rfl,
-          fun ⟨h1, _, _⟩ => (by dsimp only [env] at h1; rw [hA] at h1; cases h1),
-          fun ⟨h1, _, _⟩ => (by dsimp only [env] at h1; rw [hA] at h1; cases h1)⟩
+        refine ⟨fun _ => rfl, fun ⟨h1, _, _⟩ => (by dsimp only [env] at h1; rw [hA] at h1; cases h1), fun ⟨h1, _, _⟩ => (by dsimp only [env] at h1; rw [hA] at h1; cases h1)⟩
       | inr h =>
         have hM := atomBool_eval_of_hasAtom h hpc markerE
-        refine ⟨fun _ => rfl,
-          fun ⟨_, h2, _⟩ => (by dsimp only [env] at h2; rw [hM] at h2; cases h2),
-          fun ⟨_, h2, _⟩ => (by dsimp only [env] at h2; rw [hM] at h2; cases h2)⟩
+        refine ⟨fun _ => rfl, fun ⟨_, h2, _⟩ => (by dsimp only [env] at h2; rw [hM] at h2; cases h2), fun ⟨_, h2, _⟩ => (by dsimp only [env] at h2; rw [hM] at h2; cases h2)⟩
     | inr hpB =>
       have hAnd2 := bool_and_left hpB; have hAnd1 := bool_and_left hAnd2; have hVar := bool_and_left hAnd1; have hA := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_right hAnd2) hpc markerE; have hOr := bool_and_right hpB; have hMode : modeN = 1 ∨ modeN = 2 ∨ modeN = 3 := by
         cases (bool_or_eq_true_iff _ _).mp hOr with
@@ -237,24 +167,20 @@ theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
       rw [isVarU8_sound hVar env modeE modeB]; rw [← hMap]
       dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]
       rw [int_eval_var_u8_of_env modeE modeB, scalarAsInt_u8 modeN modeB]
-      refine ⟨fun h => (by dsimp only [env] at h; cases h with | inl h1 => rw [hA] at h1; cases h1 | inr h2 => rw [hM] at h2; cases h2),
-        fun ⟨_, _, hBad⟩ => ?_, fun _ => rfl⟩
+      refine ⟨fun h => (by dsimp only [env] at h; cases h with | inl h1 => rw [hA] at h1; cases h1 | inr h2 => rw [hM] at h2; cases h2), fun ⟨_, _, hBad⟩ => ?_, fun _ => rfl⟩
       cases hMode with
       | inl h1 =>
-        subst h1
-        cases hBad with
+        subst h1; cases hBad with
         | inl h0 => exact absurd (Int.ofNat.inj h0) (by decide)
         | inr hgt => exact absurd ((int_ofNat_lt_iff 3 1).mp hgt) (by decide)
       | inr h23 =>
         cases h23 with
         | inl h2 =>
-          subst h2
-          cases hBad with
+          subst h2; cases hBad with
           | inl h0 => exact absurd (Int.ofNat.inj h0) (by decide)
           | inr hgt => exact absurd ((int_ofNat_lt_iff 3 2).mp hgt) (by decide)
         | inr h3 =>
-          subst h3
-          cases hBad with
+          subst h3; cases hBad with
           | inl h0 => exact absurd (Int.ofNat.inj h0) (by decide)
           | inr hgt => exact absurd ((int_ofNat_lt_iff 3 3).mp hgt) (by decide)
   | inr hpC =>
@@ -262,8 +188,7 @@ theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
     rw [isLitU8_sound h0 env]; rw [← hMap]
     dsimp only [Spec.hermesOpsLiaisonContract, Helpers.u8Val]
     rw [int_eval_var_u8_of_env modeE modeB, scalarAsInt_u8 0 (by decide)]
-    refine ⟨fun h => (by dsimp only [env] at h; cases h with | inl h1 => rw [hA] at h1; cases h1 | inr h2 => rw [hM] at h2; cases h2),
-      fun _ => rfl, fun ⟨_, _, hGe1, hLe3⟩ => ?_⟩
+    refine ⟨fun h => (by dsimp only [env] at h; cases h with | inl h1 => rw [hA] at h1; cases h1 | inr h2 => rw [hM] at h2; cases h2), fun _ => rfl, fun ⟨_, _, hGe1, hLe3⟩ => ?_⟩
     have hGe1N : 1 ≤ modeN := (int_ofNat_le_iff 1 modeN).mp hGe1
     have hLe3N : modeN ≤ 3 := (int_ofNat_le_iff modeN 3).mp hLe3
     cases modeN with
@@ -338,28 +263,17 @@ public theorem verify : Expected.claim := by
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
   · intro defId body found
     cases defId with
-    | zero =>
-      injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_0_contract
-    | succ d0 =>
-      cases d0 with
-      | zero =>
-        injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_1_contract
-      | succ d1 =>
-        cases d1 with
-        | zero =>
-          injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_2_contract
-        | succ d2 =>
-          cases d2 with
-          | zero =>
-            injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_3_contract
-          | succ d3 =>
-            cases d3 with
-            | zero =>
-              injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_4_contract
-            | succ d4 =>
-              cases d4 with
-              | zero =>
-                injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_5_contract
+    | zero => injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_0_contract
+    | succ d0 => cases d0 with
+      | zero => injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_1_contract
+      | succ d1 => cases d1 with
+        | zero => injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_2_contract
+        | succ d2 => cases d2 with
+          | zero => injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_3_contract
+          | succ d3 => cases d3 with
+            | zero => injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_4_contract
+            | succ d4 => cases d4 with
+              | zero => injection found with hb; subst hb; exact bodyVerified_of_contract rfl body_5_contract
               | succ _ => cases found
   · refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     · exact ⟨0, Captured.body_0, rfl, rfl, rfl, body_0_contract, fun _ => body_0_inhabited⟩

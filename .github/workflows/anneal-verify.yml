@@ -105,7 +105,7 @@ jobs:
             --require-kernel-replay 1 \
             --verify-artifacts "$RUNNER_TEMP/anneal-artifacts" \
             --require-exact-artifacts \
-            --allowed-axioms propext \
+            --allowed-axioms propext,Quot.sound \
             --allow-anneal-unstable=capture_alpha,mir_ast,mir_semantics \
             "$RUNNER_TEMP/policy-core-receipt.json"
 

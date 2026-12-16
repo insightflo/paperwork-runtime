@@ -13,6 +13,7 @@
     "sources": [
       { "module": "Spec", "path": "Spec.lean", "role": "specification" },
       { "module": "Helpers", "path": "Helpers.lean", "role": "proof" },
+      { "module": "Atoms", "path": "Atoms.lean", "role": "proof" },
       { "module": "Proof", "path": "Proof.lean", "role": "proof" }
     ]
   }
