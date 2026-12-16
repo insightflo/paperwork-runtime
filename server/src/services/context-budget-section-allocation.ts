@@ -5,6 +5,8 @@ import type { ContextBudgetEstimate, ContextBudgetPreflightPolicy } from "./cont
 import { allocateContextWindow, type ContextBudgetDecision, type ContextSegment } from "./context-window-budgeter.js";
 import { allocatePromptSectionBudgets, type PromptBudgetAllocationResult, type PromptSectionBudgetSpec } from "./prompt-budget-allocator.js";
 
+export const CHARS_PER_TOKEN = 4;
+
 export interface ContextBudgetSectionAllocation {
   budgetTokens: number;
   sectionBudgets: PromptBudgetAllocationResult;
@@ -14,11 +16,17 @@ export interface ContextBudgetSectionAllocation {
 }
 
 function deriveAllocationBudgetTokens(policy: ContextBudgetPreflightPolicy): number {
-  const charDerivedTokens = policy.maxEstimatedChars > 0 ? Math.ceil(policy.maxEstimatedChars / 4) : 0;
-  if (policy.maxEstimatedTokens > 0 && charDerivedTokens > 0) {
-    return Math.min(policy.maxEstimatedTokens, charDerivedTokens);
+  const reserveOutputTokens = policy.reserveOutputTokens ?? 0;
+  const effectiveTokenBudget = policy.maxEstimatedTokens > 0
+    ? Math.max(0, policy.maxEstimatedTokens - reserveOutputTokens)
+    : 0;
+  const charDerivedTokens = policy.maxEstimatedChars > 0
+    ? Math.ceil(policy.maxEstimatedChars / CHARS_PER_TOKEN)
+    : 0;
+  if (policy.maxEstimatedTokens > 0 && policy.maxEstimatedChars > 0) {
+    return Math.min(effectiveTokenBudget, charDerivedTokens);
   }
-  return Math.max(policy.maxEstimatedTokens, charDerivedTokens);
+  return policy.maxEstimatedTokens > 0 ? effectiveTokenBudget : charDerivedTokens;
 }
 
 export function computePreflightSectionAllocation(
@@ -55,7 +63,7 @@ export function computePreflightSectionAllocation(
   ];
   const sections = sectionRows.map((section) => ({
     ...section,
-    tokens: Math.ceil(section.chars / 4),
+    tokens: Math.ceil(section.chars / CHARS_PER_TOKEN),
   }));
 
   const specs: PromptSectionBudgetSpec[] = sections.map((s) => ({
@@ -75,7 +83,7 @@ export function computePreflightSectionAllocation(
   const sectionBudgets = allocatePromptSectionBudgets(budgetTokens, specs);
   const windowDecision = allocateContextWindow(segments, {
     modelMaxTokens: budgetTokens,
-    reserveOutputTokens: policy.reserveOutputTokens ?? 0,
+    reserveOutputTokens: 0,
     safetyMarginTokens: 0,
   });
 

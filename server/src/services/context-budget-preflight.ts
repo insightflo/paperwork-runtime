@@ -3,6 +3,7 @@ import path from "node:path";
 import { buildPaperclipRuntimeBrief, renderTemplate } from "@paperwork/adapter-utils";
 import { asBoolean, asNumber, parseObject } from "../adapters/utils.js";
 import {
+  CHARS_PER_TOKEN,
   computePreflightSectionAllocation,
   estimatePromptChars,
   estimateRuntimeNoteChars,
@@ -44,6 +45,9 @@ export interface ContextBudgetPreflightResult {
 const DEFAULT_HEARTBEAT_PROMPT =
   "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperwork work. Follow the Paperwork heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. Never claim work by PATCHing an issue to in_progress; only POST /api/issues/{issueId}/checkout may move work into in_progress. Do not invent alternate completion routes; use PATCH /api/issues/{issueId} for done/blocked updates and POST /api/issues/{issueId}/release only to give work back. If no assignments are returned, exit the heartbeat.";
 
+const OPTIONAL_SECTION_DROP_ORDER = ["vision_delegation_brief", "agent_memory", "bootstrap_prompt"] as const;
+type OptionalSectionDropId = (typeof OPTIONAL_SECTION_DROP_ORDER)[number];
+
 export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): ContextBudgetPreflightPolicy | null {
   const runtime = parseObject(runtimeConfig);
   const heartbeat = parseObject(runtime.heartbeat);
@@ -77,7 +81,7 @@ export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): Conte
 }
 
 function estimateTokensFromChars(chars: number) {
-  return Math.ceil(chars / 4);
+  return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
 export async function evaluateContextBudgetPreflight(input: {
@@ -166,27 +170,20 @@ export async function evaluateContextBudgetPreflight(input: {
   };
 
   if (!policy || !policy.enabled) {
-    return {
-      blocked: false,
-      policy,
-      estimate,
-      reason: null,
-      excludedSectionIds: [],
-      allocation: null,
-    };
+    return { blocked: false, policy, estimate, reason: null, excludedSectionIds: [], allocation: null };
   }
 
   const allocation = computePreflightSectionAllocation(estimate, policy);
-  const excludedSectionIds = allocation?.windowDecision.excludedIds ?? [];
   const topSectionSuffix = allocation?.topSection
     ? ` (top section: ${allocation.topSection.name}=${allocation.topSection.tokens} tok)`
     : "";
   const reserveOutputTokens = policy.reserveOutputTokens ?? 0;
-  const effectiveTokenLimit = policy.maxEstimatedTokens > 0
+  const hasTokenLimit = policy.maxEstimatedTokens > 0;
+  const effectiveTokenLimit = hasTokenLimit
     ? Math.max(0, policy.maxEstimatedTokens - reserveOutputTokens)
     : Number.POSITIVE_INFINITY;
   const exceedsChars = policy.maxEstimatedChars > 0 && estimatedChars > policy.maxEstimatedChars;
-  const exceedsTokens = estimatedTokens > effectiveTokenLimit;
+  const exceedsTokens = hasTokenLimit && estimatedTokens > effectiveTokenLimit;
 
   if (exceedsChars || exceedsTokens) {
     const reason = exceedsChars
@@ -194,26 +191,50 @@ export async function evaluateContextBudgetPreflight(input: {
       : reserveOutputTokens > 0
         ? `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${effectiveTokenLimit} tokens after reserving output tokens${topSectionSuffix}`
         : `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens${topSectionSuffix}`;
-
-    if (allocation && excludedSectionIds.length > 0 && allocation.windowDecision.overflowRequiredTokens === 0) {
-      const droppedOptionalChars = excludedSectionIds.reduce(
-        (sum, sectionId) => sum + (allocation.sectionChars[sectionId] ?? 0),
-        0,
-      );
-      const effectiveEstimatedChars = Math.max(0, estimatedChars - droppedOptionalChars);
-      const effectiveEstimatedTokens = estimateTokensFromChars(effectiveEstimatedChars);
-      if (
-        effectiveEstimatedTokens <= effectiveTokenLimit &&
-        (!policy.maxEstimatedChars || effectiveEstimatedChars <= policy.maxEstimatedChars)
-      ) {
-        return { blocked: false, policy, estimate, reason: null, excludedSectionIds, allocation };
+    const optionalChars: Record<OptionalSectionDropId, number> = {
+      vision_delegation_brief: visionBrief.length,
+      agent_memory: agentMemoryBrief.length,
+      bootstrap_prompt: renderedBootstrapPrompt.length,
+    };
+    const nonEmptyOptionalIds = OPTIONAL_SECTION_DROP_ORDER.filter((sectionId) => optionalChars[sectionId] > 0);
+    const dropped = new Set<OptionalSectionDropId>();
+    for (const sectionId of allocation?.windowDecision.excludedIds ?? []) {
+      if ((nonEmptyOptionalIds as readonly string[]).includes(sectionId)) {
+        dropped.add(sectionId as OptionalSectionDropId);
       }
     }
-
-    return { blocked: true, policy, estimate, reason, excludedSectionIds, allocation };
+    const estimateCharsWithDrops = () => estimatePromptChars({
+      adapterType: input.adapterType,
+      renderedPrompt,
+      renderedBootstrapPrompt: dropped.has("bootstrap_prompt") ? "" : renderedBootstrapPrompt,
+      sessionHandoffChars,
+      instructionsChars: instructions.estimatedChars,
+      instructionsSystemPromptChars: instructions.systemPromptChars,
+      runtimeNoteChars,
+      agentMemoryBrief: dropped.has("agent_memory") ? "" : agentMemoryBrief,
+      visionBrief: dropped.has("vision_delegation_brief") ? "" : visionBrief,
+    });
+    const fitsBudget = (chars: number) => {
+      const tokens = Math.ceil(chars / CHARS_PER_TOKEN);
+      return (!policy.maxEstimatedChars || chars <= policy.maxEstimatedChars)
+        && (!hasTokenLimit || tokens <= effectiveTokenLimit);
+    };
+    let effectiveChars = estimateCharsWithDrops();
+    if (!fitsBudget(effectiveChars)) {
+      for (const sectionId of nonEmptyOptionalIds) {
+        if (dropped.has(sectionId)) continue;
+        dropped.add(sectionId);
+        effectiveChars = estimateCharsWithDrops();
+        if (fitsBudget(effectiveChars)) break;
+      }
+    }
+    if (dropped.size > 0 && fitsBudget(effectiveChars)) {
+      return { blocked: false, policy, estimate, reason: null, excludedSectionIds: Array.from(dropped), allocation };
+    }
+    return { blocked: true, policy, estimate, reason, excludedSectionIds: [], allocation };
   }
 
-  return { blocked: false, policy, estimate, reason: null, excludedSectionIds, allocation };
+  return { blocked: false, policy, estimate, reason: null, excludedSectionIds: [], allocation };
 }
 
 async function readInstructionsPayload(input: {
