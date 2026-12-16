@@ -1146,6 +1146,7 @@ dependencies = [
 name = "paperwork-runtime-guard-core"
 version = "0.1.0"
 dependencies = [
+ "paperwork-policy-core",
  "regex",
  "serde",
  "serde_json",
