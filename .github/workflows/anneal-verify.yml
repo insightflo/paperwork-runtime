@@ -70,6 +70,7 @@ jobs:
           mkdir -p "$HOME/.cache/anneal-olean"
           export ANNEAL_OLEAN_CACHE_DIR="$HOME/.cache/anneal-olean"
           cargo anneal verify \
+            --lean-memory-mb 6144 \
             --request crates/policy-core/request.json \
             --receipt-out "$RUNNER_TEMP/policy-core-receipt.json" \
             --artifacts "$RUNNER_TEMP/anneal-artifacts"

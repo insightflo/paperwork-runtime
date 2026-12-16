@@ -109,14 +109,14 @@ theorem listAll_sound {α : Type} {xs : List α} {f : α → Bool} {x : α} (hAl
     | head _ => exact Anneal.InitLemmas.bool_and_left hAll
     | tail _ hT => exact ih (Anneal.InitLemmas.bool_and_right hAll) hT
 noncomputable def checkBodyLeaves (p : Program) (defId : DefId) (body : Body) (pred : SymBool → SymVal → Bool) : Bool :=
-  match symProgRunPaths (entryProgForBody p defId) 256
+  match symProgRunPaths (entryProgForBody p defId) 80
     (symProgEntry defId body (mkSymArgs 0 (bodyParamTys body))) false with
   | some leaves => leaves.all (fun lf => lf.conds.isEmpty && pred lf.pathCond lf.retVal)
   | none => false
 theorem bodyContract_of_checkLeaves {p : Program} {defId : DefId} {body : Body} {c : FnContract} {pred : SymBool → SymVal → Bool} (hBody : Trusted.MirSemantics.getElem? p.bodies defId = some body) (hAdm : BodyStaticAdmitted p body = true) (hChk : checkBodyLeaves p defId body pred = true) (hTypes : allBoolOrU8 (bodyParamTys body) = true) (hPred : ∀ args pc rv, ValidEntryArgs body args → pc.eval (envOfList args) = true → pred pc rv = true → c.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩) :
     BodyContractSatisfied p defId body c := by
   unfold checkBodyLeaves at hChk
-  cases hPaths : symProgRunPaths (entryProgForBody p defId) 256
+  cases hPaths : symProgRunPaths (entryProgForBody p defId) 80
     (symProgEntry defId body (mkSymArgs 0 (bodyParamTys body))) false with
   | none => rw [hPaths] at hChk; cases hChk
   | some leaves =>
