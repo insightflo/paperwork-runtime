@@ -217,6 +217,7 @@ theorem eval_cmp_gt_u8 {env : SymEnv} {idx n k : Nat} (hEnv : env idx = u8Val n)
   rw [hEnv]
   dsimp only [u8Val]
   rw [truncateBitsComp_u8_of_lt n hn, truncateBitsComp_u8_of_lt k hk, evalBinOpComp_eq, (evalBinOp_cmp_eq .i8 false (BitVec.ofNat 128 n) (BitVec.ofNat 128 k)).2.2.2.2.1, decodeScalar_u8 n hn, decodeScalar_u8 k hk]
+theorem eval_not_sym (env : SymEnv) (b : SymBool) : (SymBool.not b).eval env = !(b.eval env) := rfl
 theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomEqU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n = k := by
   unfold atomEqU8 at ha; split at ha
   · rename_i i bits
@@ -229,7 +230,7 @@ theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha)
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
-    change !(SymBool.eval env (.cmp .ne (.var i .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_ne_u8 hEnv hn hk] at he
+    rw [eval_not_sym] at he; rw [eval_cmp_ne_u8 hEnv hn hk] at he
     cases hq : (Int.ofNat n == Int.ofNat k) with
     | true => exact Int.ofNat.inj (Anneal.MirSymExec.int_beq_iff_eq.mp hq)
     | false => simp [bne, hq] at he
@@ -246,7 +247,7 @@ theorem atomNeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha)
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
-    intro hnk; subst hnk; change !(SymBool.eval env (.cmp .eq (.var i .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_eq_u8 hEnv hn hn] at he; simp at he
+    intro hnk; subst hnk; rw [eval_not_sym] at he; rw [eval_cmp_eq_u8 hEnv hn hn] at he; simp at he
   · cases ha
 theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomLeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≤ k := by
   unfold atomLeU8 at ha; split at ha
@@ -260,7 +261,7 @@ theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha)
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
-    change !(SymBool.eval env (.cmp .gt (.var i .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_gt_u8 hEnv hn hk] at he
+    rw [eval_not_sym] at he; rw [eval_cmp_gt_u8 hEnv hn hk] at he
     cases hle : decide (n ≤ k) with
     | true => exact of_decide_eq_true hle
     | false =>
