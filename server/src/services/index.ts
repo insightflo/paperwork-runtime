@@ -44,3 +44,4 @@ export { workflowService } from "./workflow/engine.js";
 export { toolService } from "./tools/registry.js";
 export { knowledgeService } from "./knowledge/base.js";
 export { createScheduler, scheduleStore, computeNextRun } from "./scheduler/index.js";
+export { searchGatewayToolsBm25, tokenizeToolText, type IndexableGatewayTool } from "./mcp-gateway/tool-bm25-index.js";
