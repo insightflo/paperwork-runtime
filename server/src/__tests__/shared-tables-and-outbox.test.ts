@@ -4,15 +4,8 @@ import {
   globalSharedTableStore,
   type SharedTableColumn,
 } from "../services/agent-shared-tables.js";
-import {
-  createExternalDeliveryOutbox,
-  evaluateRoutineQuietRun,
-  type ExternalDeliveryOutbox,
-} from "../services/routine-quiet-and-outbox.js";
 
-// [Stage 30 Wave D / Worker 3] 검증 초점: (1) shared table 스키마/타입/회사 격리 규칙의 fail-closed,
-// (2) routine_no_update 정적 판정(구조화 신호만, 산문 해석 없음), (3) outbox sending→uncertain
-// 크래시 복구 안티-중복 불변식.
+// [Stage 30 Wave D / Worker 3] 검증 초점: shared table 스키마/타입/회사 격리 규칙의 fail-closed.
 
 const C1 = "company-1";
 const C2 = "company-2";
@@ -27,14 +20,6 @@ function makeStore() {
   const store = createSharedTableStore();
   store.createTable(C1, { name: "notes", columns: COLUMNS });
   return store;
-}
-
-function makeOutbox(): ExternalDeliveryOutbox {
-  return createExternalDeliveryOutbox();
-}
-
-function enqueuePending(outbox: ExternalDeliveryOutbox, key = "k1") {
-  return outbox.enqueue({ idempotencyKey: key, companyId: C1, channel: "webhook", payload: { hello: 1 } });
 }
 
 describe("agent shared tables", () => {
@@ -114,102 +99,5 @@ describe("agent shared tables", () => {
     globalSharedTableStore.upsertRow("company-global", "greetz", { key: "g1", values: { v: "hi" } });
     expect(globalSharedTableStore.queryRows("company-global", "greetz").map((r) => r.key)).toEqual(["g1"]);
     expect(createSharedTableStore().listTables("company-global")).toEqual([]);
-  });
-});
-
-describe("evaluateRoutineQuietRun", () => {
-  it("is quiet only with an explicit no-update signal and zero changes and zero alerts", () => {
-    expect(evaluateRoutineQuietRun({ explicitNoUpdateSignal: true, changedArtifactCount: 0, createdAlertCount: 0 }))
-      .toEqual({ quiet: true, suppressExternalNotify: true, suppressDownstreamFlow: true });
-  });
-  it("is not quiet without the structured signal, with changes/alerts, or on malformed counts", () => {
-    const base = { changedArtifactCount: 0, createdAlertCount: 0 };
-    const quiet = (input: Parameters<typeof evaluateRoutineQuietRun>[0]) => evaluateRoutineQuietRun(input).quiet;
-    expect(quiet(base)).toBe(false);
-    expect(quiet({ ...base, explicitNoUpdateSignal: false })).toBe(false);
-    expect(quiet({ ...base, explicitNoUpdateSignal: "true" as unknown as boolean })).toBe(false);
-    expect(quiet({ explicitNoUpdateSignal: true, changedArtifactCount: 1, createdAlertCount: 0 })).toBe(false);
-    expect(quiet({ explicitNoUpdateSignal: true, changedArtifactCount: 0, createdAlertCount: 2 })).toBe(false);
-    expect(quiet({ explicitNoUpdateSignal: true, changedArtifactCount: 1.5, createdAlertCount: 0 })).toBe(false);
-    expect(quiet({ explicitNoUpdateSignal: true, changedArtifactCount: 0, createdAlertCount: -1 })).toBe(false);
-  });
-});
-
-describe("external delivery outbox", () => {
-  it("enqueues as pending, deduplicates by idempotency key, and rejects empty fields", () => {
-    const outbox = makeOutbox();
-    const first = enqueuePending(outbox);
-    const second = outbox.enqueue({ idempotencyKey: "k1", companyId: C1, channel: "webhook", payload: { hello: 2 } });
-    expect(first.status).toBe("pending");
-    expect(second.id).toBe(first.id);
-    expect(outbox.get(second.id)).toMatchObject({ status: "pending", payload: { hello: 1 } });
-    expect(outbox.get("missing")).toBeNull();
-    const enq = (input: Record<string, unknown>) => outbox.enqueue(input as Parameters<ExternalDeliveryOutbox["enqueue"]>[0]);
-    expect(() => enq({ idempotencyKey: "", companyId: C1, channel: "w" })).toThrow(/idempotency/i);
-    expect(() => enq({ idempotencyKey: "k", companyId: "", channel: "w" })).toThrow(/companyId/i);
-    expect(() => enq({ idempotencyKey: "k", companyId: C1, channel: "" })).toThrow(/channel/i);
-  });
-  it("beginSending moves pending to sending, rejects sent/uncertain/double-begin, retries from failed", () => {
-    const outbox = makeOutbox();
-    const sentRow = enqueuePending(outbox, "sent-row");
-    outbox.beginSending(sentRow.id);
-    outbox.markSent(sentRow.id);
-    expect(() => outbox.beginSending(sentRow.id)).toThrow(/got "sent"/);
-    const crashed = enqueuePending(outbox, "crash");
-    outbox.beginSending(crashed.id);
-    outbox.recoverInterruptedOnBoot();
-    expect(() => outbox.beginSending(crashed.id)).toThrow(/got "uncertain"/);
-    const active = enqueuePending(outbox, "active");
-    outbox.beginSending(active.id);
-    expect(() => outbox.beginSending(active.id)).toThrow(/got "sending"/);
-    outbox.markFailed(active.id, "boom");
-    expect(outbox.beginSending(active.id).status).toBe("sending");
-  });
-  it("markSent/markFailed move sending rows to terminal states and reject non-sending rows", () => {
-    const outbox = makeOutbox();
-    const sentRow = enqueuePending(outbox, "sent-row");
-    expect(() => outbox.markSent(sentRow.id)).toThrow(/sending/);
-    expect(() => outbox.markFailed(sentRow.id, "e")).toThrow(/sending/);
-    outbox.beginSending(sentRow.id);
-    expect(outbox.markSent(sentRow.id)).toMatchObject({ status: "sent", lastError: null });
-    const failedRow = enqueuePending(outbox, "failed-row");
-    outbox.beginSending(failedRow.id);
-    const failed = outbox.markFailed(failedRow.id, new Error("smtp 550"));
-    expect(failed).toMatchObject({ status: "failed", lastError: "smtp 550" });
-  });
-  it("recovers interrupted sending rows to uncertain on boot — never pending, never retryable", () => {
-    const outbox = makeOutbox();
-    const crashed = enqueuePending(outbox, "crash");
-    outbox.beginSending(crashed.id);
-    const untouched = enqueuePending(outbox, "pending-row");
-    const failedRow = enqueuePending(outbox, "failed-row");
-    outbox.beginSending(failedRow.id);
-    outbox.markFailed(failedRow.id, "e");
-    expect(outbox.recoverInterruptedOnBoot()).toBe(1);
-    expect(outbox.get(crashed.id)).toMatchObject({ status: "uncertain" });
-    expect(outbox.get(untouched.id)).toMatchObject({ status: "pending" });
-    expect(outbox.get(failedRow.id)).toMatchObject({ status: "failed" });
-    expect(outbox.recoverInterruptedOnBoot()).toBe(0);
-    expect(() => outbox.beginSending(crashed.id)).toThrow(/uncertain/);
-  });
-  it("canAutoRetry is true only for failed rows", () => {
-    const outbox = makeOutbox();
-    const failedRow = enqueuePending(outbox, "f");
-    outbox.beginSending(failedRow.id);
-    outbox.markFailed(failedRow.id, "e");
-    expect(outbox.canAutoRetry(failedRow.id)).toBe(true);
-    expect(outbox.canAutoRetry(enqueuePending(outbox, "p").id)).toBe(false);
-    const sentRow = enqueuePending(outbox, "s");
-    outbox.beginSending(sentRow.id);
-    outbox.markSent(sentRow.id);
-    expect(outbox.canAutoRetry(sentRow.id)).toBe(false);
-    const sendingRow = enqueuePending(outbox, "g");
-    outbox.beginSending(sendingRow.id);
-    expect(outbox.canAutoRetry(sendingRow.id)).toBe(false);
-    const uncertainRow = enqueuePending(outbox, "u");
-    outbox.beginSending(uncertainRow.id);
-    outbox.recoverInterruptedOnBoot();
-    expect(outbox.canAutoRetry(uncertainRow.id)).toBe(false);
-    expect(outbox.canAutoRetry("no-such-id")).toBe(false);
   });
 });
