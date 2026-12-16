@@ -5,19 +5,28 @@ import type { ContextBudgetEstimate, ContextBudgetPreflightPolicy } from "./cont
 import { allocateContextWindow, type ContextBudgetDecision, type ContextSegment } from "./context-window-budgeter.js";
 import { allocatePromptSectionBudgets, type PromptBudgetAllocationResult, type PromptSectionBudgetSpec } from "./prompt-budget-allocator.js";
 
+export const CHARS_PER_TOKEN = 4;
+
 export interface ContextBudgetSectionAllocation {
   budgetTokens: number;
   sectionBudgets: PromptBudgetAllocationResult;
   windowDecision: ContextBudgetDecision;
+  sectionChars: Record<string, number>;
   topSection: { name: string; tokens: number } | null;
 }
 
 function deriveAllocationBudgetTokens(policy: ContextBudgetPreflightPolicy): number {
-  const charDerivedTokens = policy.maxEstimatedChars > 0 ? Math.ceil(policy.maxEstimatedChars / 4) : 0;
-  if (policy.maxEstimatedTokens > 0 && charDerivedTokens > 0) {
-    return Math.min(policy.maxEstimatedTokens, charDerivedTokens);
+  const reserveOutputTokens = policy.reserveOutputTokens ?? 0;
+  const effectiveTokenBudget = policy.maxEstimatedTokens > 0
+    ? Math.max(0, policy.maxEstimatedTokens - reserveOutputTokens)
+    : 0;
+  const charDerivedTokens = policy.maxEstimatedChars > 0
+    ? Math.ceil(policy.maxEstimatedChars / CHARS_PER_TOKEN)
+    : 0;
+  if (policy.maxEstimatedTokens > 0 && policy.maxEstimatedChars > 0) {
+    return Math.min(effectiveTokenBudget, charDerivedTokens);
   }
-  return Math.max(policy.maxEstimatedTokens, charDerivedTokens);
+  return policy.maxEstimatedTokens > 0 ? effectiveTokenBudget : charDerivedTokens;
 }
 
 export function computePreflightSectionAllocation(
@@ -29,19 +38,33 @@ export function computePreflightSectionAllocation(
   if (budgetTokens <= 0) return null;
 
   // Same Math.ceil(chars / 4) divisor as legacy estimateTokensFromChars (sum of 4 ceilings <= total + 3).
-  const sections: ReadonlyArray<{
-    name: string;
-    tokens: number;
+  const sectionChars = {
+    rendered_prompt: estimate.renderedPromptChars,
+    instructions: estimate.instructionsChars,
+    bootstrap_prompt: estimate.renderedBootstrapPromptChars,
+    agent_memory: estimate.agentMemoryChars ?? 0,
+    vision_delegation_brief: estimate.visionBriefChars ?? 0,
+    session_handoff_and_runtime_note: estimate.sessionHandoffChars + estimate.runtimeNoteChars,
+  };
+  const sectionRows: ReadonlyArray<{
+    name: keyof typeof sectionChars;
+    chars: number;
     role: ContextSegment["role"];
     required: boolean;
     priority: number;
     weight: number;
   }> = [
-    { name: "rendered_prompt", tokens: Math.ceil(estimate.renderedPromptChars / 4), role: "user", required: true, priority: 100, weight: 3 },
-    { name: "instructions", tokens: Math.ceil(estimate.instructionsChars / 4), role: "instruction", required: true, priority: 90, weight: 4 },
-    { name: "bootstrap_prompt", tokens: Math.ceil(estimate.renderedBootstrapPromptChars / 4), role: "system", required: false, priority: 60, weight: 2 },
-    { name: "session_handoff_and_runtime_note", tokens: Math.ceil((estimate.sessionHandoffChars + estimate.runtimeNoteChars) / 4), role: "history", required: false, priority: 50, weight: 2 },
+    { name: "rendered_prompt", chars: sectionChars.rendered_prompt, role: "user", required: true, priority: 100, weight: 3 },
+    { name: "instructions", chars: sectionChars.instructions, role: "instruction", required: true, priority: 90, weight: 4 },
+    { name: "bootstrap_prompt", chars: sectionChars.bootstrap_prompt, role: "system", required: false, priority: 60, weight: 2 },
+    { name: "agent_memory", chars: sectionChars.agent_memory, role: "history", required: false, priority: 55, weight: 2 },
+    { name: "vision_delegation_brief", chars: sectionChars.vision_delegation_brief, role: "instruction", required: false, priority: 50, weight: 2 },
+    { name: "session_handoff_and_runtime_note", chars: sectionChars.session_handoff_and_runtime_note, role: "history", required: true, priority: 40, weight: 2 },
   ];
+  const sections = sectionRows.map((section) => ({
+    ...section,
+    tokens: Math.ceil(section.chars / CHARS_PER_TOKEN),
+  }));
 
   const specs: PromptSectionBudgetSpec[] = sections.map((s) => ({
     name: s.name,
@@ -71,7 +94,7 @@ export function computePreflightSectionAllocation(
     }
   }
 
-  return { budgetTokens, sectionBudgets, windowDecision, topSection };
+  return { budgetTokens, sectionBudgets, windowDecision, sectionChars, topSection };
 }
 
 export function estimateRuntimeNoteChars(input: {
@@ -111,13 +134,17 @@ export function estimatePromptChars(input: {
   instructionsChars: number;
   instructionsSystemPromptChars: number;
   runtimeNoteChars: number;
+  agentMemoryBrief?: string;
+  visionBrief?: string;
 }) {
+  const optionalSections = [input.visionBrief ?? "", input.agentMemoryBrief ?? ""];
   if (input.adapterType === "pi_local") {
     return (
       (input.instructionsSystemPromptChars || input.renderedPrompt.length) +
       joinPromptSections([
         input.renderedBootstrapPrompt,
         input.sessionHandoffChars > 0 ? "x".repeat(input.sessionHandoffChars) : "",
+        ...optionalSections,
         input.renderedPrompt,
       ]).length
     );
@@ -128,6 +155,7 @@ export function estimatePromptChars(input: {
     input.renderedBootstrapPrompt,
     input.sessionHandoffChars > 0 ? "x".repeat(input.sessionHandoffChars) : "",
     input.runtimeNoteChars > 0 ? "x".repeat(input.runtimeNoteChars) : "",
+    ...optionalSections,
     input.renderedPrompt,
   ]).length;
 }

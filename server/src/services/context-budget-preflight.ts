@@ -3,6 +3,7 @@ import path from "node:path";
 import { buildPaperclipRuntimeBrief, renderTemplate } from "@paperwork/adapter-utils";
 import { asBoolean, asNumber, parseObject } from "../adapters/utils.js";
 import {
+  CHARS_PER_TOKEN,
   computePreflightSectionAllocation,
   estimatePromptChars,
   estimateRuntimeNoteChars,
@@ -15,6 +16,7 @@ export interface ContextBudgetPreflightPolicy {
   enabled: boolean;
   maxEstimatedChars: number;
   maxEstimatedTokens: number;
+  reserveOutputTokens?: number;
 }
 
 export interface ContextBudgetEstimate {
@@ -25,6 +27,8 @@ export interface ContextBudgetEstimate {
   instructionsChars: number;
   sessionHandoffChars: number;
   runtimeNoteChars: number;
+  agentMemoryChars?: number;
+  visionBriefChars?: number;
   estimatedChars: number;
   estimatedTokens: number;
 }
@@ -34,11 +38,15 @@ export interface ContextBudgetPreflightResult {
   policy: ContextBudgetPreflightPolicy | null;
   estimate: ContextBudgetEstimate;
   reason: string | null;
+  excludedSectionIds: string[];
   allocation?: ContextBudgetSectionAllocation | null;
 }
 
 const DEFAULT_HEARTBEAT_PROMPT =
   "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperwork work. Follow the Paperwork heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. Never claim work by PATCHing an issue to in_progress; only POST /api/issues/{issueId}/checkout may move work into in_progress. Do not invent alternate completion routes; use PATCH /api/issues/{issueId} for done/blocked updates and POST /api/issues/{issueId}/release only to give work back. If no assignments are returned, exit the heartbeat.";
+
+const OPTIONAL_SECTION_DROP_ORDER = ["vision_delegation_brief", "agent_memory", "bootstrap_prompt"] as const;
+type OptionalSectionDropId = (typeof OPTIONAL_SECTION_DROP_ORDER)[number];
 
 export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): ContextBudgetPreflightPolicy | null {
   const runtime = parseObject(runtimeConfig);
@@ -49,12 +57,14 @@ export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): Conte
   const enabled = asBoolean(raw.enabled, true);
   const maxEstimatedChars = Math.max(0, Math.floor(asNumber(raw.maxEstimatedChars, 0)));
   const maxEstimatedTokens = Math.max(0, Math.floor(asNumber(raw.maxEstimatedTokens, 0)));
+  const reserveOutputTokens = Math.max(0, Math.floor(asNumber(raw.reserveOutputTokens, 0)));
 
   if (!enabled) {
     return {
       enabled: false,
       maxEstimatedChars,
       maxEstimatedTokens,
+      reserveOutputTokens,
     };
   }
 
@@ -66,11 +76,12 @@ export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): Conte
     enabled,
     maxEstimatedChars,
     maxEstimatedTokens,
+    reserveOutputTokens,
   };
 }
 
 function estimateTokensFromChars(chars: number) {
-  return Math.ceil(chars / 4);
+  return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
 export async function evaluateContextBudgetPreflight(input: {
@@ -83,6 +94,8 @@ export async function evaluateContextBudgetPreflight(input: {
   hasResumableSession: boolean;
   cwd: string;
   authTokenPresent?: boolean;
+  agentMemoryBrief?: string | null;
+  visionBrief?: string | null;
 }): Promise<ContextBudgetPreflightResult> {
   const policy = parseContextBudgetPreflightPolicy(input.runtimeConfig);
   const promptTemplate = String(input.adapterConfig.promptTemplate ?? DEFAULT_HEARTBEAT_PROMPT).trim() || DEFAULT_HEARTBEAT_PROMPT;
@@ -116,6 +129,8 @@ export async function evaluateContextBudgetPreflight(input: {
     cwd: input.cwd,
     piSystemPromptChars: renderedPiDefaultPrompt.length,
   });
+  const agentMemoryBrief = typeof input.agentMemoryBrief === "string" ? input.agentMemoryBrief.trim() : "";
+  const visionBrief = typeof input.visionBrief === "string" ? input.visionBrief.trim() : "";
   const runtimeBrief = buildPaperclipRuntimeBrief(input.context);
   const sessionHandoffChars = runtimeBrief.length;
   const promptTemplateChars = promptTemplate.length;
@@ -136,6 +151,8 @@ export async function evaluateContextBudgetPreflight(input: {
     instructionsChars: instructions.estimatedChars,
     instructionsSystemPromptChars: instructions.systemPromptChars,
     runtimeNoteChars,
+    agentMemoryBrief,
+    visionBrief,
   });
   const estimatedTokens = estimateTokensFromChars(estimatedChars);
   const estimate: ContextBudgetEstimate = {
@@ -146,52 +163,78 @@ export async function evaluateContextBudgetPreflight(input: {
     instructionsChars: instructions.estimatedChars,
     sessionHandoffChars,
     runtimeNoteChars,
+    agentMemoryChars: agentMemoryBrief.length,
+    visionBriefChars: visionBrief.length,
     estimatedChars,
     estimatedTokens,
   };
 
   if (!policy || !policy.enabled) {
-    return {
-      blocked: false,
-      policy,
-      estimate,
-      reason: null,
-      allocation: null,
-    };
+    return { blocked: false, policy, estimate, reason: null, excludedSectionIds: [], allocation: null };
   }
 
   const allocation = computePreflightSectionAllocation(estimate, policy);
   const topSectionSuffix = allocation?.topSection
     ? ` (top section: ${allocation.topSection.name}=${allocation.topSection.tokens} tok)`
     : "";
+  const reserveOutputTokens = policy.reserveOutputTokens ?? 0;
+  const hasTokenLimit = policy.maxEstimatedTokens > 0;
+  const effectiveTokenLimit = hasTokenLimit
+    ? Math.max(0, policy.maxEstimatedTokens - reserveOutputTokens)
+    : Number.POSITIVE_INFINITY;
+  const exceedsChars = policy.maxEstimatedChars > 0 && estimatedChars > policy.maxEstimatedChars;
+  const exceedsTokens = hasTokenLimit && estimatedTokens > effectiveTokenLimit;
 
-  if (policy.maxEstimatedChars > 0 && estimatedChars > policy.maxEstimatedChars) {
-    return {
-      blocked: true,
-      policy,
-      estimate,
-      reason: `Estimated prompt context ${estimatedChars} chars exceeds budget ${policy.maxEstimatedChars} chars${topSectionSuffix}`,
-      allocation,
+  if (exceedsChars || exceedsTokens) {
+    const reason = exceedsChars
+      ? `Estimated prompt context ${estimatedChars} chars exceeds budget ${policy.maxEstimatedChars} chars${topSectionSuffix}`
+      : reserveOutputTokens > 0
+        ? `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${effectiveTokenLimit} tokens after reserving output tokens${topSectionSuffix}`
+        : `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens${topSectionSuffix}`;
+    const optionalChars: Record<OptionalSectionDropId, number> = {
+      vision_delegation_brief: visionBrief.length,
+      agent_memory: agentMemoryBrief.length,
+      bootstrap_prompt: renderedBootstrapPrompt.length,
     };
+    const nonEmptyOptionalIds = OPTIONAL_SECTION_DROP_ORDER.filter((sectionId) => optionalChars[sectionId] > 0);
+    const dropped = new Set<OptionalSectionDropId>();
+    for (const sectionId of allocation?.windowDecision.excludedIds ?? []) {
+      if ((nonEmptyOptionalIds as readonly string[]).includes(sectionId)) {
+        dropped.add(sectionId as OptionalSectionDropId);
+      }
+    }
+    const estimateCharsWithDrops = () => estimatePromptChars({
+      adapterType: input.adapterType,
+      renderedPrompt,
+      renderedBootstrapPrompt: dropped.has("bootstrap_prompt") ? "" : renderedBootstrapPrompt,
+      sessionHandoffChars,
+      instructionsChars: instructions.estimatedChars,
+      instructionsSystemPromptChars: instructions.systemPromptChars,
+      runtimeNoteChars,
+      agentMemoryBrief: dropped.has("agent_memory") ? "" : agentMemoryBrief,
+      visionBrief: dropped.has("vision_delegation_brief") ? "" : visionBrief,
+    });
+    const fitsBudget = (chars: number) => {
+      const tokens = Math.ceil(chars / CHARS_PER_TOKEN);
+      return (!policy.maxEstimatedChars || chars <= policy.maxEstimatedChars)
+        && (!hasTokenLimit || tokens <= effectiveTokenLimit);
+    };
+    let effectiveChars = estimateCharsWithDrops();
+    if (!fitsBudget(effectiveChars)) {
+      for (const sectionId of nonEmptyOptionalIds) {
+        if (dropped.has(sectionId)) continue;
+        dropped.add(sectionId);
+        effectiveChars = estimateCharsWithDrops();
+        if (fitsBudget(effectiveChars)) break;
+      }
+    }
+    if (dropped.size > 0 && fitsBudget(effectiveChars)) {
+      return { blocked: false, policy, estimate, reason: null, excludedSectionIds: Array.from(dropped), allocation };
+    }
+    return { blocked: true, policy, estimate, reason, excludedSectionIds: [], allocation };
   }
 
-  if (policy.maxEstimatedTokens > 0 && estimatedTokens > policy.maxEstimatedTokens) {
-    return {
-      blocked: true,
-      policy,
-      estimate,
-      reason: `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens${topSectionSuffix}`,
-      allocation,
-    };
-  }
-
-  return {
-    blocked: false,
-    policy,
-    estimate,
-    reason: null,
-    allocation,
-  };
+  return { blocked: false, policy, estimate, reason: null, excludedSectionIds: [], allocation };
 }
 
 async function readInstructionsPayload(input: {

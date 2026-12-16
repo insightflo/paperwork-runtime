@@ -1,4 +1,5 @@
 import { parseObject } from "../adapters/utils.js";
+import { stripPrivateMemoryFromContextSnapshot } from "./heartbeat-agent-memory-context.js";
 import { deriveTaskKey, readNonEmptyString } from "./heartbeat-run-context.js";
 import { compactPromptFooter } from "./prompt-footer-compactor.js";
 import { truncateToolOutput } from "./tool-output-truncator.js";
@@ -87,7 +88,8 @@ export function enrichWakeContextSnapshot(input: {
   triggerDetail: WakeupOptions["triggerDetail"] | null;
   payload: Record<string, unknown> | null;
 }) {
-  const { contextSnapshot, reason, source, triggerDetail, payload } = input;
+  const { reason, source, triggerDetail, payload } = input;
+  const contextSnapshot = stripPrivateMemoryFromContextSnapshot(input.contextSnapshot);
   for (const key of WAKE_FREE_TEXT_KEYS) {
     const value = contextSnapshot[key];
     if (typeof value === "string") {
@@ -180,5 +182,5 @@ export function mergeCoalescedContextSnapshot(
     merged.commentId = commentId;
     merged.wakeCommentId = commentId;
   }
-  return merged;
+  return stripPrivateMemoryFromContextSnapshot(merged);
 }

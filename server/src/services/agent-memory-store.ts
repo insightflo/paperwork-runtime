@@ -1,6 +1,15 @@
-import type { AgentMemoryFact, AgentMemoryImportance, AgentMemoryScopeKind, Db } from "@paperwork/db";
-import { AGENT_MEMORY_IMPORTANCES, AGENT_MEMORY_SCOPE_KINDS, agentMemoryFacts } from "@paperwork/db";
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import type { Db } from "@paperwork/db";
+import {
+  AGENT_MEMORY_IMPORTANCES,
+  AGENT_MEMORY_KINDS,
+  AGENT_MEMORY_SCOPE_KINDS,
+  agentMemoryFacts,
+  type AgentMemoryFact,
+  type AgentMemoryImportance,
+  type AgentMemoryKind,
+  type AgentMemoryScopeKind,
+} from "@paperwork/db/schema/agent_memory_facts";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { badRequest } from "../errors.js";
 import { selectMemoriesWithinBudget, type MemoryRecallBudgetResult, type RecalledMemoryItem } from "./memory-recall-budget.js";
 
@@ -10,6 +19,7 @@ export const MAX_MEMORY_VALUE_CHARS = 8000;
 export const MAX_TTL_SECONDS = 31_536_000;
 export const MAX_RECALL_CANDIDATES = 200;
 export const MAX_RECALL_QUERY_TOKENS = 16;
+export const DEFAULT_RECALL_MEMORY_KINDS: readonly AgentMemoryKind[] = ["rule", "suppression"];
 
 const MAX_SOURCE_CHARS = 120;
 const MIN_SCORE_HINT = -1_000_000;
@@ -19,6 +29,7 @@ const MAX_RECALL_MAX_CHARS = 50_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_SCOPE_KINDS = new Set<string>(AGENT_MEMORY_SCOPE_KINDS);
 const VALID_IMPORTANCES = new Set<string>(AGENT_MEMORY_IMPORTANCES);
+const VALID_MEMORY_KINDS = new Set<string>(AGENT_MEMORY_KINDS);
 
 export interface NormalizedScopeKey { scopeKind: AgentMemoryScopeKind; scopeId: string; }
 export interface AgentMemoryScopeFilter { scopeKind: AgentMemoryScopeKind; scopeId?: string; }
@@ -28,6 +39,7 @@ export interface UpsertAgentMemoryFactInput {
   agentId: string;
   scopeKind?: AgentMemoryScopeKind;
   scopeId?: string;
+  kind?: AgentMemoryKind;
   memoryKey: string;
   value: string;
   importance?: AgentMemoryImportance;
@@ -41,6 +53,7 @@ export interface RecallAgentMemoryFactsInput {
   companyId: string;
   agentId: string;
   scopes?: readonly AgentMemoryScopeFilter[];
+  kinds?: readonly AgentMemoryKind[];
   queryTokens?: readonly string[];
   maxItems?: number;
   maxChars?: number;
@@ -67,6 +80,18 @@ function requireSafeIntInRange(value: number, field: string, min: number, max: n
     throw badRequest(`${field} must be an integer between ${min} and ${max}`);
   }
   return value;
+}
+
+function requireMemoryKind(value: unknown): AgentMemoryKind {
+  if (typeof value !== "string" || !VALID_MEMORY_KINDS.has(value)) {
+    throw badRequest("kind must be a valid agent memory kind");
+  }
+  return value as AgentMemoryKind;
+}
+
+function normalizeRecallKinds(kinds?: readonly AgentMemoryKind[]): AgentMemoryKind[] {
+  if (kinds === undefined) return [...DEFAULT_RECALL_MEMORY_KINDS];
+  return [...new Set(kinds.map((kind) => requireMemoryKind(kind)))];
 }
 
 export function normalizeScopeKey(scopeKind: AgentMemoryScopeKind, scopeId?: string): NormalizedScopeKey {
@@ -109,12 +134,7 @@ function tokenMatchBoost(row: Pick<AgentMemoryFact, "memoryKey" | "value">, toke
   return boost;
 }
 
-/**
- * Atomically upserts a scoped fact using the PostgreSQL DB clock.
- * - Omitting `ttlSeconds` sets `expires_at = NULL` (explicitly promotes to durable/no-expiry).
- * - Updates refresh `last_accessed_at = now()` and `updated_at = now()` for recall recency.
- */
-export async function upsertAgentMemoryFact(db: Db, input: UpsertAgentMemoryFactInput): Promise<AgentMemoryFact> {
+function normalizeFactValues(input: UpsertAgentMemoryFactInput) {
   const companyId = requireUuid(input.companyId, "companyId");
   const agentId = requireUuid(input.agentId, "agentId");
   const scope = normalizeScopeKey(input.scopeKind ?? "company", input.scopeId);
@@ -124,6 +144,7 @@ export async function upsertAgentMemoryFact(db: Db, input: UpsertAgentMemoryFact
   if (typeof importance !== "string" || !VALID_IMPORTANCES.has(importance)) {
     throw badRequest("importance must be a valid agent memory importance");
   }
+  const kind = requireMemoryKind(input.kind ?? "rule");
 
   let scoreHint: number | null = null;
   if (input.scoreHint !== undefined && input.scoreHint !== null) {
@@ -136,19 +157,29 @@ export async function upsertAgentMemoryFact(db: Db, input: UpsertAgentMemoryFact
   const ttlSeconds = input.ttlSeconds !== undefined ? requireSafeIntInRange(input.ttlSeconds, "ttlSeconds", 1, MAX_TTL_SECONDS) : undefined;
   const sourceMessageId = input.sourceMessageId !== undefined && input.sourceMessageId !== null ? requireUuid(input.sourceMessageId, "sourceMessageId") : null;
   const source = input.source !== undefined ? requireTrimmedString(input.source, "source", 1, MAX_SOURCE_CHARS) : "agent";
-  const expiresAtExpr = ttlSeconds !== undefined ? sql`now() + make_interval(secs => ${ttlSeconds})` : null;
+  const expiresAt = ttlSeconds !== undefined ? sql`now() + make_interval(secs => ${ttlSeconds})` : null;
+  return {
+    companyId, agentId, scopeKind: scope.scopeKind, scopeId: scope.scopeId, kind,
+    memoryKey, value, importance, scoreHint, expiresAt, sourceMessageId, source,
+  };
+}
 
+/**
+ * Atomically upserts a scoped fact using the PostgreSQL DB clock.
+ * - Omitting `ttlSeconds` sets `expires_at = NULL` (explicitly promotes to durable/no-expiry).
+ * - Updates refresh `last_accessed_at = now()` and `updated_at = now()` for recall recency.
+ */
+export async function upsertAgentMemoryFact(db: Db, input: UpsertAgentMemoryFactInput): Promise<AgentMemoryFact> {
+  const values = normalizeFactValues(input);
   const [row] = await db
     .insert(agentMemoryFacts)
-    .values({
-      companyId, agentId, scopeKind: scope.scopeKind, scopeId: scope.scopeId,
-      memoryKey, value, importance, scoreHint, expiresAt: expiresAtExpr, sourceMessageId, source,
-    })
+    .values(values)
     .onConflictDoUpdate({
       target: [
         agentMemoryFacts.companyId, agentMemoryFacts.agentId,
-        agentMemoryFacts.scopeKind, agentMemoryFacts.scopeId, agentMemoryFacts.memoryKey,
+        agentMemoryFacts.scopeKind, agentMemoryFacts.scopeId, agentMemoryFacts.kind, agentMemoryFacts.memoryKey,
       ],
+      targetWhere: isNull(agentMemoryFacts.supersededAt),
       set: {
         value: sql`excluded.value`,
         importance: sql`excluded.importance`,
@@ -167,11 +198,42 @@ export async function upsertAgentMemoryFact(db: Db, input: UpsertAgentMemoryFact
   return row;
 }
 
+export async function supersedeAgentMemoryFact(db: Db, input: UpsertAgentMemoryFactInput): Promise<AgentMemoryFact> {
+  const values = normalizeFactValues(input);
+  return await db.transaction(async (tx) => {
+    const superseded = await tx
+      .update(agentMemoryFacts)
+      .set({ supersededAt: sql`now()`, updatedAt: sql`now()` })
+      .where(and(
+        eq(agentMemoryFacts.companyId, values.companyId),
+        eq(agentMemoryFacts.agentId, values.agentId),
+        eq(agentMemoryFacts.scopeKind, values.scopeKind),
+        eq(agentMemoryFacts.scopeId, values.scopeId),
+        eq(agentMemoryFacts.kind, values.kind),
+        eq(agentMemoryFacts.memoryKey, values.memoryKey),
+        isNull(agentMemoryFacts.supersededAt),
+      ))
+      .returning({ id: agentMemoryFacts.id });
+
+    const [inserted] = await tx.insert(agentMemoryFacts).values(values).returning();
+    if (!inserted) throw new Error("Failed to insert replacement agent memory fact");
+    if (superseded.length > 0) {
+      await tx
+        .update(agentMemoryFacts)
+        .set({ supersededBy: inserted.id, updatedAt: sql`now()` })
+        .where(inArray(agentMemoryFacts.id, superseded.map((row) => row.id)));
+    }
+    return inserted;
+  });
+}
+
 export async function recallAgentMemoryFacts(db: Db, input: RecallAgentMemoryFactsInput): Promise<RecallAgentMemoryFactsResult> {
   const companyId = requireUuid(input.companyId, "companyId");
   const agentId = requireUuid(input.agentId, "agentId");
   const maxItems = input.maxItems !== undefined ? requireSafeIntInRange(input.maxItems, "maxItems", 1, MAX_RECALL_MAX_ITEMS) : undefined;
   const maxChars = input.maxChars !== undefined ? requireSafeIntInRange(input.maxChars, "maxChars", 1, MAX_RECALL_MAX_CHARS) : undefined;
+  const kinds = normalizeRecallKinds(input.kinds);
+  if (kinds.length === 0) return { selected: [], droppedCount: 0, deduplicatedCount: 0, totalChars: 0, facts: [] };
 
   let normalizedScopes: NormalizedScopeKey[] | undefined;
   if (input.scopes !== undefined) {
@@ -185,6 +247,8 @@ export async function recallAgentMemoryFacts(db: Db, input: RecallAgentMemoryFac
   const conditions = [
     eq(agentMemoryFacts.companyId, companyId),
     eq(agentMemoryFacts.agentId, agentId),
+    inArray(agentMemoryFacts.kind, kinds),
+    isNull(agentMemoryFacts.supersededAt),
     or(isNull(agentMemoryFacts.expiresAt), sql`${agentMemoryFacts.expiresAt} > now()`),
   ];
   if (normalizedScopes) {

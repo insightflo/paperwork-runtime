@@ -9,7 +9,8 @@ import {
   companies,
   createDb,
 } from "@paperwork/db";
-import { and, eq, sql } from "drizzle-orm";
+import { AGENT_MEMORY_KINDS } from "@paperwork/db/schema/agent_memory_facts";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 let db: ReturnType<typeof createDb>;
@@ -17,10 +18,11 @@ let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
 const [companyA, companyB, agentA, agentB] = Array.from({ length: 4 }, () => randomUUID());
 const migrationsDirUrl = new URL("../../../packages/db/src/migrations/", import.meta.url);
 const sql0160Url = new URL("0160_agent_memory_facts.sql", migrationsDirUrl);
+const sql0162Url = new URL("0162_agent_memory_facts_kind_supersede.sql", migrationsDirUrl);
 const journalUrl = new URL("meta/_journal.json", migrationsDirUrl);
 
 beforeAll(async () => {
-  temp = await startEmbeddedPostgresTestDatabase("amf-0160-");
+  temp = await startEmbeddedPostgresTestDatabase("amf-0162-");
   db = createDb(temp.connectionString);
   await db.insert(companies).values([
     { id: companyA, name: "Memory Co A", issuePrefix: "MEMA" },
@@ -37,7 +39,7 @@ afterAll(async () => {
   await temp?.cleanup();
 });
 
-async function replay0160(migrationSql: string) {
+async function replayMigration(migrationSql: string) {
   for (const stmt of migrationSql.split("--> statement-breakpoint")) {
     if (stmt.trim()) await db.execute(sql.raw(stmt));
   }
@@ -54,18 +56,19 @@ async function expectPgErrorCode(work: Promise<unknown>, expectedCode: string) {
   expect(e?.code ?? e?.cause?.code).toBe(expectedCode);
 }
 
-describe("0160_agent_memory_facts schema & constraints", () => {
-  it("applies 0160 on startup before replay, keeps _journal.json monotonic, and replays 2x cleanly", async () => {
-    const [rawJournal, migrationSql, dirEntries] = await Promise.all([
+describe("0160+0162 agent_memory_facts schema & constraints", () => {
+  it("applies both migrations on startup, keeps _journal.json monotonic, and replays idempotently", async () => {
+    const [rawJournal, migrationSql0160, migrationSql0162, dirEntries] = await Promise.all([
       readFile(journalUrl, "utf8"),
       readFile(sql0160Url, "utf8"),
+      readFile(sql0162Url, "utf8"),
       readdir(migrationsDirUrl),
     ]);
     const journal = JSON.parse(rawJournal) as {
       entries: Array<{ idx: number; version: string; when: number; tag: string; breakpoints: boolean }>;
     };
     const sqlFileCount = dirEntries.filter((f) => f.endsWith(".sql")).length;
-    const hash0160 = createHash("sha256").update(migrationSql).digest("hex");
+    const hashes = [migrationSql0160, migrationSql0162].map((s) => createHash("sha256").update(s).digest("hex"));
 
     const [reg] = await db.execute<{ regclass: string | null }>(
       sql`SELECT to_regclass('public.agent_memory_facts') AS regclass`,
@@ -78,14 +81,15 @@ describe("0160_agent_memory_facts schema & constraints", () => {
     expect(migCount?.count).toBe(sqlFileCount);
     expect(migCount?.count).toBeGreaterThanOrEqual(journal.entries.length);
 
-    const applied0160 = await db.execute<{ hash: string }>(
-      sql`SELECT hash FROM drizzle.__drizzle_migrations WHERE hash = ${hash0160}`,
-    );
-    expect(applied0160).toHaveLength(1);
+    for (const hash of hashes) {
+      expect(await db.execute<{ hash: string }>(sql`SELECT hash FROM drizzle.__drizzle_migrations WHERE hash = ${hash}`)).toHaveLength(1);
+    }
 
     expect(new Set(journal.entries.map((e) => e.idx)).size).toBe(journal.entries.length);
     const e159 = journal.entries.find((e) => e.idx === 159);
     const e160 = journal.entries.find((e) => e.idx === 160);
+    const e161 = journal.entries.find((e) => e.idx === 161);
+    const e162 = journal.entries.find((e) => e.idx === 162);
     expect(e159?.tag).toBe("0159_mission_finding_suppressions");
     expect(e160).toEqual({
       idx: 160,
@@ -94,15 +98,27 @@ describe("0160_agent_memory_facts schema & constraints", () => {
       tag: "0160_agent_memory_facts",
       breakpoints: true,
     });
+    expect(e161?.tag).toBe("0161_collab_messages_fts_idx");
+    expect(e162).toEqual({
+      idx: 162,
+      version: e161?.version,
+      when: 1797600000000,
+      tag: "0162_agent_memory_facts_kind_supersede",
+      breakpoints: true,
+    });
     expect(e160 && e159 ? e160.when > e159.when : false).toBe(true);
+    expect(e162 && e161 ? e162.when > e161.when : false).toBe(true);
     expect(AGENT_MEMORY_SCOPE_KINDS).toEqual(["company", "project", "mission", "thread", "agent"]);
     expect(AGENT_MEMORY_IMPORTANCES).toEqual(["low", "normal", "high", "critical"]);
+    expect(AGENT_MEMORY_KINDS).toEqual(["rule", "suppression", "dossier"]);
 
-    await replay0160(migrationSql);
-    await replay0160(migrationSql);
+    await replayMigration(migrationSql0160);
+    await replayMigration(migrationSql0160);
+    await replayMigration(migrationSql0162);
+    await replayMigration(migrationSql0162);
   });
 
-  it("matches all 16 column metadata specs, all 4 (tablename, indexname) indexes, and Drizzle config", async () => {
+  it("matches all 19 column metadata specs, key partial indexes, and Drizzle config", async () => {
     const cols = await db.execute<{
       column_name: string; data_type: string; is_nullable: string; column_default: string | null;
     }>(sql`
@@ -114,7 +130,7 @@ describe("0160_agent_memory_facts schema & constraints", () => {
     expect(cols.map((c) => c.column_name)).toEqual([
       "id", "company_id", "agent_id", "scope_kind", "scope_id", "memory_key", "value",
       "importance", "score_hint", "access_count", "last_accessed_at", "expires_at",
-      "source_message_id", "source", "created_at", "updated_at",
+      "source_message_id", "source", "created_at", "updated_at", "kind", "superseded_at", "superseded_by",
     ]);
 
     const byName = new Map(cols.map((c) => [c.column_name, c]));
@@ -131,6 +147,9 @@ describe("0160_agent_memory_facts schema & constraints", () => {
     expect(byName.get("source")).toMatchObject({ data_type: "text", is_nullable: "NO", column_default: "'agent'::text" });
     expect(byName.get("created_at")).toMatchObject({ data_type: "timestamp with time zone", is_nullable: "NO", column_default: "now()" });
     expect(byName.get("updated_at")).toMatchObject({ data_type: "timestamp with time zone", is_nullable: "NO", column_default: "now()" });
+    expect(byName.get("kind")).toMatchObject({ data_type: "text", is_nullable: "NO", column_default: "'rule'::text" });
+    expect(byName.get("superseded_at")).toMatchObject({ data_type: "timestamp with time zone", is_nullable: "YES" });
+    expect(byName.get("superseded_by")).toMatchObject({ data_type: "uuid", is_nullable: "YES" });
 
     const indexes = await db.execute<{ tablename: string; indexname: string; indexdef: string }>(sql`
       SELECT tablename, indexname, indexdef FROM pg_indexes
@@ -139,16 +158,20 @@ describe("0160_agent_memory_facts schema & constraints", () => {
     const idxByPair = new Map(indexes.map((i) => [`${i.tablename}/${i.indexname}`, i.indexdef]));
     for (const pair of [
       "agents/agents_company_id_id_uq",
-      "agent_memory_facts/agent_memory_facts_scope_key_uq",
+      "agent_memory_facts/agent_memory_facts_active_scope_kind_key_uq",
+      "agent_memory_facts/agent_memory_facts_active_recall_idx",
       "agent_memory_facts/idx_agent_memory_facts_recall",
       "agent_memory_facts/idx_agent_memory_facts_expiry",
     ]) expect(idxByPair.has(pair)).toBe(true);
+    expect(idxByPair.has("agent_memory_facts/agent_memory_facts_scope_key_uq")).toBe(false);
+    expect(idxByPair.get("agent_memory_facts/agent_memory_facts_active_scope_kind_key_uq")).toContain("WHERE (superseded_at IS NULL)");
+    expect(idxByPair.get("agent_memory_facts/agent_memory_facts_active_recall_idx")).toContain("WHERE (superseded_at IS NULL)");
     expect(idxByPair.get("agent_memory_facts/idx_agent_memory_facts_expiry")).toContain("WHERE (expires_at IS NOT NULL)");
 
     for (const col of [
       agentMemoryFacts.id, agentMemoryFacts.scopeKind, agentMemoryFacts.scopeId,
       agentMemoryFacts.importance, agentMemoryFacts.accessCount, agentMemoryFacts.lastAccessedAt,
-      agentMemoryFacts.source, agentMemoryFacts.createdAt, agentMemoryFacts.updatedAt,
+      agentMemoryFacts.source, agentMemoryFacts.createdAt, agentMemoryFacts.updatedAt, agentMemoryFacts.kind,
     ]) {
       expect(col.notNull).toBe(true);
       expect(col.hasDefault).toBe(true);
@@ -170,11 +193,18 @@ describe("0160_agent_memory_facts schema & constraints", () => {
 
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "bad-scope", scopeKind: "workspace" as unknown as "company" }), "23514");
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "bad-imp", importance: "urgent" as unknown as "normal" }), "23514");
+    await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "bad-kind", kind: "policy" as unknown as "rule" }), "23514");
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "" }), "23514");
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "k".repeat(201) }), "23514");
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "big-scope", scopeId: "s".repeat(201) }), "23514");
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "neg-acc", accessCount: -1 }), "23514");
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...base, memoryKey: "hi-score", scoreHint: 2_000_000 }), "23514");
+
+    const [linkTarget] = await db.insert(agentMemoryFacts).values({ ...base, memoryKey: "link-target" }).returning();
+    await expectPgErrorCode(
+      db.insert(agentMemoryFacts).values({ ...base, memoryKey: "bad-supersede-link", supersededBy: linkTarget.id }),
+      "23514",
+    );
 
     for (const rawFloat of ["NaN", "Infinity", "-Infinity"]) {
       await expectPgErrorCode(
@@ -192,17 +222,24 @@ describe("0160_agent_memory_facts schema & constraints", () => {
     );
   });
 
-  it("enforces defaults, scope uniqueness (23505), DB-clock upsert, and both agent & company cascades", async () => {
+  it("enforces defaults, active scope uniqueness (23505), DB-clock upsert, and all FK delete actions", async () => {
     const scopeA = { companyId: companyA, agentId: agentA, memoryKey: "fact-a" };
     const [inserted] = await db.insert(agentMemoryFacts).values({ ...scopeA, value: "v1" }).returning();
-    expect(inserted).toMatchObject({ scopeKind: "company", scopeId: "", importance: "normal", accessCount: 0, expiresAt: null, source: "agent" });
+    expect(inserted).toMatchObject({
+      scopeKind: "company", scopeId: "", kind: "rule", importance: "normal", accessCount: 0,
+      expiresAt: null, source: "agent", supersededAt: null, supersededBy: null,
+    });
 
     await expectPgErrorCode(db.insert(agentMemoryFacts).values({ ...scopeA, value: "dup" }), "23505");
     await db.insert(agentMemoryFacts).values({ companyId: companyB, agentId: agentB, scopeKind: "agent", scopeId: agentB, memoryKey: "agent-b-fact", value: "keep" });
 
     const [aged] = await db.update(agentMemoryFacts).set({ updatedAt: sql`now() - interval '5 minutes'` }).where(eq(agentMemoryFacts.id, inserted.id)).returning();
     const [upserted] = await db.insert(agentMemoryFacts).values({ ...scopeA, value: "v2" }).onConflictDoUpdate({
-      target: [agentMemoryFacts.companyId, agentMemoryFacts.agentId, agentMemoryFacts.scopeKind, agentMemoryFacts.scopeId, agentMemoryFacts.memoryKey],
+      target: [
+        agentMemoryFacts.companyId, agentMemoryFacts.agentId, agentMemoryFacts.scopeKind,
+        agentMemoryFacts.scopeId, agentMemoryFacts.kind, agentMemoryFacts.memoryKey,
+      ],
+      targetWhere: isNull(agentMemoryFacts.supersededAt),
       set: { value: sql`excluded.value`, accessCount: sql`${agentMemoryFacts.accessCount} + 1`, updatedAt: sql`now()` },
     }).returning();
 
@@ -220,8 +257,9 @@ describe("0160_agent_memory_facts schema & constraints", () => {
       SELECT conname, confdeltype FROM pg_constraint
       WHERE conrelid = 'public.agent_memory_facts'::regclass AND contype = 'f'
     `);
-    expect(fkActions.length).toBe(2);
-    expect(fkActions.every((r) => r.confdeltype === "c")).toBe(true);
+    expect(fkActions).toHaveLength(3);
+    expect(fkActions.filter((r) => r.confdeltype === "c")).toHaveLength(2);
+    expect(fkActions.find((r) => r.conname === "agent_memory_facts_superseded_by_fkey")?.confdeltype).toBe("n");
 
     const rollbackSentinel = new Error("rollback_company_cascade_probe");
     await expect(db.transaction(async (tx) => {

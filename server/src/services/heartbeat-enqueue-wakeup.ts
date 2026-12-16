@@ -746,7 +746,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     if (coalescedTargetRun) {
       const mergedContextSnapshot = mergeCoalescedContextSnapshot(
         coalescedTargetRun.contextSnapshot,
-        contextSnapshot,
+        enrichedContextSnapshot,
       );
       refreshStepInputManifest(mergedContextSnapshot, runTaskKey(coalescedTargetRun));
       const mergedRun = await execDb
