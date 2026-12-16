@@ -203,6 +203,8 @@ export {
   agentMemoryFacts,
   AGENT_MEMORY_SCOPE_KINDS,
   AGENT_MEMORY_IMPORTANCES,
+  AGENT_MEMORY_KINDS,
   type AgentMemoryScopeKind, type AgentMemoryImportance,
+  type AgentMemoryKind,
   type AgentMemoryFact, type NewAgentMemoryFact,
 } from "./agent_memory_facts.js";
