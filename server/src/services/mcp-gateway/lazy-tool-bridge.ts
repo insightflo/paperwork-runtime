@@ -48,6 +48,11 @@ export function isLazyGatewayVirtualTool(name: string): boolean {
   return name === GATEWAY_SEARCH_TOOL_NAME || name === GATEWAY_CALL_TOOL_NAME;
 }
 
+/** True when an enabled real upstream connection owns the reserved `gateway` namespace. */
+export function hasRealGatewayConnection(connections: readonly { slug: string }[]): boolean {
+  return connections.some((connection) => connection.slug === "gateway");
+}
+
 export function shouldActivateLazyMode(opts: {
   viewKind: "aggregate" | "connection";
   totalTools: number;
@@ -98,7 +103,9 @@ export function projectLazyToolsList(opts: {
   config: LazyToolConfig;
 }): readonly IndexableGatewayTool[] {
   if (!shouldActivateLazyMode({ ...opts, totalTools: opts.allTools.length })) return opts.allTools;
-  const pinnedSlugs = new Set((opts.config.pinnedSlugs ?? []).map((slug) => normalizeSlug(slug)));
+  const pinnedSlugs = new Set((opts.config.pinnedSlugs ?? [])
+    .filter((slug) => slug.trim().length > 0)
+    .map((slug) => normalizeSlug(slug)));
   const pinned = opts.allTools.filter((tool) => {
     const slug = slugOfExposedName(tool.name);
     return slug !== null && pinnedSlugs.has(slug) && !isLazyGatewayVirtualTool(tool.name);
@@ -118,8 +125,10 @@ function objectValue(value: unknown, label: string): Record<string, unknown> {
   return value;
 }
 
-function searchLimit(value: unknown): number {
-  if (value === undefined) return DEFAULT_SEARCH_LIMIT;
+function searchLimit(value: unknown, configuredDefault?: number): number {
+  const fallback = typeof configuredDefault === "number" && Number.isFinite(configuredDefault)
+    ? configuredDefault : DEFAULT_SEARCH_LIMIT;
+  if (value === undefined) return Math.min(MAX_SEARCH_LIMIT, Math.max(MIN_SEARCH_LIMIT, Math.trunc(fallback)));
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw invalidParams(`${GATEWAY_SEARCH_TOOL_NAME} limit must be a finite number`);
   }
@@ -142,6 +151,7 @@ export async function executeLazyGatewayTool(opts: {
   rawMeta?: Record<string, unknown>;
   viewKind: "aggregate" | "connection";
   hasRealGatewaySlug: boolean;
+  defaultSearchLimit?: number;
   getAllowedCatalog: () => Promise<readonly IndexableGatewayTool[]>;
   invokeTargetTool: (params: {
     name: string;
@@ -159,7 +169,7 @@ export async function executeLazyGatewayTool(opts: {
     if (query !== undefined && typeof query !== "string") {
       throw invalidParams(`${GATEWAY_SEARCH_TOOL_NAME} query must be a string`);
     }
-    const limit = searchLimit(args.limit);
+    const limit = searchLimit(args.limit, opts.defaultSearchLimit);
     const catalog = await opts.getAllowedCatalog();
     const matches = searchGatewayToolsBm25(catalog, query ?? "", { limit });
     const tools = matches.map(({ tool, score }) => searchableTool(tool, score));
