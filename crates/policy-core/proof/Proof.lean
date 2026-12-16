@@ -3,7 +3,6 @@ prelude
 public import Expected
 import Init.Data.Nat.Basic
 import Helpers
-@[expose] public section
 namespace Proof
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirSymExec Anneal.MirSymExec.SymTree
 open Helpers Anneal.InitLemmas
@@ -55,7 +54,7 @@ theorem eval_var_bool_of_env {env : SymEnv} {idx : Nat} {b : Bool} (h : env idx 
     (SymBool.var idx).eval env = b := by dsimp [SymBool.eval]; rw [h]
 theorem eval_var_u8_of_env {env : SymEnv} {idx n : Nat} (h : env idx = u8Val n) (hn : n < U8_MOD) :
     (SymScalar.var idx .i8 false).eval env = ⟨.i8, false, BitVec.ofNat 128 n⟩ := by
-  dsimp [SymScalar.eval, u8Val]; rw [h, truncateBitsComp_u8_of_lt n hn]
+  dsimp only [SymScalar.eval]; rw [h]; dsimp only [u8Val]; rw [truncateBitsComp_u8_of_lt n hn]
 theorem int_eval_var_u8_of_env {env : SymEnv} {idx n : Nat} (h : env idx = u8Val n) (hn : n < U8_MOD) :
     scalarAsInt ((SymScalar.var idx .i8 false).eval env) = Int.ofNat n := by
   rw [eval_var_u8_of_env h hn]; exact decodeScalar_u8 n hn
@@ -83,17 +82,17 @@ theorem closedNegativeU8_of_pred {rv : SymVal} {env : SymEnv} (h : isClosedNegU8
     ∃ n, rv.eval env = u8Val n ∧
       scalarAsInt ⟨.i8, false, BitVec.ofNat 128 n⟩ = Int.ofNat n ∧ Spec.closedNegative (Int.ofNat n) := by
   let ⟨n, h1, h31, hv⟩ := isClosedNegU8_sound h env; have hn : n < U8_MOD := Nat.lt_of_le_of_lt h31 (by decide); exact ⟨n, hv, decodeScalar_u8 n hn, closedNegative_of_range h1 h31⟩
-theorem query_of_args (args : List Val) : Query := { args := args }
+def query_of_args (args : List Val) : Query := { args := args }
 theorem pred0_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_0 args) (hpc : pc.eval (envOfList args) = true) (hp : pred0 pc rv = true) :
     Spec.botDispatchContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
   let env := envOfList args
-  have hMap := mkSymArgs_eval_envOfList (body := Captured.body_0) hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; rw [bool_or_eq_true_iff] at hp
+  have hMap := mkSymArgs_eval_envOfList hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; dsimp only [pred0] at hp; rw [bool_or_eq_true_iff] at hp
   cases hp with
   | inl hn =>
     let ⟨n, hr, hri, hc⟩ := closedNegativeU8_of_pred hn; rw [hr]; dsimp [Spec.botDispatchContract]; rw [hri]; exact ⟨fun _ => hc.1, fun _ => hc, fun _ => hc⟩
   | inr hp0 =>
-    let ⟨statusN, statusB, statusE⟩ := env_u8_at (i := 3) hValid rfl; let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 4) hValid rfl; let ⟨kindN, kindB, kindE⟩ := env_u8_at (i := 5) hValid rfl; let ⟨callN, callB, callE⟩ := env_u8_at (i := 6) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 2) hValid rfl; have hLit := bool_and_left hp0; have hSame := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right hp0)) hpc sameE; have hStatusNat := atomEqU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right hp0))) hpc statusE statusB (by decide); have hRoleLe := atomLeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right hp0)))) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right (bool_and_right hp0))))) hpc roleE roleB (by decide); have hKindLe := atomLeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right (bool_and_right (bool_and_right hp0)))))) hpc kindE kindB (by decide); have hCallLe := atomLeU8_of_hasAtom (bool_and_right (bool_and_right (bool_and_right (bool_and_right (bool_and_right (bool_and_right hp0)))))) hpc callE callB (by decide); rw [bool_or_eq_true_iff] at hLit; cases hLit with
+    let ⟨statusN, statusB, statusE⟩ := env_u8_at (i := 3) hValid rfl; let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 4) hValid rfl; let ⟨kindN, kindB, kindE⟩ := env_u8_at (i := 5) hValid rfl; let ⟨callN, callB, callE⟩ := env_u8_at (i := 6) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 2) hValid rfl; have hAnd5 := bool_and_left hp0; have hAnd4 := bool_and_left hAnd5; have hAnd3 := bool_and_left hAnd4; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hStatusNat := atomEqU8_of_hasAtom (bool_and_right hAnd2) hpc statusE statusB (by decide); have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd3) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right hAnd4) hpc roleE roleB (by decide); have hKindLe := atomLeU8_of_hasAtom (bool_and_right hAnd5) hpc kindE kindB (by decide); have hCallLe := atomLeU8_of_hasAtom (bool_and_right hp0) hpc callE callB (by decide); rw [bool_or_eq_true_iff] at hLit; cases hLit with
     | inl h0 =>
       rw [isLitU8_sound h0 env]; dsimp [Spec.botDispatchContract]; rw [int_eval_var_u8_of_env statusE statusB, int_eval_var_u8_of_env roleE roleB,
         int_eval_var_u8_of_env kindE kindB, int_eval_var_u8_of_env callE callB]
@@ -106,28 +105,28 @@ theorem pred1_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_1 args) (hpc : pc.eval (envOfList args) = true) (hp : pred1 pc rv = true) :
     Spec.terminalRegistrationContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
   let env := envOfList args
-  have hMap := mkSymArgs_eval_envOfList (body := Captured.body_1) hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; rw [bool_or_eq_true_iff] at hp
+  have hMap := mkSymArgs_eval_envOfList hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; dsimp only [pred1] at hp; rw [bool_or_eq_true_iff] at hp
   cases hp with
   | inl hn =>
     let ⟨n, hr, hri, hc⟩ := closedNegativeU8_of_pred hn; rw [hr]; dsimp [Spec.terminalRegistrationContract]; rw [hri]; exact ⟨fun _ => hc.1, fun _ => hc, fun _ => hc⟩
   | inr hp1 =>
-    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 3) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 2) hValid rfl; have hSame := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right hp1)) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right hp1))) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right (bool_and_right (bool_and_right hp1))) hpc roleE roleB (by decide); rw [isLitU8_sound (bool_and_left hp1) env]; dsimp [Spec.terminalRegistrationContract]; rw [int_eval_var_u8_of_env roleE roleB]; have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; simp_all
+    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 3) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 2) hValid rfl; have hAnd2 := bool_and_left hp1; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd2) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right hp1) hpc roleE roleB (by decide); rw [isLitU8_sound hLit env]; dsimp [Spec.terminalRegistrationContract]; rw [int_eval_var_u8_of_env roleE roleB]; have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; simp_all
 theorem pred2_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_2 args) (hpc : pc.eval (envOfList args) = true) (hp : pred2 pc rv = true) :
     Spec.personalTerminalCmdContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
   let env := envOfList args
-  have hMap := mkSymArgs_eval_envOfList (body := Captured.body_2) hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; rw [bool_or_eq_true_iff] at hp
+  have hMap := mkSymArgs_eval_envOfList hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; dsimp only [pred2] at hp; rw [bool_or_eq_true_iff] at hp
   cases hp with
   | inl hn =>
     let ⟨n, hr, hri, hc⟩ := closedNegativeU8_of_pred hn; rw [hr]; dsimp [Spec.personalTerminalCmdContract]; rw [hri]; exact ⟨fun _ => hc.1, fun _ => hc, fun _ => hc⟩
   | inr hp2 =>
-    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 12) hValid rfl; let ⟨actN, actB, actE⟩ := env_u8_at (i := 13) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 4) hValid rfl; let ⟨botB, botE⟩ := env_bool_at (i := 5) hValid rfl; let ⟨ownerB, ownerE⟩ := env_bool_at (i := 11) hValid rfl; have hLit := bool_and_left hp2; have hSame := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right hp2)) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right hp2))) hpc roleE roleB (by decide); have hActLe := atomLeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right hp2)))) hpc actE actB (by decide); have hOrB := bool_and_right (bool_and_right (bool_and_right (bool_and_right hp2))); have hAccess : (SymBool.var 5).eval env = true ∨ (SymBool.var 11).eval env = true ∨ actN ≠ 0 := by
+    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 12) hValid rfl; let ⟨actN, actB, actE⟩ := env_u8_at (i := 13) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 4) hValid rfl; let ⟨botB, botE⟩ := env_bool_at (i := 5) hValid rfl; let ⟨ownerB, ownerE⟩ := env_bool_at (i := 11) hValid rfl; have hAnd3 := bool_and_left hp2; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd2) hpc roleE roleB (by decide); have hActLe := atomLeU8_of_hasAtom (bool_and_right hAnd3) hpc actE actB (by decide); have hOrB := bool_and_right hp2; have hAccess : (SymBool.var 5).eval env = true ∨ (SymBool.var 11).eval env = true ∨ actN ≠ 0 := by
       cases (bool_or_eq_true_iff _ _).mp hOrB with
-      | inl h => exact Or.inl (atomBool_eval_of_hasAtom h hpc botE)
-      | inr hbc =>
-        cases (bool_or_eq_true_iff _ _).mp hbc with
-        | inl h => exact Or.inr (Or.inl (atomBool_eval_of_hasAtom h hpc ownerE))
-        | inr h => exact Or.inr (Or.inr (atomNeU8_of_hasAtom h hpc actE actB (by decide)))
+      | inl hAB =>
+        cases (bool_or_eq_true_iff _ _).mp hAB with
+        | inl h => exact Or.inl (atomBool_eval_of_hasAtom h hpc botE)
+        | inr h => exact Or.inr (Or.inl (atomBool_eval_of_hasAtom h hpc ownerE))
+      | inr h => exact Or.inr (Or.inr (atomNeU8_of_hasAtom h hpc actE actB (by decide)))
     rw [bool_or_eq_true_iff] at hLit; cases hLit with
     | inl h0 =>
       rw [isLitU8_sound h0 env]; dsimp [Spec.personalTerminalCmdContract]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB]; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hAg : ¬ (2 : Int) < Int.ofNat actN := int_not_gt_of_le hActLe; simp_all
@@ -137,12 +136,12 @@ theorem pred3_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_3 args) (hpc : pc.eval (envOfList args) = true) (hp : pred3 pc rv = true) :
     Spec.workerNodeCmdContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
   let env := envOfList args
-  have hMap := mkSymArgs_eval_envOfList (body := Captured.body_3) hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; rw [bool_or_eq_true_iff] at hp
+  have hMap := mkSymArgs_eval_envOfList hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; dsimp only [pred3] at hp; rw [bool_or_eq_true_iff] at hp
   cases hp with
   | inl hn =>
     let ⟨n, hr, hri, hc⟩ := closedNegativeU8_of_pred hn; rw [hr]; dsimp [Spec.workerNodeCmdContract]; rw [hri]; exact ⟨fun _ => hc.1, fun _ => hc, fun _ => hc⟩
   | inr hp3 =>
-    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 9) hValid rfl; let ⟨actN, actB, actE⟩ := env_u8_at (i := 14) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 4) hValid rfl; have hLit := bool_and_left hp3; have hSame := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right hp3)) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right hp3))) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right hp3)))) hpc roleE roleB (by decide); have hActLe := atomLeU8_of_hasAtom (bool_and_right (bool_and_right (bool_and_right (bool_and_right hp3)))) hpc actE actB (by decide); rw [bool_or_eq_true_iff] at hLit; cases hLit with
+    let ⟨roleN, roleB, roleE⟩ := env_u8_at (i := 9) hValid rfl; let ⟨actN, actB, actE⟩ := env_u8_at (i := 14) hValid rfl; let ⟨sameB, sameE⟩ := env_bool_at (i := 4) hValid rfl; have hAnd3 := bool_and_left hp3; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have hLit := bool_and_left hAnd1; have hSame := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc sameE; have hRoleLe := atomLeU8_of_hasAtom (bool_and_right hAnd2) hpc roleE roleB (by decide); have hRoleNe := atomNeU8_of_hasAtom (bool_and_right hAnd3) hpc roleE roleB (by decide); have hActLe := atomLeU8_of_hasAtom (bool_and_right hp3) hpc actE actB (by decide); rw [bool_or_eq_true_iff] at hLit; cases hLit with
     | inl h0 =>
       rw [isLitU8_sound h0 env]; dsimp [Spec.workerNodeCmdContract]; rw [int_eval_var_u8_of_env roleE roleB, int_eval_var_u8_of_env actE actB]; have hR3 : Int.ofNat roleN ≠ 3 := int_ne_of_nat_ne hRoleNe; have hRg : ¬ (3 : Int) < Int.ofNat roleN := int_not_gt_of_le hRoleLe; have hAg : ¬ (2 : Int) < Int.ofNat actN := int_not_gt_of_le hActLe; simp_all
     | inr h65 =>
@@ -151,34 +150,34 @@ theorem pred4_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_4 args) (hpc : pc.eval (envOfList args) = true) (hp : pred4 pc rv = true) :
     Spec.hermesOpsLiaisonContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
   let env := envOfList args
-  have hMap := mkSymArgs_eval_envOfList (body := Captured.body_4) hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; let ⟨modeN, modeB, modeE⟩ := env_u8_at (i := 2) hValid rfl; let ⟨adapterB, adapterE⟩ := env_bool_at (i := 0) hValid rfl; let ⟨markerB, markerE⟩ := env_bool_at (i := 1) hValid rfl; rw [bool_or_eq_true_iff] at hp
+  have hMap := mkSymArgs_eval_envOfList hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; let ⟨modeN, modeB, modeE⟩ := env_u8_at (i := 2) hValid rfl; let ⟨adapterB, adapterE⟩ := env_bool_at (i := 0) hValid rfl; let ⟨markerB, markerE⟩ := env_bool_at (i := 1) hValid rfl; dsimp only [pred4] at hp; rw [bool_or_eq_true_iff] at hp
   cases hp with
-  | inl hpA =>
-    have hOrB := bool_and_right hpA; rw [isLitU8_sound (bool_and_left hpA) env]; dsimp [Spec.hermesOpsLiaisonContract]; rw [int_eval_var_u8_of_env modeE modeB]
-    cases (bool_or_eq_true_iff _ _).mp hOrB with
-    | inl h =>
-      have hA := atomBool_eval_of_hasAtom h hpc adapterE; simp_all
-    | inr h =>
-      have hM := atomBool_eval_of_hasAtom h hpc markerE; simp_all
-  | inr hpBC =>
-    rw [bool_or_eq_true_iff] at hpBC
-    cases hpBC with
-    | inl hpB =>
-      have hVar := bool_and_left hpB; have hA := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right hpB)) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right (bool_and_right hpB))) hpc markerE; have hOr := bool_and_right (bool_and_right (bool_and_right hpB)); have hMode : modeN = 1 ∨ modeN = 2 ∨ modeN = 3 := by
+  | inl hpAB =>
+    rw [bool_or_eq_true_iff] at hpAB
+    cases hpAB with
+    | inl hpA =>
+      have hOrB := bool_and_right hpA; rw [isLitU8_sound (bool_and_left hpA) env]; dsimp [Spec.hermesOpsLiaisonContract]; rw [int_eval_var_u8_of_env modeE modeB]
+      cases (bool_or_eq_true_iff _ _).mp hOrB with
+      | inl h =>
+        have hA := atomBool_eval_of_hasAtom h hpc adapterE; simp_all
+      | inr h =>
+        have hM := atomBool_eval_of_hasAtom h hpc markerE; simp_all
+    | inr hpB =>
+      have hAnd2 := bool_and_left hpB; have hAnd1 := bool_and_left hAnd2; have hVar := bool_and_left hAnd1; have hA := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_right hAnd2) hpc markerE; have hOr := bool_and_right hpB; have hMode : modeN = 1 ∨ modeN = 2 ∨ modeN = 3 := by
         cases (bool_or_eq_true_iff _ _).mp hOr with
-        | inl h => exact Or.inl (atomEqU8_of_hasAtom h hpc modeE modeB (by decide))
-        | inr h23 =>
-          cases (bool_or_eq_true_iff _ _).mp h23 with
-          | inl h => exact Or.inr (Or.inl (atomEqU8_of_hasAtom h hpc modeE modeB (by decide)))
-          | inr h => exact Or.inr (Or.inr (atomEqU8_of_hasAtom h hpc modeE modeB (by decide)))
+        | inl h12 =>
+          cases (bool_or_eq_true_iff _ _).mp h12 with
+          | inl h => exact Or.inl (atomEqU8_of_hasAtom h hpc modeE modeB (by decide))
+          | inr h => exact Or.inr (Or.inl (atomEqU8_of_hasAtom h hpc modeE modeB (by decide)))
+        | inr h => exact Or.inr (Or.inr (atomEqU8_of_hasAtom h hpc modeE modeB (by decide)))
       rw [isVarU8_sound hVar env modeE modeB]; dsimp [Spec.hermesOpsLiaisonContract]; rw [int_eval_var_u8_of_env modeE modeB]; simp_all
-    | inr hpC =>
-      have hA := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right hpC)) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_left (bool_and_right (bool_and_right hpC))) hpc markerE; have hN1 := atomNeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right hpC)))) hpc modeE modeB (by decide); have hN2 := atomNeU8_of_hasAtom (bool_and_left (bool_and_right (bool_and_right (bool_and_right (bool_and_right hpC))))) hpc modeE modeB (by decide); have hN3 := atomNeU8_of_hasAtom (bool_and_right (bool_and_right (bool_and_right (bool_and_right (bool_and_right hpC))))) hpc modeE modeB (by decide); rw [isLitU8_sound (bool_and_left hpC) env]; dsimp [Spec.hermesOpsLiaisonContract]; rw [int_eval_var_u8_of_env modeE modeB]; have hI1 : Int.ofNat modeN ≠ 1 := int_ne_of_nat_ne hN1; have hI2 : Int.ofNat modeN ≠ 2 := int_ne_of_nat_ne hN2; have hI3 : Int.ofNat modeN ≠ 3 := int_ne_of_nat_ne hN3; simp_all
+  | inr hpC =>
+    have hAnd4 := bool_and_left hpC; have hAnd3 := bool_and_left hAnd4; have hAnd2 := bool_and_left hAnd3; have hAnd1 := bool_and_left hAnd2; have h0 := bool_and_left hAnd1; have hA := atomBool_eval_of_hasAtom (bool_and_right hAnd1) hpc adapterE; have hM := atomBool_eval_of_hasAtom (bool_and_right hAnd2) hpc markerE; have hN1 := atomNeU8_of_hasAtom (bool_and_right hAnd3) hpc modeE modeB (by decide); have hN2 := atomNeU8_of_hasAtom (bool_and_right hAnd4) hpc modeE modeB (by decide); have hN3 := atomNeU8_of_hasAtom (bool_and_right hpC) hpc modeE modeB (by decide); rw [isLitU8_sound h0 env]; dsimp [Spec.hermesOpsLiaisonContract]; rw [int_eval_var_u8_of_env modeE modeB]; have hI1 : Int.ofNat modeN ≠ 1 := int_ne_of_nat_ne hN1; have hI2 : Int.ofNat modeN ≠ 2 := int_ne_of_nat_ne hN2; have hI3 : Int.ofNat modeN ≠ 3 := int_ne_of_nat_ne hN3; simp_all
 theorem pred5_post (args : List Val) (pc : SymBool) (rv : SymVal)
     (hValid : ValidEntryArgs Captured.body_5 args) (hpc : pc.eval (envOfList args) = true) (hp : pred5 pc rv = true) :
     Spec.searchBroadScanContract.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩ := by
   let env := envOfList args
-  have hMap := mkSymArgs_eval_envOfList (body := Captured.body_5) hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; rw [bool_or_eq_true_iff] at hp
+  have hMap := mkSymArgs_eval_envOfList hValid rfl; have hq := congrArg query_of_args hMap; rw [← hq]; dsimp only [pred5] at hp; rw [bool_or_eq_true_iff] at hp
   cases hp with
   | inl h =>
     rw [isLitBool_sound h env]; dsimp [Spec.searchBroadScanContract]; simp_all
@@ -244,4 +243,3 @@ public theorem verify : Expected.claim := by
     · exact ⟨4, Captured.body_4, rfl, rfl, rfl, body_4_contract, fun _ => body_4_inhabited⟩
     · exact ⟨5, Captured.body_5, rfl, rfl, rfl, body_5_contract, fun _ => body_5_inhabited⟩
 end Proof
-end
