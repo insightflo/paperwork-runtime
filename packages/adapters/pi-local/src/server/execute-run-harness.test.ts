@@ -7,10 +7,13 @@ import { execute } from "./execute.js";
 import { buildPiArgs, DEFAULT_PI_BASE_TOOLS, type PiFlavorBuildArgsInput } from "./pi-flavor.js";
 
 const ORIGINAL_HARNESS_ENABLED = process.env.PAPERWORK_RUN_HARNESS_ENABLED;
+const ORIGINAL_TOOL_SPILL = process.env.PAPERWORK_PI_TOOL_SPILL;
 
 afterEach(() => {
   if (ORIGINAL_HARNESS_ENABLED === undefined) delete process.env.PAPERWORK_RUN_HARNESS_ENABLED;
   else process.env.PAPERWORK_RUN_HARNESS_ENABLED = ORIGINAL_HARNESS_ENABLED;
+  if (ORIGINAL_TOOL_SPILL === undefined) delete process.env.PAPERWORK_PI_TOOL_SPILL;
+  else process.env.PAPERWORK_PI_TOOL_SPILL = ORIGINAL_TOOL_SPILL;
 });
 
 async function writeFakePi(commandPath: string): Promise<void> {
@@ -23,6 +26,7 @@ if (capturePath) {
     harnessEnabled: process.env.PAPERWORK_RUN_HARNESS_ENABLED,
     harnessDepth: process.env.PAPERWORK_RUN_HARNESS_DEPTH,
     apiKey: process.env.PAPERCLIP_API_KEY,
+    spillDir: process.env.PAPERWORK_PI_SPILL_DIR,
   }, null, 2));
 }
 process.stdin.setEncoding("utf8");
@@ -67,13 +71,14 @@ describe("pi_local run-harness --tools and --extension wiring", () => {
     expect(toolsFlagValue(buildPiArgs(flavorInput()))).toBe(DEFAULT_PI_BASE_TOOLS.join(","));
     expect(
       toolsFlagValue(
-        buildPiArgs(flavorInput({ tools: [...DEFAULT_PI_BASE_TOOLS, "harness_route", "harness_fanout"] })),
+        buildPiArgs(flavorInput({ tools: [...DEFAULT_PI_BASE_TOOLS, "read_spill", "harness_route", "harness_fanout"] })),
       ),
-    ).toBe("read,bash,edit,write,grep,find,ls,harness_route,harness_fanout");
+    ).toBe("read,bash,edit,write,grep,find,ls,read_spill,harness_route,harness_fanout");
   });
 
   it("includes run-harness-extension and harness tools in --tools at depth 0, and omits both at depth 1 or disabled", async () => {
     delete process.env.PAPERWORK_RUN_HARNESS_ENABLED;
+    delete process.env.PAPERWORK_PI_TOOL_SPILL;
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwork-pi-harness-"));
     const cwd = path.join(root, "ws");
     const home = path.join(root, "home");
@@ -109,10 +114,12 @@ describe("pi_local run-harness --tools and --extension wiring", () => {
         argv: string[];
         harnessEnabled: string;
         harnessDepth: string;
+        spillDir?: string;
       };
       expect(capDepth0.harnessEnabled).toBe("1");
       expect(capDepth0.harnessDepth).toBe("0");
-      expect(toolsFlagValue(capDepth0.argv)).toBe("read,bash,edit,write,grep,find,ls,harness_route,harness_fanout");
+      expect(toolsFlagValue(capDepth0.argv)).toBe("read,bash,edit,write,grep,find,ls,read_spill,harness_route,harness_fanout");
+      expect(path.basename(capDepth0.spillDir ?? "")).toMatch(/^paperwork-spill-/);
       expect(capDepth0.argv.filter((arg) => arg === "--extension")).toHaveLength(2);
       expect(capDepth0.argv.some((arg) => /run-harness-extension\.(ts|js)$/.test(arg))).toBe(true);
 
@@ -121,10 +128,12 @@ describe("pi_local run-harness --tools and --extension wiring", () => {
         argv: string[];
         harnessEnabled: string;
         harnessDepth: string;
+        spillDir?: string;
       };
       expect(capDepth1.harnessEnabled).toBe("0");
       expect(capDepth1.harnessDepth).toBe("1");
-      expect(toolsFlagValue(capDepth1.argv)).toBe("read,bash,edit,write,grep,find,ls");
+      expect(toolsFlagValue(capDepth1.argv)).toBe("read,bash,edit,write,grep,find,ls,read_spill");
+      expect(path.basename(capDepth1.spillDir ?? "")).toMatch(/^paperwork-spill-/);
       expect(capDepth1.argv.filter((arg) => arg === "--extension")).toHaveLength(1);
       expect(capDepth1.argv.some((arg) => /run-harness-extension\.(ts|js)$/.test(arg))).toBe(false);
 
@@ -132,8 +141,14 @@ describe("pi_local run-harness --tools and --extension wiring", () => {
       await execute(makeCtx({ paperworkRunHarnessDepth: 0 }));
       const capDisabled = JSON.parse(await fs.readFile(capture, "utf8")) as { argv: string[]; harnessEnabled: string };
       expect(capDisabled.harnessEnabled).toBe("0");
-      expect(toolsFlagValue(capDisabled.argv)).toBe("read,bash,edit,write,grep,find,ls");
+      expect(toolsFlagValue(capDisabled.argv)).toBe("read,bash,edit,write,grep,find,ls,read_spill");
       expect(capDisabled.argv.some((arg) => /run-harness-extension\.(ts|js)$/.test(arg))).toBe(false);
+
+      process.env.PAPERWORK_PI_TOOL_SPILL = "0";
+      await execute(makeCtx({ paperworkRunHarnessDepth: 0 }));
+      const capSpillOff = JSON.parse(await fs.readFile(capture, "utf8")) as { argv: string[]; spillDir?: string };
+      expect(toolsFlagValue(capSpillOff.argv)).toBe("read,bash,edit,write,grep,find,ls");
+      expect(capSpillOff.spillDir).toBeUndefined();
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

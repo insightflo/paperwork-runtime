@@ -27,6 +27,7 @@ import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
 import { DEFAULT_PI_BASE_TOOLS, piFlavor } from "./pi-flavor.js";
 import { resolvePiRunHarnessExtensionPath, shouldEnablePiRunHarness } from "./run-harness-extension.js";
+import { cleanupSpillDirectory, createSpillDirectory } from "./tool-output-spill-store.js";
 import { resolvePiIsolatedSkillsDir, resolvePiSessionsDir, resolvePiSkillsDir, usePiIsolatedSkillsDir } from "./runtime-paths.js";
 import { PiTurnLoopGuard, resolvePiMaxTurns, type PiTurnLoopGuardAbort } from "./turn-loop-guard.js";
 
@@ -142,7 +143,14 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   });
 
   const promptId = randomUUID();
-  const tools = runHarnessActive ? [...DEFAULT_PI_BASE_TOOLS, "harness_route", "harness_fanout"] : undefined;
+  const spillRequested = process.env.PAPERWORK_PI_TOOL_SPILL !== "0";
+  const tools = spillRequested || runHarnessActive
+    ? [
+      ...DEFAULT_PI_BASE_TOOLS,
+      ...(spillRequested ? ["read_spill"] : []),
+      ...(runHarnessActive ? ["harness_route", "harness_fanout"] : []),
+    ]
+    : undefined;
   const args = piFlavor.buildArgs({ command, prompt: userPrompt, resumeSessionId, model, effort: thinking, maxTurns, extraArgs, config, provider, modelId, thinking, systemPromptExtension, skillsDir, sessionFile, ...(tools ? { tools } : {}) });
   await onMeta?.({ adapterType: "pi_local", command, cwd, commandNotes, commandArgs: args, env: redactedEnv, prompt: userPrompt, promptMetrics, context });
 
@@ -212,9 +220,11 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
 
   let proc: Awaited<ReturnType<typeof runChildProcess>>;
   let processTreeShutdown: PiProcessTreeShutdown | null = null;
+  const spillDir = spillRequested ? createSpillDirectory() : null;
+  const childEnv = spillDir ? { ...runtimeEnv, PAPERWORK_PI_SPILL_DIR: spillDir } : runtimeEnv;
   try {
     const childPromise = runChildProcess(runId, command, args, {
-      cwd, env: runtimeEnv, timeoutSec, graceSec, fatalOnLogError: true,
+      cwd, env: childEnv, timeoutSec, graceSec, fatalOnLogError: true,
       onSpawn: async (meta) => {
         childPid = meta.pid;
         const startMs = Date.parse(meta.startedAt);
@@ -243,6 +253,7 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
     releaseStdin = () => {};
     processTreeShutdown = await terminateAttemptProcessTree.settle();
     ownershipTrackerRef.current?.stop();
+    cleanupSpillDirectory(spillDir);
   }
   timing.exitMs = hrElapsedMs(spawnStart);
   if (stdoutBuffer) await onLog("stdout", stdoutBuffer);

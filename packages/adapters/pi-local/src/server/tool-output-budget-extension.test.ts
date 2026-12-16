@@ -1,24 +1,36 @@
+import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import paperclipToolOutputBudget, {
   budgetToolResultPayload,
   capUtf8Text,
   resolvePiToolOutputBudgets,
 } from "./tool-output-budget-extension.js";
+import { cleanupSpillDirectory, createSpillDirectory } from "./tool-output-spill-store.js";
 
 const byteLength = (value: string) => Buffer.byteLength(value, "utf8");
 
 type ToolResultHandler = (event: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
+type ReadSpillTool = {
+  name: string;
+  execute(toolCallId: string, params: Record<string, unknown>): Promise<{ content: Array<{ text: string }>; isError: boolean }>;
+};
 
-function createToolResultHarness(): ToolResultHandler {
+function createToolResultHarness() {
   let handler: ToolResultHandler | undefined;
+  let shutdown: (() => void) | undefined;
+  const tools = new Map<string, ReadSpillTool>();
   const pi = {
-    on: (_eventName: "tool_result", registered: ToolResultHandler) => {
-      handler = registered;
+    on(eventName: string, registered: unknown) {
+      if (eventName === "tool_result") handler = registered as ToolResultHandler;
+      if (eventName === "session_shutdown") shutdown = registered as () => void;
+    },
+    registerTool(definition: ReadSpillTool) {
+      tools.set(definition.name, definition);
     },
   };
   paperclipToolOutputBudget(pi as unknown as Parameters<typeof paperclipToolOutputBudget>[0]);
   if (!handler) throw new Error("tool_result handler was not registered");
-  return handler;
+  return { handler, tools, shutdown };
 }
 
 function textEvent(text: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -34,8 +46,23 @@ function largeText(seed: string, bytes = 300): string {
   return seed.repeat(Math.ceil(bytes / byteLength(seed))).slice(0, bytes);
 }
 
+const spillDirs: string[] = [];
+
+function useSpillDir(): string {
+  const dir = createSpillDirectory();
+  spillDirs.push(dir);
+  vi.stubEnv("PAPERWORK_PI_SPILL_DIR", dir);
+  vi.stubEnv("PAPERWORK_PI_TOOL_SPILL", "1");
+  return dir;
+}
+
+function patchText(patch: Record<string, unknown> | undefined): string {
+  return ((patch?.content as Array<{ text?: string }> | undefined)?.[0]?.text) ?? "";
+}
+
 afterEach(() => {
   vi.unstubAllEnvs();
+  for (const dir of spillDirs.splice(0)) cleanupSpillDirectory(dir);
 });
 
 describe("pi tool output byte budgets", () => {
@@ -77,7 +104,7 @@ describe("pi tool output byte budgets", () => {
 
 describe("pi exact-duplicate tool output memoization", () => {
   it("keeps the first large result intact and replaces the exact duplicate", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = largeText("repeatable-read-output-");
 
     expect(await handler(textEvent(text))).toBeUndefined();
@@ -92,7 +119,7 @@ describe("pi exact-duplicate tool output memoization", () => {
   });
 
   it("does not deduplicate outputs that merely share a prefix", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const prefix = largeText("shared-prefix-");
 
     expect(await handler(textEvent(`${prefix}-first`))).toBeUndefined();
@@ -100,7 +127,7 @@ describe("pi exact-duplicate tool output memoization", () => {
   });
 
   it("does not deduplicate error results", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = largeText("same-error-output-");
     const event = textEvent(text, { isError: true });
 
@@ -109,7 +136,7 @@ describe("pi exact-duplicate tool output memoization", () => {
   });
 
   it("does not deduplicate identical text when structuredContent differs", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = largeText("structured-output-text-");
 
     expect(await handler(textEvent(text, { structuredContent: { output: "first" } }))).toBeUndefined();
@@ -117,7 +144,7 @@ describe("pi exact-duplicate tool output memoization", () => {
   });
 
   it("deduplicates only when text and structuredContent are both identical", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = largeText("structured-duplicate-text-");
     const event = textEvent(text, { structuredContent: { output: "same" } });
 
@@ -128,7 +155,7 @@ describe("pi exact-duplicate tool output memoization", () => {
   });
 
   it("does not deduplicate trivial outputs smaller than 256 bytes", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = "tiny-ack";
 
     expect(await handler(textEvent(text))).toBeUndefined();
@@ -137,11 +164,64 @@ describe("pi exact-duplicate tool output memoization", () => {
 
   it.each(["0", "false"])("disables deduplication with PAPERCLIP_PI_TOOL_OUTPUT_DEDUP=%s", async (value) => {
     vi.stubEnv("PAPERCLIP_PI_TOOL_OUTPUT_DEDUP", value);
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = largeText("dedup-disabled-output-");
 
     expect(await handler(textEvent(text))).toBeUndefined();
     expect(await handler(textEvent(text))).toBeUndefined();
+  });
+});
+
+describe("pi tool output spill integration", () => {
+  it("spills oversized text before capping and preserves structuredContent/details.fullOutputPath", async () => {
+    const dir = useSpillDir();
+    const { handler, shutdown } = createToolResultHarness();
+    const details = { fullOutputPath: "/tmp/full-output.log" };
+    const structuredContent = { output: "preserved" };
+    const patch = await handler(textEvent(largeText("oversized-", 6_500), { structuredContent, details }));
+    const text = patchText(patch);
+
+    expect(text).toContain("[Paperwork output budget:");
+    expect(text).toContain("[Paperwork spill: id=sp_");
+    expect(byteLength(text)).toBeLessThanOrEqual(6_000);
+    expect(patch?.structuredContent).toEqual(structuredContent);
+    expect((patch?.details as typeof details).fullOutputPath).toBe(details.fullOutputPath);
+    expect(existsSync(dir)).toBe(true);
+    shutdown?.();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("roundtrips spilled content through the registered read_spill tool", async () => {
+    useSpillDir();
+    const { handler, tools } = createToolResultHarness();
+    const raw = `head-${"x".repeat(6_500)}-tail`;
+    const text = patchText(await handler(textEvent(raw)));
+    const id = text.match(/id=(sp_[a-f0-9]{16})/)?.[1] ?? "";
+    const read = await tools.get("read_spill")?.execute("call", { id, maxBytes: 16_384 });
+
+    expect(id).toMatch(/^sp_/);
+    expect(read?.isError).toBe(false);
+    expect(read?.content[0].text).toBe(raw);
+  });
+
+  it("preserves duplicateFingerprint dedup with deterministic spill ids", async () => {
+    useSpillDir();
+    const { handler } = createToolResultHarness();
+    const raw = largeText("dedup-spill-", 6_500);
+
+    expect(patchText(await handler(textEvent(raw)))).toContain("[Paperwork spill:");
+    expect(patchText(await handler(textEvent(raw)))).toContain("duplicate of earlier read result");
+  });
+
+  it("keeps spilling when legacy pi mocks omit registerTool", async () => {
+    useSpillDir();
+    let handler: ToolResultHandler | undefined;
+    const pi = { on: (eventName: string, fn: unknown) => {
+      if (eventName === "tool_result") handler = fn as ToolResultHandler;
+    } };
+
+    expect(() => paperclipToolOutputBudget(pi as unknown as Parameters<typeof paperclipToolOutputBudget>[0])).not.toThrow();
+    expect(patchText(await handler!(textEvent(largeText("legacy-spill-", 6_500))))).toContain("[Paperwork spill:");
   });
 });
 
@@ -196,7 +276,7 @@ describe("pi tool result details byte cap", () => {
   });
 
   it("caps 50KB edit diff/patch strings while preserving firstChangedLine and caps details on duplicate hit", async () => {
-    const handler = createToolResultHarness();
+    const { handler } = createToolResultHarness();
     const text = largeText("same-edit-output-");
     const bigDetails = {
       diff: "+".repeat(50_000),
