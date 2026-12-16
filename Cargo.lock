@@ -1071,6 +1071,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperwork-policy-core"
+version = "0.1.0"
+
+[[package]]
 name = "paperwork-process-supervisor"
 version = "0.1.0"
 dependencies = [
