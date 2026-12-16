@@ -187,11 +187,11 @@ def atomBool (idx : Nat) (val : Bool) : SymBool → Bool | .var i => val && deci
 theorem atomBool_sound {sub : SymBool} {env : SymEnv} {idx : Nat} {val b : Bool} (ha : atomBool idx val sub = true) (he : sub.eval env = true) (hEnv : env idx = Val.bool b) : b = val := by
   unfold atomBool at ha; split at ha
   · rename_i i
-    have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha); subst hi; dsimp only [SymBool.eval] at he; rw [hEnv] at he; cases b <;> cases val <;> simp [SymBool.eval] at ha he ⊢
+    have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha); subst hi; dsimp only [SymBool.eval] at he; rw [hEnv] at he; cases b <;> cases val <;> simp at ha he ⊢
   · rename_i i
-    have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha); subst hi; dsimp only [SymBool.eval] at he; rw [hEnv] at he; cases b <;> cases val <;> simp [SymBool.eval] at ha he ⊢
+    have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha); subst hi; dsimp only [SymBool.eval] at he; rw [hEnv] at he; cases b <;> cases val <;> simp at ha he ⊢
   · rename_i i
-    have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha); subst hi; dsimp only [SymBool.eval] at he; rw [hEnv] at he; cases b <;> cases val <;> simp [SymBool.eval] at ha he ⊢
+    have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha); subst hi; dsimp only [SymBool.eval] at he; rw [hEnv] at he; cases b <;> cases val <;> simp at ha he ⊢
   · cases ha
 def atomEqU8 (idx k : Nat) : SymBool → Bool | .cmp .eq (.var i .i8 false) (.lit ⟨.i8, false, bits⟩) => decide (i = idx) && decide (bits.toNat = k) | .not (.cmp .ne (.var i .i8 false) (.lit ⟨.i8, false, bits⟩)) => decide (i = idx) && decide (bits.toNat = k) | _ => false
 def atomNeU8 (idx k : Nat) : SymBool → Bool | .cmp .ne (.var i .i8 false) (.lit ⟨.i8, false, bits⟩) => decide (i = idx) && decide (bits.toNat = k) | .not (.cmp .eq (.var i .i8 false) (.lit ⟨.i8, false, bits⟩)) => decide (i = idx) && decide (bits.toNat = k) | _ => false
@@ -229,7 +229,7 @@ theorem atomEqU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha)
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
-    change !(SymBool.eval env (.cmp .ne (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_ne_u8 hEnv hn hk] at he
+    change !(SymBool.eval env (.cmp .ne (.var i .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_ne_u8 hEnv hn hk] at he
     cases hq : (Int.ofNat n == Int.ofNat k) with
     | true => exact Int.ofNat.inj (Anneal.MirSymExec.int_beq_iff_eq.mp hq)
     | false => simp [bne, hq] at he
@@ -246,7 +246,7 @@ theorem atomNeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha)
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
-    intro hnk; subst hnk; change !(SymBool.eval env (.cmp .eq (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_eq_u8 hEnv hn hn] at he; simp at he
+    intro hnk; subst hnk; change !(SymBool.eval env (.cmp .eq (.var i .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_eq_u8 hEnv hn hn] at he; simp at he
   · cases ha
 theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atomLeU8 idx k sub = true) (he : sub.eval env = true) (hEnv : env idx = u8Val n) (hn : n < U8_MOD) (hk : k < U8_MOD) : n ≤ k := by
   unfold atomLeU8 at ha; split at ha
@@ -260,7 +260,7 @@ theorem atomLeU8_sound {sub : SymBool} {env : SymEnv} {idx k n : Nat} (ha : atom
     have hi : i = idx := of_decide_eq_true (Anneal.InitLemmas.bool_and_left ha)
     have hbk : bits.toNat = k := of_decide_eq_true (Anneal.InitLemmas.bool_and_right ha)
     subst hi; have hb := bits_eq_ofNat_of_toNat hbk; rw [hb] at he
-    change !(SymBool.eval env (.cmp .gt (.var idx .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_gt_u8 hEnv hn hk] at he
+    change !(SymBool.eval env (.cmp .gt (.var i .i8 false) (.lit ⟨.i8, false, BitVec.ofNat 128 bits.toNat⟩))) = true at he; rw [eval_cmp_gt_u8 hEnv hn hk] at he
     cases hle : decide (n ≤ k) with
     | true => exact of_decide_eq_true hle
     | false =>
