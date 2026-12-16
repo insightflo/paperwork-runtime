@@ -300,11 +300,8 @@ import {
 } from "./heartbeat-terminal-release-continuation.js";
 import { readTerminalContinuationSource, settleTerminalContinuationFromQaSuccessor } from "./heartbeat-terminal-successor-settlement.js";
 import { reapOrphanedRuns } from "./heartbeat-orphan-reaper.js";
-import {
-  assertIssueResumeScopeIdentity,
-  recordResumeStaleResultRejected,
-  resolveHeartbeatResumeScopeFence,
-} from "./workflow/resume-scope-fence.js";
+import { assertIssueResumeScopeIdentity, recordResumeStaleResultRejected, resolveHeartbeatResumeScopeFence } from "./workflow/resume-scope-fence.js";
+import { clearRunActivityState, recordRunActivitySignal } from "./heartbeat-stall-classifier.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 import { failWakeupForFailedHeartbeat } from "./heartbeat-wakeup-failure.js";
 import { buildAutoCompleteBlockedActivityDetails, evaluateRunAutoCompleteEligibility } from "./heartbeat-auto-complete-guard.js";
@@ -3652,8 +3649,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       const currentUserRedactionOptions = runLog.redactionOptions;
       const { onLog } = runLog;
       let lastAdapterActivityTouchMs = 0;
-      const onActivity = async () => {
+      const onActivity = async (signal?: string) => {
         const nowMs = Date.now();
+        recordRunActivitySignal(run.id, signal, nowMs);
         if (nowMs - lastAdapterActivityTouchMs < 15_000) return;
         lastAdapterActivityTouchMs = nowMs;
         try {
@@ -5003,6 +5001,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           // DB calls threw (e.g. a transient DB error in finalizeAgentStatus).
           await finalizeAgentStatus(run.agentId, "failed").catch(() => undefined);
         } finally {
+          clearRunActivityState(run.id);
           abortRunHarnessFanouts(run.id, "parent_run_settled");
           globalProviderPacingTracker.release(run.id);
           if (actualDrainIdentity && (terminalReleaseOptedIn || unresolvedTerminalReleaseHoldReason)

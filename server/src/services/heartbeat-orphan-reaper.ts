@@ -30,6 +30,7 @@ import { shouldRetryProcessLostRun, sweepOrphanedLocks } from "./heartbeat-orpha
 import { resolveInstructionRunStaleBudget } from "./heartbeat-instruction-stale-budget.js";
 import { discoverActiveRunsForReaper } from "./heartbeat-orphan-reaper-cutover.js";
 import { recoverExecutionStaleTimeoutRun } from "./heartbeat-stale-timeout-recovery.js";
+import { assessTrackedRunStall } from "./heartbeat-stall-classifier.js";
 import { scanTerminalReleaseContinuations, type TerminalContinuationCursor } from "./heartbeat-terminal-continuation-scan.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
@@ -196,8 +197,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
       const stepAwareTimeoutMs = await deps.resolveRunActiveExecutionTimeoutMs(run, activeExecutionTimeoutMs);
       if (stepAwareTimeoutMs <= 0) continue;
       const staleBudget = resolveInstructionRunStaleBudget({ contextSnapshot: run.contextSnapshot, baseMs: activeExecutionTimeoutMs, stepAwareTimeoutMs });
-      const refTime = new Date(run.updatedAt).getTime();
-      if (now.getTime() - refTime < staleBudget.timeoutMs) continue;
+      if (!assessTrackedRunStall({ runId: run.id, updatedAt: run.updatedAt, nowMs: now.getTime(), baseTimeoutMs: staleBudget.timeoutMs }).shouldReap) continue;
 
       // [approval-waiting marker] 실행이 pending 운영자 결정/승인 대기 중이면 stuck 이 아니다.
       // 프로세스는 살아있고 사람 결정에 막혀 있으므로 타임아웃/kill 을 보류한다(자동취소 금지).
