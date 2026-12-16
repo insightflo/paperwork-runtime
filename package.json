@@ -35,6 +35,7 @@
     "check:dist-readiness": "node scripts/check-dist-runtime-readiness.mjs",
     "check:write-chokepoint": "node scripts/check-run-status-write-chokepoint.mjs",
     "check:ui-foundation": "node scripts/check-ui-foundation.mjs",
+    "check:ui-gate": "node scripts/ui-gate.mjs",
     "check:onboarding-isolation": "node scripts/check-onboarding-isolation-gate.mjs",
     "check:onboarding-isolation:self-test": "node scripts/check-onboarding-isolation-gate.mjs --self-test",
     "check:fast": "node scripts/ci-fast-gate.mjs",
