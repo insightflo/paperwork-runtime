@@ -202,7 +202,7 @@ theorem checkArgsMatch_bool_at {args : List Val} {tys : List MirTy} {i : Nat}
         injection hty with htyeq
         subst htyeq
         let ⟨b, hb⟩ := peel_bool hv
-        exact ⟨b, by rw [hb]⟩
+        exact ⟨b, by rw [hb]; rfl⟩
       | succ j => exact ih (args := rest) hrest hty
 noncomputable def checkBodyLeavesWith (p : Program) (defId : DefId) (body : Body) (argsT : List SymVal) (pred : SymBool → SymVal → Bool) : Bool :=
   match symProgRunPaths (entryProgForBody p defId) 160
