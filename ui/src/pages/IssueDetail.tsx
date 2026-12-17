@@ -1,30 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "@/lib/router";
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
-import { activityApi } from "../api/activity";
-import { heartbeatsApi } from "../api/heartbeats";
-import { agentsApi } from "../api/agents";
-import { authApi } from "../api/auth";
-import { projectsApi } from "../api/projects";
-import { useCompany } from "../context/CompanyContext";
-import { usePanel } from "../context/PanelContext";
-import { useDialog } from "../context/DialogContext";
-import { useToast } from "../context/ToastContext";
-import { useBreadcrumbs } from "../context/BreadcrumbContext";
-import { assigneeValueFromSelection, suggestedCommentAssigneeValue } from "../lib/assignees";
+import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@/lib/router";
+import { cn, formatDate, formatTokens, relativeTime } from "../lib/utils";
+import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
-import { readIssueDetailBreadcrumb } from "../lib/issueDetailBreadcrumb";
-import { useProjectOrder } from "../hooks/useProjectOrder";
-import { relativeTime, cn, formatDate, formatTokens, visibleRunCostUsd } from "../lib/utils";
 import { InlineEditor } from "../components/InlineEditor";
 import { CommentThread } from "../components/CommentThread";
 import { IssueDocumentsSection } from "../components/IssueDocumentsSection";
 import { DataGraphContextPanel } from "../components/DataGraphContextPanel";
 import { openWorkProductInBrowser } from "../lib/workProductOpen";
 import { IssueProperties } from "../components/IssueProperties";
-import { LiveRunWidget, anyRunActive, isRunActive, issueHasActiveRun } from "../components/LiveRunWidget";
-import type { MentionOption } from "../components/MarkdownEditor";
+import { LiveRunWidget } from "../components/LiveRunWidget";
 import { ScrollToBottom } from "../components/ScrollToBottom";
 import { StatusIcon } from "../components/StatusIcon";
 import { PriorityIcon } from "../components/PriorityIcon";
@@ -45,482 +31,77 @@ import {
   Hexagon,
   ListTree,
   MessageSquare,
-  Paperclip,
-  Trash2,
 } from "lucide-react";
-import type { ActivityEvent } from "@paperwork/shared";
-import type { Agent, IssueAttachment } from "@paperwork/shared";
-
-type CommentReassignment = {
-  assigneeAgentId: string | null;
-  assigneeUserId: string | null;
-};
-
-const ACTION_LABELS: Record<string, string> = {
-  "issue.created": "created the work item",
-  "issue.updated": "updated the work item",
-  "issue.checked_out": "checked out the work item",
-  "issue.released": "released the work item",
-  "issue.comment_added": "added a comment",
-  "issue.attachment_added": "added an attachment",
-  "issue.attachment_removed": "removed an attachment",
-  "issue.document_created": "created a document",
-  "issue.document_updated": "updated a document",
-  "issue.document_deleted": "deleted a document",
-  "issue.deleted": "deleted the work item",
-  "agent.created": "created an agent",
-  "agent.updated": "updated the agent",
-  "agent.paused": "paused the agent",
-  "agent.resumed": "resumed the agent",
-  "agent.terminated": "terminated the agent",
-  "heartbeat.invoked": "실행을 시작했습니다",
-  "heartbeat.cancelled": "실행을 취소했습니다",
-  "approval.created": "requested approval",
-  "approval.approved": "approved",
-  "approval.rejected": "rejected",
-};
-
-function humanizeValue(value: unknown): string {
-  if (typeof value !== "string") return String(value ?? "none");
-  return value.replace(/_/g, " ");
-}
-
-const ISSUE_STATUS_LABELS: Record<string, string> = {
-  backlog: "대기열",
-  todo: "대기",
-  in_progress: "진행 중",
-  in_review: "검증 중",
-  blocked: "차단됨",
-  done: "완료",
-  cancelled: "취소됨",
-  canceled: "취소됨",
-};
-
-function formatIssueStatusLabel(value: unknown): string {
-  if (typeof value !== "string") return humanizeValue(value);
-  return ISSUE_STATUS_LABELS[value] ?? humanizeValue(value);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-}
-
-function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
-  if (!usage) return 0;
-  for (const key of keys) {
-    const value = usage[key];
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return 0;
-}
-
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return text.slice(0, max - 1) + "\u2026";
-}
-
-function isMarkdownFile(file: File) {
-  const name = file.name.toLowerCase();
-  return (
-    name.endsWith(".md") ||
-    name.endsWith(".markdown") ||
-    file.type === "text/markdown"
-  );
-}
-
-function fileBaseName(filename: string) {
-  return filename.replace(/\.[^.]+$/, "");
-}
-
-function slugifyDocumentKey(input: string) {
-  const slug = input
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug || "document";
-}
-
-function titleizeFilename(input: string) {
-  return input
-    .split(/[-_ ]+/g)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function formatAction(action: string, details?: Record<string, unknown> | null): string {
-  if (action === "issue.updated" && details) {
-    const previous = (details._previous ?? {}) as Record<string, unknown>;
-    const parts: string[] = [];
-
-    if (details.status !== undefined) {
-      const from = previous.status;
-      parts.push(
-        from
-          ? `상태 변경: ${formatIssueStatusLabel(from)} → ${formatIssueStatusLabel(details.status)}`
-          : `상태 변경: ${formatIssueStatusLabel(details.status)}`
-      );
-    }
-    if (details.priority !== undefined) {
-      const from = previous.priority;
-      parts.push(
-        from
-          ? `changed the priority from ${humanizeValue(from)} to ${humanizeValue(details.priority)}`
-          : `changed the priority to ${humanizeValue(details.priority)}`
-      );
-    }
-    if (details.assigneeAgentId !== undefined || details.assigneeUserId !== undefined) {
-      parts.push(
-        details.assigneeAgentId || details.assigneeUserId
-          ? "assigned the work item"
-          : "unassigned the work item",
-      );
-    }
-    if (details.title !== undefined) parts.push("updated the title");
-    if (details.description !== undefined) parts.push("updated the description");
-
-    if (parts.length > 0) return parts.join(", ");
-  }
-  if (
-    (action === "issue.document_created" || action === "issue.document_updated" || action === "issue.document_deleted") &&
-    details
-  ) {
-    const key = typeof details.key === "string" ? details.key : "document";
-    const title = typeof details.title === "string" && details.title ? ` (${details.title})` : "";
-    return `${ACTION_LABELS[action] ?? action} ${key}${title}`;
-  }
-  return ACTION_LABELS[action] ?? action.replace(/[._]/g, " ");
-}
-
-function ActorIdentity({ evt, agentMap }: { evt: ActivityEvent; agentMap: Map<string, Agent> }) {
-  const id = evt.actorId;
-  if (evt.actorType === "agent") {
-    const agent = agentMap.get(id);
-    return <Identity name={agent?.name ?? id.slice(0, 8)} size="sm" />;
-  }
-  if (evt.actorType === "system") return <Identity name="System" size="sm" />;
-  if (evt.actorType === "user") return <Identity name="Board" size="sm" />;
-  return <Identity name={id || "Unknown"} size="sm" />;
-}
+import { useIssueDetailState } from "../components/issue-detail/useIssueDetailState";
+import { IssueActivityTimeline } from "../components/issue-detail/IssueActivityTimeline";
+import {
+  fileBaseName,
+  isMarkdownFile,
+  slugifyDocumentKey,
+  titleizeFilename,
+} from "../components/issue-detail/issue-detail-utils";
+import {
+  IssueAttachmentUploadControl,
+  IssueAttachmentsSection,
+} from "../components/issue-detail/IssueAttachmentsSection";
 
 export function IssueDetail() {
-  const { issueId } = useParams<{ issueId: string }>();
-  const { selectedCompanyId, canWrite = true } = useCompany();
-  const { openPanel, closePanel, panelVisible, setPanelVisible } = usePanel();
-  const { openNewIssue } = useDialog();
-  const { setBreadcrumbs } = useBreadcrumbs();
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { pushToast } = useToast();
-  // [RBAC] 상태·우선순위·속성·첨부 등 변이는 쓰기 권한(canWrite) 필요 — 목록(Issues)과 동일 기준.
-  const writeRequiredTitle = "Member, admin, or owner role required to edit work items";
-  const [mobilePropsOpen, setMobilePropsOpen] = useState(false);
-  const [detailTab, setDetailTab] = useState("comments");
-  const [secondaryOpen, setSecondaryOpen] = useState({
-    approvals: false,
-    workProducts: true,
-  });
+  const {
+    issueId,
+    canWrite,
+    writeRequiredTitle,
+    selectedCompanyId,
+    invalidateIssue,
+    panelVisible,
+    setPanelVisible,
+    openNewIssue,
+    pushToast,
+    navigate,
+    location,
+    detailTab,
+    setDetailTab,
+    issue,
+    isLoading,
+    error,
+    comments,
+    activity,
+    liveRuns,
+    activeRun,
+    hasLiveRuns,
+    linkedRuns,
+    timelineRuns,
+    linkedApprovals,
+    workProducts,
+    attachments,
+    sourceBreadcrumb,
+    allIssues,
+    allIssuesError,
+    session,
+    projects,
+    agentMap,
+    mentionOptions,
+    childIssues,
+    commentReassignOptions,
+    actualAssigneeValue,
+    suggestedAssigneeValue,
+    commentsWithRunMeta,
+    issueCostSummary,
+    updateIssue,
+    addComment,
+    addCommentAndReassign,
+    updateIssueProperties,
+  } = useIssueDetailState();
+
   // [연결 맥락] 기본 접힘 — 열 때만 DataGraphContextPanel을 마운트해 기본 로드에서 2-hop 탐색 쿼리가 발생하지 않게 한다.
   const [showDataGraphContext, setShowDataGraphContext] = useState(false);
+  const [mobilePropsOpen, setMobilePropsOpen] = useState(false);
+  const [secondaryOpen, setSecondaryOpen] = useState({ approvals: false, workProducts: true });
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentDragActive, setAttachmentDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const lastMarkedReadIssueIdRef = useRef<string | null>(null);
+  const queryClient = useQueryClient();
 
-  const { data: issue, isLoading, error } = useQuery({
-    queryKey: queryKeys.issues.detail(issueId!),
-    queryFn: () => issuesApi.get(issueId!),
-    enabled: !!issueId,
-  });
-  const { data: comments } = useQuery({
-    queryKey: queryKeys.issues.comments(issueId!),
-    queryFn: () => issuesApi.listComments(issueId!),
-    enabled: !!issueId,
-  });
-
-  const { data: activity } = useQuery({
-    queryKey: queryKeys.issues.activity(issueId!),
-    queryFn: () => activityApi.forIssue(issueId!),
-    enabled: !!issueId,
-  });
-
-  const { data: liveRuns } = useQuery({
-    queryKey: queryKeys.issues.liveRuns(issueId!),
-    queryFn: () => heartbeatsApi.liveRunsForIssue(issueId!),
-    enabled: !!issueId,
-    refetchInterval: (query) => anyRunActive(query.state.data) ? 3_000 : false,
-  });
-
-  const { data: activeRun } = useQuery({
-    queryKey: queryKeys.issues.activeRun(issueId!),
-    queryFn: () => heartbeatsApi.activeRunForIssue(issueId!),
-    enabled: !!issueId,
-    refetchInterval: (query) => query.state.data && isRunActive(query.state.data.status) ? 3_000 : false,
-  });
-
-  const hasLiveRuns = issueHasActiveRun(liveRuns, activeRun);
-
-  const { data: linkedRuns } = useQuery({
-    queryKey: queryKeys.issues.runs(issueId!),
-    queryFn: () => activityApi.runsForIssue(issueId!),
-    enabled: !!issueId,
-    refetchInterval: (query) => hasLiveRuns || anyRunActive(query.state.data) ? 5_000 : false,
-  });
-
-  const { data: linkedApprovals } = useQuery({
-    queryKey: queryKeys.issues.approvals(issueId!),
-    queryFn: () => issuesApi.listApprovals(issueId!),
-    enabled: !!issueId,
-  });
-
-  const { data: workProducts } = useQuery({
-    queryKey: queryKeys.issues.workProducts(issueId!),
-    queryFn: () => issuesApi.listWorkProducts(issueId!),
-    enabled: !!issueId,
-  });
-
-  const { data: attachments } = useQuery({
-    queryKey: queryKeys.issues.attachments(issueId!),
-    queryFn: () => issuesApi.listAttachments(issueId!),
-    enabled: !!issueId,
-  });
-  const sourceBreadcrumb = useMemo(
-    () => readIssueDetailBreadcrumb(location.state) ?? { label: "Work", href: "/issues" },
-    [location.state],
-  );
-
-  // Filter out runs already shown by the live widget to avoid duplication
-  const timelineRuns = useMemo(() => {
-    const liveIds = new Set<string>();
-    for (const r of liveRuns ?? []) liveIds.add(r.id);
-    if (activeRun) liveIds.add(activeRun.id);
-    if (liveIds.size === 0) return linkedRuns ?? [];
-    return (linkedRuns ?? []).filter((r) => !liveIds.has(r.runId));
-  }, [linkedRuns, liveRuns, activeRun]);
-
-  // Only the Sub-items tab reads this list, so active rows load lazily when that tab opens
-  // instead of pulling the full company issue list on every detail page open.
-  const { data: allIssues, error: allIssuesError } = useQuery({
-    queryKey: queryKeys.issues.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    queryFn: () => issuesApi.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    enabled: !!selectedCompanyId && detailTab === "subissues",
-    placeholderData: keepPreviousData,
-  });
-
-  const { data: agents } = useQuery({
-    queryKey: queryKeys.agents.list(selectedCompanyId!),
-    queryFn: () => agentsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-  });
-
-  const { data: session } = useQuery({
-    queryKey: queryKeys.auth.session,
-    queryFn: () => authApi.getSession(),
-  });
-
-  const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!),
-    queryFn: () => projectsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-  });
-  const currentUserId = session?.user?.id ?? session?.session?.userId ?? null;
-  const { orderedProjects } = useProjectOrder({
-    projects: projects ?? [],
-    companyId: selectedCompanyId,
-    userId: currentUserId,
-  });
-  const agentMap = useMemo(() => {
-    const map = new Map<string, Agent>();
-    for (const a of agents ?? []) map.set(a.id, a);
-    return map;
-  }, [agents]);
-
-  const mentionOptions = useMemo<MentionOption[]>(() => {
-    const options: MentionOption[] = [];
-    const activeAgents = [...(agents ?? [])]
-      .filter((agent) => agent.status !== "terminated")
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const agent of activeAgents) {
-      options.push({
-        id: `agent:${agent.id}`,
-        name: agent.name,
-        kind: "agent",
-      });
-    }
-    for (const project of orderedProjects) {
-      options.push({
-        id: `project:${project.id}`,
-        name: project.name,
-        kind: "project",
-        projectId: project.id,
-        projectColor: project.color,
-      });
-    }
-    return options;
-  }, [agents, orderedProjects]);
-
-  const childIssues = useMemo(() => {
-    if (!allIssues || !issue) return [];
-    return allIssues
-      .filter((i) => i.parentId === issue.id)
-      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-  }, [allIssues, issue]);
-
-  const commentReassignOptions = useMemo(() => {
-    const options: Array<{ id: string; label: string; searchText?: string }> = [];
-    const activeAgents = [...(agents ?? [])]
-      .filter((agent) => agent.status !== "terminated")
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const agent of activeAgents) {
-      options.push({ id: `agent:${agent.id}`, label: agent.name });
-    }
-    if (currentUserId) {
-      options.push({ id: `user:${currentUserId}`, label: "Me" });
-    }
-    return options;
-  }, [agents, currentUserId]);
-
-  const actualAssigneeValue = useMemo(
-    () => assigneeValueFromSelection(issue ?? {}),
-    [issue],
-  );
-
-  const suggestedAssigneeValue = useMemo(
-    () => suggestedCommentAssigneeValue(issue ?? {}, comments, currentUserId),
-    [issue, comments, currentUserId],
-  );
-
-  const commentsWithRunMeta = useMemo(() => {
-    const runMetaByCommentId = new Map<string, { runId: string; runAgentId: string | null }>();
-    const agentIdByRunId = new Map<string, string>();
-    for (const run of linkedRuns ?? []) {
-      agentIdByRunId.set(run.runId, run.agentId);
-    }
-    for (const evt of activity ?? []) {
-      if (evt.action !== "issue.comment_added" || !evt.runId) continue;
-      const details = evt.details ?? {};
-      const commentId = typeof details["commentId"] === "string" ? details["commentId"] : null;
-      if (!commentId || runMetaByCommentId.has(commentId)) continue;
-      runMetaByCommentId.set(commentId, {
-        runId: evt.runId,
-        runAgentId: evt.agentId ?? agentIdByRunId.get(evt.runId) ?? null,
-      });
-    }
-    return (comments ?? []).map((comment) => {
-      const meta = runMetaByCommentId.get(comment.id);
-      return meta ? { ...comment, ...meta } : comment;
-    });
-  }, [activity, comments, linkedRuns]);
-
-  const issueCostSummary = useMemo(() => {
-    let input = 0;
-    let output = 0;
-    let cached = 0;
-    let cost = 0;
-    let hasCost = false;
-    let hasTokens = false;
-
-    for (const run of linkedRuns ?? []) {
-      const usage = asRecord(run.usageJson);
-      const result = asRecord(run.resultJson);
-      const runInput = usageNumber(usage, "inputTokens", "input_tokens");
-      const runOutput = usageNumber(usage, "outputTokens", "output_tokens");
-      const runCached = usageNumber(
-        usage,
-        "cachedInputTokens",
-        "cached_input_tokens",
-        "cache_read_input_tokens",
-      );
-      const runCost = visibleRunCostUsd(usage, result);
-      if (runCost > 0) hasCost = true;
-      if (runInput + runOutput + runCached > 0) hasTokens = true;
-      input += runInput;
-      output += runOutput;
-      cached += runCached;
-      cost += runCost;
-    }
-
-    return {
-      input,
-      output,
-      cached,
-      cost,
-      totalTokens: input + output,
-      hasCost,
-      hasTokens,
-    };
-  }, [linkedRuns]);
-
-  const invalidateIssue = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.detail(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.activity(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.runs(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.approvals(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.documents(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.liveRuns(issueId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.activeRun(issueId!) });
-    if (selectedCompanyId) {
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(selectedCompanyId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(selectedCompanyId, { status: ACTIVE_ISSUE_STATUS_FILTER }) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.listTouchedByMe(selectedCompanyId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.listUnreadTouchedByMe(selectedCompanyId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId) });
-    }
-  };
-
-  const markIssueRead = useMutation({
-    mutationFn: (id: string) => issuesApi.markRead(id),
-    onSuccess: () => {
-      if (selectedCompanyId) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.listTouchedByMe(selectedCompanyId) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.listUnreadTouchedByMe(selectedCompanyId) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId) });
-      }
-    },
-  });
-
-  const updateIssue = useMutation({
-    mutationFn: (data: Record<string, unknown>) => issuesApi.update(issueId!, data),
-    onSuccess: () => {
-      invalidateIssue();
-    },
-  });
-
-  const addComment = useMutation({
-    mutationFn: ({ body, reopen }: { body: string; reopen?: boolean }) =>
-      issuesApi.addComment(issueId!, body, reopen),
-    onSuccess: () => {
-      invalidateIssue();
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(issueId!) });
-    },
-  });
-
-  const addCommentAndReassign = useMutation({
-    mutationFn: ({
-      body,
-      reopen,
-      reassignment,
-    }: {
-      body: string;
-      reopen?: boolean;
-      reassignment: CommentReassignment;
-    }) =>
-      issuesApi.update(issueId!, {
-        comment: body,
-        assigneeAgentId: reassignment.assigneeAgentId,
-        assigneeUserId: reassignment.assigneeUserId,
-        ...(reopen ? { status: "todo" } : {}),
-      }),
-    onSuccess: () => {
-      invalidateIssue();
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(issueId!) });
-    },
-  });
-
+  // 첨부 업로드/삭제·마크다운 문서 가져오기 변이 — 훅의 invalidateIssue로 목록을 갱신한다.
   const uploadAttachment = useMutation({
     mutationFn: async (file: File) => {
       if (!selectedCompanyId) throw new Error("No company selected");
@@ -531,11 +112,8 @@ export function IssueDetail() {
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId!) });
       invalidateIssue();
     },
-    onError: (err) => {
-      setAttachmentError(err instanceof Error ? err.message : "Upload failed");
-    },
+    onError: (err) => setAttachmentError(err instanceof Error ? err.message : "Upload failed"),
   });
-
   const importMarkdownDocument = useMutation({
     mutationFn: async (file: File) => {
       const baseName = fileBaseName(file.name);
@@ -555,11 +133,8 @@ export function IssueDetail() {
       setAttachmentError(null);
       invalidateIssue();
     },
-    onError: (err) => {
-      setAttachmentError(err instanceof Error ? err.message : "Document import failed");
-    },
+    onError: (err) => setAttachmentError(err instanceof Error ? err.message : "Document import failed"),
   });
-
   const deleteAttachment = useMutation({
     mutationFn: (attachmentId: string) => issuesApi.deleteAttachment(attachmentId),
     onSuccess: () => {
@@ -567,49 +142,24 @@ export function IssueDetail() {
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId!) });
       invalidateIssue();
     },
-    onError: (err) => {
-      setAttachmentError(err instanceof Error ? err.message : "Delete failed");
-    },
+    onError: (err) => setAttachmentError(err instanceof Error ? err.message : "Delete failed"),
   });
 
-  useEffect(() => {
-    const titleLabel = issue?.title ?? issueId ?? "Work Item";
-    setBreadcrumbs([
-      sourceBreadcrumb,
-      { label: hasLiveRuns ? `🔵 ${titleLabel}` : titleLabel },
-    ]);
-  }, [setBreadcrumbs, sourceBreadcrumb, issue, issueId, hasLiveRuns]);
-
-  // Redirect to identifier-based URL if navigated via UUID
-  useEffect(() => {
-    if (issue?.identifier && issueId !== issue.identifier) {
-      navigate(`/issues/${issue.identifier}`, { replace: true, state: location.state });
+  // Markdown files become documents; everything else uploads as an attachment (sequential, picked order preserved).
+  const importOrUpload = async (files: FileList | null) => {
+    if (!canWrite) return; // [RBAC] 첨부 업로드는 쓰기 권한 필요.
+    for (const file of Array.from(files ?? [])) {
+      await (isMarkdownFile(file) ? importMarkdownDocument.mutateAsync(file) : uploadAttachment.mutateAsync(file));
     }
-  }, [issue, issueId, navigate, location.state]);
-
-  useEffect(() => {
-    if (!issue?.id) return;
-    if (lastMarkedReadIssueIdRef.current === issue.id) return;
-    lastMarkedReadIssueIdRef.current = issue.id;
-    markIssueRead.mutate(issue.id);
-  }, [issue?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (issue) {
-      openPanel(
-        <IssueProperties issue={issue} onUpdate={updateIssueProperties} />
-      );
-    }
-    return () => closePanel();
-  }, [issue]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // [RBAC] 속성 패널 저장은 쓰기 권한 필요 — viewer 차단 시 토스트로 안내.
-  const updateIssueProperties = (data: Record<string, unknown>) => {
-    if (!canWrite) {
-      pushToast({ title: writeRequiredTitle, tone: "warn" });
-      return;
-    }
-    updateIssue.mutate(data);
+  };
+  const handleFilePicked = async (evt: ChangeEvent<HTMLInputElement>) => {
+    await importOrUpload(evt.target.files);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+  const handleAttachmentDrop = async (evt: DragEvent<HTMLDivElement>) => {
+    evt.preventDefault();
+    setAttachmentDragActive(false);
+    await importOrUpload(evt.dataTransfer.files);
   };
 
   if (isLoading) {
@@ -625,52 +175,18 @@ export function IssueDetail() {
 
   // Ancestors are returned oldest-first from the server (root at end, immediate parent at start)
   const ancestors = issue.ancestors ?? [];
-  // Markdown files become documents; everything else uploads as an attachment (sequential, picked order preserved).
-  const importOrUpload = async (files: FileList | null) => {
-    if (!canWrite) return; // [RBAC] 첨부 업로드는 쓰기 권한 필요.
-    for (const file of Array.from(files ?? [])) {
-      await (isMarkdownFile(file) ? importMarkdownDocument.mutateAsync(file) : uploadAttachment.mutateAsync(file));
-    }
-  };
-  const handleFilePicked = async (evt: ChangeEvent<HTMLInputElement>) => {
-    await importOrUpload(evt.target.files);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
-  const handleAttachmentDrop = async (evt: DragEvent<HTMLDivElement>) => {
-    evt.preventDefault();
-    setAttachmentDragActive(false);
-    await importOrUpload(evt.dataTransfer.files);
-  };
-
-  const isImageAttachment = (attachment: IssueAttachment) => attachment.contentType.startsWith("image/");
   const attachmentList = attachments ?? [];
   const hasAttachments = attachmentList.length > 0;
   const attachmentUploadButton = (
-    <>
-      <input
-        ref={fileInputRef}
-        type="file" aria-label="Upload attachments"
-        accept="image/*,application/pdf,text/plain,text/markdown,application/json,text/csv,text/html,.md,.markdown"
-        className="hidden"
-        onChange={handleFilePicked}
-        multiple
-      />
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => fileInputRef.current?.click()}
-        disabled={!canWrite || uploadAttachment.isPending || importMarkdownDocument.isPending}
-        title={!canWrite ? writeRequiredTitle : undefined}
-        className={cn(
-          "shadow-none disabled:cursor-not-allowed disabled:opacity-50",
-          attachmentDragActive && "border-primary bg-primary/5",
-        )}
-      >
-        <Paperclip className="h-3.5 w-3.5 mr-1.5" />
-        {uploadAttachment.isPending || importMarkdownDocument.isPending ? "Uploading..." : "Upload attachment"}
-      </Button>
-    </>
+    <IssueAttachmentUploadControl
+      fileInputRef={fileInputRef}
+      onFilePicked={handleFilePicked}
+      canWrite={canWrite}
+      uploadPending={uploadAttachment.isPending}
+      importPending={importMarkdownDocument.isPending}
+      writeRequiredTitle={writeRequiredTitle}
+      dragActive={attachmentDragActive}
+    />
   );
 
   const metricLabel = "text-[10px] uppercase tracking-[0.08em]";
@@ -821,75 +337,19 @@ export function IssueDetail() {
         </CollapsibleContent>
       </Collapsible>
 
-      {hasAttachments ? (
-        <div
-        className={cn(
-          "space-y-3 tactile-card border-border bg-card dark:border-border dark:bg-card p-3 transition-colors",
-        )}
-        onDragEnter={(evt) => {
-          evt.preventDefault();
-          setAttachmentDragActive(true);
-        }}
-        onDragOver={(evt) => {
-          evt.preventDefault();
-          setAttachmentDragActive(true);
-        }}
-        onDragLeave={(evt) => {
-          if (evt.currentTarget.contains(evt.relatedTarget as Node | null)) return;
-          setAttachmentDragActive(false);
-        }}
-        onDrop={(evt) => void handleAttachmentDrop(evt)}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Attachments</h3>
-          {attachmentUploadButton}
-        </div>
-
-        {attachmentError && (
-          <p role="alert" className="whitespace-pre-wrap font-mono text-xs text-destructive">{attachmentError}</p>
-        )}
-
-        <div className="space-y-2">
-          {attachmentList.map((attachment) => (
-            <div key={attachment.id} className="rounded-[10px] border border-border bg-muted/40 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.82)] dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-              <div className="flex items-center justify-between gap-2">
-                <a
-                  href={attachment.contentPath}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs hover:underline truncate"
-                  title={attachment.originalFilename ?? attachment.id}
-                >
-                  {attachment.originalFilename ?? attachment.id}
-                </a>
-                <button
-                  type="button" aria-label={`Delete attachment: ${attachment.originalFilename ?? attachment.id}`}
-                  className="text-muted-foreground hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-                  onClick={() => deleteAttachment.mutate(attachment.id)}
-                  disabled={!canWrite || deleteAttachment.isPending}
-                  title={!canWrite ? writeRequiredTitle : "Delete attachment"}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <p className="font-mono text-[11px] text-muted-foreground">
-                {attachment.contentType} · {(attachment.byteSize / 1024).toFixed(1)} KB
-              </p>
-              {isImageAttachment(attachment) && (
-                <a href={attachment.contentPath} target="_blank" rel="noopener noreferrer">
-                  <img
-                    src={attachment.contentPath}
-                    alt={attachment.originalFilename ?? "attachment"}
-                    className="mt-2 max-h-56 rounded border border-border object-contain bg-accent/10 outline -outline-offset-1 outline-black/10 dark:outline-white/10"
-                    loading="lazy" decoding="async"
-                  />
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
-        </div>
-      ) : null}
+      <IssueAttachmentsSection
+        attachments={attachmentList}
+        attachmentError={attachmentError}
+        canWrite={canWrite}
+        writeRequiredTitle={writeRequiredTitle}
+        deletePending={deleteAttachment.isPending}
+        onDelete={(attachmentId) => deleteAttachment.mutate(attachmentId)}
+        setDragActive={setAttachmentDragActive}
+        onDropFiles={handleAttachmentDrop}
+        uploadControl={attachmentUploadButton}
+        headingClassName="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+        metadataClassName="font-mono text-[11px] text-muted-foreground"
+      />
 
       <Tabs value={detailTab} onValueChange={setDetailTab} className="space-y-3">
         {/* 32px cockpit toolbar with hairline tabs. */}
@@ -979,43 +439,13 @@ export function IssueDetail() {
         </TabsContent>
 
         <TabsContent value="activity">
-          {linkedRuns && linkedRuns.length > 0 && (
-            <div className="mb-3 tactile-card border-border bg-card dark:border-border dark:bg-card px-3 py-2">
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">실행 비용</div>
-              {!issueCostSummary.hasCost && !issueCostSummary.hasTokens ? (
-                <div className="text-xs text-muted-foreground">아직 실행 비용 데이터가 없습니다.</div>
-              ) : (
-                <div className="flex flex-wrap gap-3 text-xs text-muted-foreground tabular-nums">
-                  {issueCostSummary.hasCost && (
-                    <span className="font-medium text-foreground">
-                      ${issueCostSummary.cost.toFixed(4)}
-                    </span>
-                  )}
-                  {issueCostSummary.hasTokens && (
-                    <span>
-                      토큰 {formatTokens(issueCostSummary.totalTokens)}
-                      {issueCostSummary.cached > 0
-                        ? ` (입력 ${formatTokens(issueCostSummary.input)}, 출력 ${formatTokens(issueCostSummary.output)}, 캐시 ${formatTokens(issueCostSummary.cached)})`
-                        : ` (입력 ${formatTokens(issueCostSummary.input)}, 출력 ${formatTokens(issueCostSummary.output)})`}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {!activity || activity.length === 0 ? (
-            <p aria-live="polite" className="text-xs text-muted-foreground">No activity yet.</p>
-          ) : (
-            <div className="tactile-card overflow-hidden rounded-xl border-border bg-card divide-y divide-border dark:border-border dark:bg-card dark:divide-border">
-              {activity.slice(0, 20).map((evt) => (
-                <div key={evt.id} className="flex items-center gap-1.5 px-3 py-2 text-xs text-muted-foreground">
-                  <ActorIdentity evt={evt} agentMap={agentMap} />
-                  <span>{formatAction(evt.action, evt.details)}</span>
-                  <span className="ml-auto shrink-0 tabular-nums">{relativeTime(evt.createdAt)}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          <IssueActivityTimeline
+            linkedRuns={linkedRuns}
+            issueCostSummary={issueCostSummary}
+            activity={activity}
+            agentMap={agentMap}
+            costTitleClassName="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+          />
         </TabsContent>
       </Tabs>
 
