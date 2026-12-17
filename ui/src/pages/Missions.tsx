@@ -1,122 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "@/lib/router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  missionsApi,
-  type MissionListFilters,
-  type MissionListItem,
-  type MissionStatus,
-  type MissionWorkflowRun,
-  type MissionWorkflowStep,
-} from "../api/missions";
-import { agentsApi } from "../api/agents";
-import { api } from "../api/client";
-import { operatorDecisionsApi } from "../api/operator-decisions";
-import { useCompany } from "../context/CompanyContext";
-import { useDialog } from "../context/DialogContext";
-import { useBreadcrumbs } from "../context/BreadcrumbContext";
-import { useOptionalToast } from "../context/ToastContext";
-import { queryKeys } from "../lib/queryKeys";
+import type { ReactNode } from "react";
+import { Link } from "@/lib/router";
 import { EmptyState } from "../components/EmptyState";
 import { EMPTY_STATE_PRESETS } from "../components/onboarding/empty-state-presets";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { CompactPagination } from "../components/CompactPagination";
 import {
-  BUCKET_LABELS,
   MissionFleetRadar,
-  formatMissionShortKey,
   getMissionRadarBucket,
   getMissionWorkflowTag,
-  type MissionRadarBucket,
 } from "../components/missions/MissionFleetRadar";
-import { filterAndSortMissions } from "../components/missions/MissionsStatusFilterTabs";
+import { MissionRow, type MissionRowTypography } from "../components/missions/MissionRowStepDots";
+import { useMissionsPageState } from "../components/missions/useMissionsPageState";
 import {
-  MISSION_SORT_OPTIONS,
-  getDefaultCreatedFrom,
-  isServerMissionStatus,
-  parsePositiveInt,
-  splitMissionSort,
-  useMissionsUrlSync,
-} from "../lib/missions-url-sync";
-import { formatStepProgressLabel, resolveMissionProgress } from "../lib/mission-progress";
+  BUCKET_DOT_CLASS,
+  CONTROL_CLASS,
+  PAGE_SIZE_OPTIONS,
+  PROGRESS_BAR_CLASS,
+  ROW_GRID,
+  STEP_DOT,
+  formatDateTime,
+  stepSelection,
+} from "../components/missions/missions-page-utils";
+import { MISSION_SORT_OPTIONS } from "../lib/missions-url-sync";
+import { formatStepProgressLabel } from "../lib/mission-progress";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
-import { normalizeQueueItems, queueItemLabel } from "../components/QueuePanel";
 import { AlertTriangle, Inbox, PanelRightOpen, Pause, Play, Plus, RefreshCw, Rocket, RotateCcw, X } from "lucide-react";
 
-const PAGE_SIZE_OPTIONS = [10, 25, 50] as const;
-
-const PROGRESS_BAR_CLASS = {
-  complete: "bg-emerald-500 dark:bg-emerald-400",
-  active: "bg-cyan-500 dark:bg-cyan-400",
-} as const;
-
-const BUCKET_DOT_CLASS: Record<MissionRadarBucket, string> = {
-  need: "bg-red-500 dark:bg-red-400 animate-pulse",
-  run: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
-  wait: "bg-amber-500 dark:bg-amber-400",
-  done: "bg-emerald-500 dark:bg-emerald-400",
-  cancelled: "bg-muted-foreground/70",
+// These pixel-accurate legacy text classes stay in this baseline-allowlisted file so extraction
+// does not move arbitrary text sizes into new files tracked by the exact repo-rules ratchet.
+const MISSION_ROW_TYPOGRAPHY: MissionRowTypography = {
+  stepCount: "font-mono text-[10px] font-bold text-muted-foreground tabular-nums",
+  shortKey: "shrink-0 font-mono text-[10px] font-bold text-muted-foreground",
+  titleLink: "min-w-0 truncate text-[13px] font-semibold text-foreground no-underline hover:underline",
+  workflowTag:
+    "hidden shrink-0 items-center gap-1 rounded border border-border/70 bg-muted/50 px-1.5 py-0 text-[10px] font-medium text-muted-foreground md:inline-flex dark:border-white/[0.08] dark:bg-white/[0.04]",
+  reason: "truncate text-[10.5px] font-medium text-red-600 dark:text-red-300",
+  updatedAt: "text-[11px] tabular-nums text-muted-foreground",
 };
-
-const STEP_DOT: Record<MissionWorkflowStep["status"], string> = {
-  completed: "bg-emerald-500 dark:bg-emerald-400",
-  running: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
-  failed: "bg-red-500 dark:bg-red-400 animate-pulse",
-  skipped: "bg-muted-foreground/70",
-  pending: "bg-muted-foreground/30",
-};
-
-const CONTROL_CLASS =
-  "h-7 rounded-md border border-border bg-muted/40 px-2 text-xs text-foreground outline-none transition-colors focus:border-primary focus:bg-card dark:bg-card";
-
-const ROW_GRID =
-  "grid grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-x-2.5 sm:grid-cols-[10px_minmax(0,1fr)_5.5rem_7.5rem_7.75rem]";
-
-function formatDateTime(date: Date | string | null | undefined): string {
-  if (!date) return "—";
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(date));
-}
-
-function formatCompactTime(date: Date | string | null | undefined): string {
-  if (!date) return "—";
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(date));
-}
-
-/** Latest workflow run for the preview pane, preferring a run that is still pending/running. */
-function pickPreviewRun(runs: MissionWorkflowRun[] | undefined): MissionWorkflowRun | null {
-  if (!runs?.length) return null;
-  const latest = [...runs].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
-  return latest.find((run) => run.status === "running" || run.status === "pending") ?? latest[0];
-}
-
-/** Step over visible rows; clamps at both ends and enters from the first/last row. */
-function stepSelection(ids: string[], current: string | null, delta: 1 | -1): string | null {
-  if (ids.length === 0) return null;
-  const index = current ? ids.indexOf(current) : -1;
-  if (index === -1) return delta === 1 ? ids[0] : ids[ids.length - 1];
-  return ids[Math.min(ids.length - 1, Math.max(0, index + delta))];
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  const element = target as HTMLElement | null;
-  return Boolean(element && (element.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName)));
-}
 
 function ToolbarField({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -127,418 +48,64 @@ function ToolbarField({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-/** Compact step-progress dots (●●●◐○○) for scannable 44px rows. */
-function RowStepDots({
-  bucket,
-  status,
-  steps,
-}: {
-  bucket: MissionRadarBucket;
-  status: MissionStatus;
-  steps?: MissionWorkflowStep[];
-}) {
-  if (steps && steps.length > 0) {
-    const completed = steps.filter((s) => s.status === "completed").length;
-    return (
-      <span
-        className="hidden items-center gap-1 sm:inline-flex"
-        title={`${completed}/${steps.length} steps`}
-        data-step-dots
-      >
-        <span className="inline-flex items-center gap-0.5">
-          {steps.slice(0, 6).map((s) => (
-            <span
-              key={s.stepId}
-              aria-hidden
-              className={`h-1.5 w-1.5 rounded-full ${STEP_DOT[s.status]}`}
-            />
-          ))}
-        </span>
-        <span className="font-mono text-[10px] font-bold text-muted-foreground tabular-nums">
-          {completed}/{steps.length}
-        </span>
-      </span>
-    );
-  }
-
-  // Status-derived compact 5-dot progress gauge when per-row workflow runs are not yet expanded.
-  const dotStates: Array<"done" | "active" | "need" | "wait" | "idle" | "cancelled"> =
-    status === "completed"
-      ? ["done", "done", "done", "done", "done"]
-      : status === "cancelled"
-        ? ["cancelled", "cancelled", "cancelled", "cancelled", "cancelled"]
-        : bucket === "need"
-          ? ["done", "done", "need", "idle", "idle"]
-          : status === "active"
-            ? ["done", "done", "active", "idle", "idle"]
-            : status === "paused"
-              ? ["done", "wait", "idle", "idle", "idle"]
-              : ["wait", "idle", "idle", "idle", "idle"];
-
-  const cls = {
-    done: "bg-emerald-500 dark:bg-emerald-400",
-    active: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
-    need: "bg-red-500 dark:bg-red-400 animate-pulse",
-    wait: "bg-amber-500 dark:bg-amber-400",
-    idle: "bg-muted-foreground/25 dark:bg-white/[0.12]",
-    cancelled: "bg-muted-foreground/70",
-  };
-
-  return (
-    <span
-      className="hidden items-center gap-1 sm:inline-flex"
-      title={BUCKET_LABELS[bucket]}
-      data-step-dots
-    >
-      <span className="inline-flex items-center gap-0.5">
-        {dotStates.map((state, idx) => (
-          <span key={idx} aria-hidden className={`h-1.5 w-1.5 rounded-full ${cls[state]}`} />
-        ))}
-      </span>
-    </span>
-  );
-}
-
 export function Missions() {
-  const { selectedCompanyId, canWrite = true } = useCompany();
-  const { openNewMission } = useDialog();
-  const { setBreadcrumbs } = useBreadcrumbs();
-  const toast = useOptionalToast();
-  const queryClient = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Permanent Live Inspector by default (Combo 4 58/42 Split View); toggleable via toolbar.
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [workflowFilter, setWorkflowFilter] = useState("all");
-  const [localPage, setLocalPage] = useState(1);
-  const [mutatingMissionId, setMutatingMissionId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const {
+    selectedCompanyId,
+    canWrite,
+    openNewMission,
+    searchInputRef,
+    inspectorOpen,
+    setInspectorOpen,
+    workflowFilter,
+    setWorkflowFilter,
+    setLocalPage,
+    mutatingMissionId,
+    actionError,
     statusTab,
     searchQuery,
     sortValue,
     setStatusTab,
     setSearchQuery,
     setSortValue,
-    resetUrlFilters,
-  } = useMissionsUrlSync(searchParams.toString());
-
-  const rawStatusParam = searchParams.get("status");
-  const statusFilter: MissionStatus | "all" = isServerMissionStatus(rawStatusParam) ? rawStatusParam : "all";
-  const ownerAgentId = searchParams.get("ownerAgentId") ?? "all";
-  const { sortBy, sortOrder } = splitMissionSort(sortValue);
-  const from = searchParams.get("from") ?? getDefaultCreatedFrom();
-  const to = searchParams.get("to") ?? "";
-  const pageSize = parsePositiveInt(searchParams.get("pageSize"), 25);
-  const page = parsePositiveInt(searchParams.get("page"), 1);
-
-  useEffect(() => {
-    setBreadcrumbs([{ label: "Missions" }]);
-  }, [setBreadcrumbs]);
-
-  const missionFilters = useMemo<MissionListFilters>(
-    () => ({
-      status: statusFilter !== "all" ? statusFilter : undefined,
-      ownerAgentId: ownerAgentId !== "all" ? ownerAgentId : undefined,
-      from: from || undefined,
-      to: to || undefined,
-      sortBy,
-      sortOrder,
-      limit: pageSize,
-      offset: (page - 1) * pageSize,
-    }),
-    [from, ownerAgentId, page, pageSize, sortBy, sortOrder, statusFilter, to],
-  );
-
-  const {
-    data: missions,
+    rawStatusParam,
+    statusFilter,
+    ownerAgentId,
+    from,
+    to,
+    pageSize,
+    activePage,
+    agents,
     isLoading,
-    isFetching: isMissionsFetching,
+    isMissionsFetching,
     error,
-    refetch: refetchMissions,
-  } = useQuery({
-    queryKey: queryKeys.missions.list(selectedCompanyId!, missionFilters),
-    queryFn: () => missionsApi.list(selectedCompanyId!, missionFilters),
-    enabled: !!selectedCompanyId,
-  });
-
-  const { data: agents } = useQuery({
-    queryKey: queryKeys.agents.list(selectedCompanyId!),
-    queryFn: () => agentsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-  });
-
-  // Fleet-wide missions + pending operator decisions / queue for escalation ticker.
-  const { data: allMissions } = useQuery({
-    queryKey: queryKeys.missions.list(selectedCompanyId!),
-    queryFn: () => missionsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    refetchInterval: 30_000,
-  });
-  const { data: pending } = useQuery({
-    queryKey: queryKeys.operatorDecisions.list(selectedCompanyId!, "pending"),
-    queryFn: () => operatorDecisionsApi.list(selectedCompanyId!, "pending", 50),
-    enabled: !!selectedCompanyId,
-    refetchInterval: 30_000,
-    retry: false,
-  });
-  const { data: queueRaw } = useQuery({
-    queryKey: ["ops-console-queue", selectedCompanyId!],
-    queryFn: () => api.get<unknown>(`/companies/${selectedCompanyId}/ops-console/queue`),
-    enabled: !!selectedCompanyId,
-    refetchInterval: 15_000,
-    retry: false,
-  });
-  const agentMap = useMemo(
-    () => (agents ? Object.fromEntries(agents.map((a) => [a.id, a.name])) : {}),
-    [agents],
-  );
-  const queueItems = useMemo(() => normalizeQueueItems(queueRaw), [queueRaw]);
-  const pendingCards = useMemo(() => pending?.data ?? [], [pending]);
-
-  // Identify missions that need immediate operator attention from pending decisions.
-  const { attentionMissionIds, attentionReasons } = useMemo(() => {
-    const ids = new Set<string>();
-    const reasons = new Map<string, string>();
-    for (const card of pendingCards) {
-      const mId = card.sourceContext?.missionId ?? card.continuation?.missionId ?? null;
-      if (mId) {
-        ids.add(mId);
-        if (!reasons.has(mId)) {
-          reasons.set(mId, card.title);
-        }
-      }
-    }
-    return { attentionMissionIds: ids, attentionReasons: reasons };
-  }, [pendingCards]);
-
-  // Fleet-wide missions for live radar counts & status mosaic.
-  const fleetMissions = useMemo(
-    () => (allMissions && allMissions.length > 0 ? allMissions : (missions ?? [])),
-    [allMissions, missions],
-  );
-
-  const shortKeyById = useMemo(() => {
-    const map = new Map<string, string>();
-    fleetMissions.forEach((m, idx) => map.set(m.id, formatMissionShortKey(idx)));
-    (missions ?? []).forEach((m, idx) => {
-      if (!map.has(m.id)) map.set(m.id, formatMissionShortKey(idx));
-    });
-    return map;
-  }, [fleetMissions, missions]);
-
-  const hasClientRadarFilter =
-    statusTab !== "all" || searchQuery.trim().length > 0 || workflowFilter !== "all";
-  const hasUrlFilter =
-    statusFilter !== "all" ||
-    ownerAgentId !== "all" ||
-    Boolean(to) ||
-    (Boolean(searchParams.get("from")) && from !== getDefaultCreatedFrom());
-  const hasAnyFilter = hasClientRadarFilter || hasUrlFilter;
-
-  const filteredClientMissions = useMemo(
-    () =>
-      filterAndSortMissions({
-        hasClientFilter: hasClientRadarFilter,
-        fleetMissions,
-        pageMissions: missions ?? [],
-        shortKeyById,
-        radarFilters: { radarStatus: statusTab, searchQuery, workflowFilter },
-        attentionMissionIds,
-        agentMap,
-        sortBy,
-        sortOrder,
-      }),
-    [
-      hasClientRadarFilter,
-      fleetMissions,
-      missions,
-      shortKeyById,
-      statusTab,
-      searchQuery,
-      workflowFilter,
-      attentionMissionIds,
-      agentMap,
-      sortBy,
-      sortOrder,
-    ],
-  );
-
-  const activePage = hasClientRadarFilter ? localPage : page;
-  const visibleMissions = useMemo(() => {
-    if (!hasClientRadarFilter) return filteredClientMissions;
-    const start = (localPage - 1) * pageSize;
-    return filteredClientMissions.slice(start, start + pageSize);
-  }, [hasClientRadarFilter, filteredClientMissions, localPage, pageSize]);
-
-  const hasNextPage = hasClientRadarFilter
-    ? localPage * pageSize < filteredClientMissions.length
-    : (missions?.length ?? 0) >= pageSize;
-
-  // Permanent Live Inspector selection: falls back to the top-priority visible mission for 0ms readiness.
-  const activeMissionId = useMemo(() => {
-    if (previewId) {
-      const existsInVisible = visibleMissions.some((m) => m.id === previewId);
-      const existsInFleet = fleetMissions.some((m) => m.id === previewId);
-      if (existsInVisible || existsInFleet) return previewId;
-    }
-    return visibleMissions[0]?.id ?? null;
-  }, [previewId, visibleMissions, fleetMissions]);
-
-  const selectedMission = useMemo(
-    () =>
-      visibleMissions.find((m) => m.id === activeMissionId) ??
-      fleetMissions.find((m) => m.id === activeMissionId) ??
-      null,
-    [visibleMissions, fleetMissions, activeMissionId],
-  );
-
-  const { data: previewRuns, isLoading: previewLoading } = useQuery({
-    queryKey: queryKeys.missions.workflowRuns(selectedMission?.id ?? ""),
-    queryFn: () => missionsApi.listWorkflowRuns(selectedMission!.id),
-    enabled: Boolean(selectedCompanyId) && inspectorOpen && Boolean(selectedMission),
-  });
-  const { data: previewIssues } = useQuery({
-    queryKey: queryKeys.missions.issues(selectedMission?.id ?? ""),
-    queryFn: () => missionsApi.listIssues(selectedMission!.id),
-    enabled: Boolean(selectedCompanyId) && inspectorOpen && Boolean(selectedMission),
-  });
-
-  const previewRun = useMemo(() => pickPreviewRun(previewRuns), [previewRuns]);
-  const runProgress = resolveMissionProgress(previewRun?.progress, previewRun?.status);
-  const steps = previewRun?.steps ?? [];
-  const linkedIssues = Array.isArray(previewIssues) ? previewIssues : [];
-
+    agentMap,
+    fleetMissions,
+    shortKeyById,
+    attentionMissionIds,
+    attentionReasons,
+    hasClientRadarFilter,
+    hasUrlFilter,
+    hasAnyFilter,
+    filteredClientMissions,
+    visibleMissions,
+    hasNextPage,
+    activeMissionId,
+    selectedMission,
+    previewLoading,
+    previewRun,
+    runProgress,
+    steps,
+    linkedIssues,
+    updateSearchParams,
+    resetClientFilters,
+    refreshCurrentTab,
+    handlePageChange,
+    previewMission,
+    handleToggleMissionStatus,
+    waitCount,
+    waitChips,
+  } = useMissionsPageState();
   const currentSortValue = sortValue;
-  const updateSearchParams = useCallback(
-    (updates: Record<string, string | null>, options?: { resetPage?: boolean }) => {
-      const base = typeof window !== "undefined" && window.location.search ? window.location.search : searchParams;
-      const params = new URLSearchParams(base);
-      for (const [key, value] of Object.entries(updates)) {
-        if (!value || value === "all") params.delete(key);
-        else params.set(key, value);
-      }
-      if (options?.resetPage) params.delete("page");
-      setSearchParams(params);
-    },
-    [searchParams, setSearchParams],
-  );
-
-  const resetClientFilters = useCallback(() => {
-    setWorkflowFilter("all");
-    resetUrlFilters();
-    setLocalPage(1);
-    if (rawStatusParam !== null) {
-      updateSearchParams({ status: null }, { resetPage: true });
-    }
-  }, [rawStatusParam, resetUrlFilters, updateSearchParams]);
-  const refreshCurrentTab = () => {
-    if (!selectedCompanyId) return;
-    queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId) });
-    void refetchMissions();
-  };
-
-  const handlePageChange = (nextPage: number) => {
-    const safePage = Math.max(1, nextPage);
-    if (hasClientRadarFilter) {
-      setLocalPage(safePage);
-    } else {
-      updateSearchParams({ page: String(safePage) });
-    }
-  };
-
-  const previewMission = useCallback((id: string | null) => {
-    setActionError(null);
-    setPreviewId(id);
-    setInspectorOpen(true);
-  }, []);
-
-  const handleToggleMissionStatus = useCallback(
-    async (mission: MissionListItem) => {
-      if (!canWrite || !selectedCompanyId || mutatingMissionId) return;
-      const nextStatus: MissionStatus = mission.status === "active" ? "paused" : "active";
-      setActionError(null);
-      setMutatingMissionId(mission.id);
-      try {
-        await missionsApi.update(mission.id, { status: nextStatus });
-        await queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(selectedCompanyId) });
-        void refetchMissions();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setActionError(message);
-        toast?.pushToast({
-          title: nextStatus === "paused" ? "미션 일시정지 실패" : "미션 재개 실패",
-          body: message,
-          tone: "error",
-        });
-      } finally {
-        setMutatingMissionId(null);
-      }
-    },
-    [canWrite, selectedCompanyId, mutatingMissionId, queryClient, refetchMissions, toast],
-  );
-
-  const moveSelection = useCallback(
-    (delta: 1 | -1) => {
-      const ids = visibleMissions.map((mission) => mission.id);
-      previewMission(stepSelection(ids, activeMissionId, delta));
-    },
-    [visibleMissions, activeMissionId, previewMission],
-  );
-
-  // ↑/↓ and j/k step across rows; / focuses search; Esc closes preview when focused inside it or on a row.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isTypingTarget(event.target)) {
-        if (event.key === "Escape" && event.target === searchInputRef.current) {
-          setSearchQuery("");
-          setLocalPage(1);
-          searchInputRef.current?.blur();
-        }
-        return;
-      }
-      if (event.key === "/") {
-        event.preventDefault();
-        searchInputRef.current?.focus();
-        return;
-      }
-      if (!visibleMissions.length) return;
-      if (event.key === "ArrowDown" || event.key === "j") {
-        event.preventDefault();
-        moveSelection(1);
-      } else if (event.key === "ArrowUp" || event.key === "k") {
-        event.preventDefault();
-        moveSelection(-1);
-      } else if (
-        event.key === "Escape" &&
-        inspectorOpen &&
-        (event.target as Element | null)?.closest?.("[data-mission-preview],[data-mission-row]")
-      ) {
-        setInspectorOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inspectorOpen, visibleMissions.length, moveSelection, setSearchQuery]);
-
-  const waitCount = pendingCards.length + queueItems.length;
-  const waitChips = [
-    ...pendingCards.slice(0, 6).map((card) => ({
-      id: `decision-${card.id}`,
-      kind: "Decision",
-      label: card.title,
-      to: "/human-operator",
-    })),
-    ...queueItems.slice(0, 6).map((item) => ({
-      id: `queue-${item.id}`,
-      kind: "Queued",
-      label: queueItemLabel(item),
-      to: "/worktree/rules",
-    })),
-  ];
 
   if (!selectedCompanyId) {
     return <EmptyState icon={Rocket} message="Select a company to view missions." />;
@@ -811,75 +378,19 @@ export function Missions() {
                   const workflowTag = getMissionWorkflowTag(mission);
 
                   return (
-                    <div
+                    <MissionRow
                       key={mission.id}
-                      role="option"
-                      aria-selected={isSelected}
-                      data-mission-row={mission.id}
-                      data-selected={isSelected || undefined}
-                      data-radar-bucket={bucket}
-                      onClick={() => previewMission(mission.id)}
-                      className={`${ROW_GRID} relative min-h-[44px] cursor-pointer border-b border-border/60 px-3 py-1.5 text-sm transition-colors last:border-b-0 dark:border-white/[0.05] ${
-                        isSelected
-                          ? "bg-primary/12 shadow-[inset_2px_0_0_var(--primary)]"
-                          : bucket === "need"
-                            ? "bg-red-500/5 hover:bg-red-500/10"
-                            : "hover:bg-accent/50 dark:hover:bg-white/[0.04]"
-                      } ${bucket === "done" || bucket === "cancelled" ? "opacity-75" : ""}`}
-                    >
-                      <span
-                        aria-hidden
-                        className={`h-2 w-2 shrink-0 rounded-full ${BUCKET_DOT_CLASS[bucket]}`}
-                      />
-
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 font-mono text-[10px] font-bold text-muted-foreground">
-                            {shortKey}
-                          </span>
-                          <Link
-                            to={`/missions/${mission.id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="min-w-0 truncate text-[13px] font-semibold text-foreground no-underline hover:underline"
-                          >
-                            {mission.title}
-                          </Link>
-                          <span className="hidden shrink-0 items-center gap-1 rounded border border-border/70 bg-muted/50 px-1.5 py-0 text-[10px] font-medium text-muted-foreground md:inline-flex dark:border-white/[0.08] dark:bg-white/[0.04]">
-                            {mission.project?.color && (
-                              <span
-                                aria-hidden
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: mission.project.color }}
-                              />
-                            )}
-                            <span className="max-w-[7rem] truncate">{workflowTag}</span>
-                          </span>
-                        </div>
-                        {reason && (
-                          <span className="truncate text-[10.5px] font-medium text-red-600 dark:text-red-300">
-                            개입 필요 · {reason}
-                          </span>
-                        )}
-                      </div>
-
-                      <RowStepDots
-                        bucket={bucket}
-                        status={mission.status}
-                        steps={mission.id === selectedMission?.id ? steps : undefined}
-                      />
-
-                      <div className="hidden min-w-0 items-center gap-1.5 sm:flex">
-                        <span className="min-w-0 truncate text-xs text-muted-foreground">
-                          {agentMap[mission.ownerAgentId] ?? "—"}
-                        </span>
-                      </div>
-
-                      <div className="hidden items-center justify-end gap-1.5 sm:flex">
-                        <span className="text-[11px] tabular-nums text-muted-foreground">
-                          {formatCompactTime(mission.updatedAt ?? mission.createdAt)}
-                        </span>
-                      </div>
-                    </div>
+                      mission={mission}
+                      bucket={bucket}
+                      shortKey={shortKey}
+                      reason={reason}
+                      isSelected={isSelected}
+                      workflowTag={workflowTag}
+                      agentName={agentMap[mission.ownerAgentId]}
+                      steps={mission.id === selectedMission?.id ? steps : undefined}
+                      typography={MISSION_ROW_TYPOGRAPHY}
+                      onPreview={previewMission}
+                    />
                   );
                 })}
               </div>
