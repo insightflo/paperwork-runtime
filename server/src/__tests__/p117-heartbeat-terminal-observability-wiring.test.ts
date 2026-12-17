@@ -239,17 +239,18 @@ describe("P1-17 heartbeat terminal observability wiring contracts", () => {
     expect(extractSpans(fetchMock).map((s) => s.spanId)).toContain(deriveHeartbeatSpanId("run-cleanup-1"));
 
     const readSvc = (rel: string) => fs.readFile(path.resolve(import.meta.dirname, rel), "utf8");
-    const [hbSrc, lifecycleSrc, effectSrc, cleanupResSrc, cleanupFenceSrc] = await Promise.all([
+    const [hbSrc, eventWriterSrc, lifecycleSrc, effectSrc, cleanupResSrc, cleanupFenceSrc] = await Promise.all([
       readSvc("../services/heartbeat.ts"),
+      readSvc("../services/heartbeat-run-event-writer.ts"),
       readSvc("../services/heartbeat-queue-lifecycle.ts"),
       readSvc("../services/workflow/run-terminal-effect-executor.ts"),
       readSvc("../services/missions/terminal-cleanup-resources.ts"),
       readSvc("../services/missions/terminal-cleanup-fence.ts"),
     ]);
     expect(lifecycleSrc).toContain("notifyHeartbeatRunTerminalObservability(updated)");
-    expect(hbSrc).toContain("notifyHeartbeatRunTerminalObservability(updated, contextSnapshotPatch ? { contextSnapshotPatch } : undefined)");
+    expect(eventWriterSrc).toContain("notifyHeartbeatRunTerminalObservability(updated, contextSnapshotPatch ? { contextSnapshotPatch } : undefined)");
     expect(hbSrc).toContain("[EXECUTION_TARGET_CONTEXT_KEY]: context[EXECUTION_TARGET_CONTEXT_KEY]");
-    expect(hbSrc).toContain("if (result.updatedRun && isTerminalHeartbeatRunStatus(result.updatedRun.status)) notifyHeartbeatRunTerminalObservability(result.updatedRun)");
+    expect(eventWriterSrc).toContain("if (result.updatedRun && isTerminalHeartbeatRunStatus(result.updatedRun.status)) notifyHeartbeatRunTerminalObservability(result.updatedRun)");
     expect(hbSrc).toContain("notifyHeartbeatRunTerminalObservability(updated)");
     expect(hbSrc).toContain("notifyHeartbeatRunTerminalObservability(setupFailedRun)");
     expect(effectSrc).toContain("notifyHeartbeatRunTerminalObservability(updated)");
