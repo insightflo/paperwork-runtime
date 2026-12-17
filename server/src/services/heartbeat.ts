@@ -13,6 +13,8 @@ import { createHeartbeatRunWorkspaceResolver } from "./heartbeat-run-workspace-r
 import { createHeartbeatRunEventWriter } from "./heartbeat-run-event-writer.js";
 import { createHeartbeatAgentStatusFinalize } from "./heartbeat-agent-status-finalize.js";
 import { createHeartbeatQueueClaim } from "./heartbeat-queue-claim.js";
+import { createHeartbeatShutdownInterrupt } from "./heartbeat-shutdown-interrupt.js";
+import { createHeartbeatExecutionLockReaper } from "./heartbeat-execution-lock-reaper.js";
 import type { HeartbeatRuntimeDeps } from "./heartbeat-runtime-deps.js";
 export { resolveRuntimeSessionParamsForWorkspace } from "./heartbeat-workspace-session.js";
 export type { ResolvedWorkspaceForRun } from "./heartbeat-workspace-session.js";
@@ -265,12 +267,8 @@ import { executeHeartbeatWithRecoveryGuard, startHeartbeatWithC5ExecutionGuard }
 import { maybeRecordTerminalFinalization } from "./heartbeat-finalization/shadow-terminal-hook.js";
 import {
   SHUTDOWN_INTERRUPTED_ERROR_CODE,
-  buildShutdownCheckpoint,
-  emptyFlushSummary,
   isShutdownSignalExit,
-  remainingMs,
   resolveShutdownInterruptedFlushDeadlineMs,
-  type ShutdownFlushSummary,
 } from "./shutdown-flush.js";
 import {
   WORK_PRODUCT_REGISTRATION_RETRY_BUDGET,
@@ -769,146 +767,23 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     }
   }
 
-  // [checkpoint+graceful shutdown] SIGTERM/SIGINT 종료 플러시 — 이 프로세스가 추적 중이던 running 런을
-  // 내구 마킹(failed + shutdown_interrupted)하고 process_lost 와 동일 정합의 회수(정확히 1회 재시도,
-  // 소진 시 fallback/릴리즈)를 대기열에 넣는다. 마킹은 #277 CAS 경로(expectedStatuses=["running"]) —
-  // 늙은 프로세스의 flush 가 새 런타임 상태를 덮어쓰지 않는다(split-brain 방지). 체크포인트 참조
-  // 레코드(zod v1 strict)는 마킹과 같은 CAS 쓰기에 원자 첨부된다. 미마킹 런(데드라인 초과/오류)은
-  // running 유지 → 기존 reaper 가 회수(안전 장전). 마킹 후 재시도 등록 전 죽는 창은 reaper 백스톱이 회수.
-  async function markRunsShutdownInterrupted(
-    runIds: string[],
-    opts: { signal: "SIGINT" | "SIGTERM"; deadlineMs: number },
-  ): Promise<ShutdownFlushSummary> {
-    const summary = emptyFlushSummary();
-    const deadlineAt = Date.now() + Math.max(0, opts.deadlineMs);
-    for (const runId of runIds) {
-      summary.considered += 1;
-      if (remainingMs(deadlineAt) <= 0) {
-        summary.skippedDeadline += 1;
-        continue;
-      }
-      try {
-        const run = await getRun(runId);
-        if (!run || run.status !== "running") {
-          // 이미 종단 상태면 덮어쓰지 않는다(CAS 와 동일한 펜스 의미 — 사전 검사).
-          summary.fenced += 1;
-          continue;
-        }
-        const agent = await getAgent(run.agentId);
-        const retryPlanned = Boolean(agent) && (run.processLossRetryCount ?? 0) < 1;
-        const interruptedAt = new Date();
-        const lastPid = runningProcesses.get(runId)?.child.pid ?? run.processPid ?? null;
-        const checkpoint = await buildShutdownCheckpoint({
-          db,
-          run,
-          signal: opts.signal,
-          lastPid,
-          retryPlanned,
-          interruptedAt,
-        });
-        if (!checkpoint.ok) {
-          logger.warn(
-            { runId, issues: checkpoint.issues },
-            "shutdown flush: checkpoint record rejected by schema; marking without checkpoint attachment",
-          );
-        }
-        const shutdownMessage = `Graceful ${opts.signal} shutdown interrupted run; last pid ${lastPid ?? "unknown"}`;
-        const finalizedRun = await setRunStatus(
-          run.id,
-          "failed",
-          {
-            error: shutdownMessage,
-            errorCode: SHUTDOWN_INTERRUPTED_ERROR_CODE,
-            finishedAt: interruptedAt,
-            ...(checkpoint.ok
-              ? {
-                  contextSnapshot: {
-                    ...parseObject(run.contextSnapshot),
-                    shutdownCheckpoint: checkpoint.checkpoint,
-                  },
-                }
-              : {}),
-          },
-          { expectedStatuses: ["running"], deferLiveEvent: true },
-        );
-        let retriedRun: typeof heartbeatRuns.$inferSelect | null = null;
-        let fallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
-        const publishOnce = deferRunStatusPublish(finalizedRun, () => ({ autoRetryScheduled: Boolean(retriedRun), fallbackScheduled: Boolean(fallbackRun) }));
-        try {
-          await setWakeupStatus(run.wakeupRequestId, "failed", {
-            finishedAt: interruptedAt,
-            error: shutdownMessage,
-          });
-          if (!finalizedRun) {
-            summary.fenced += 1;
-            continue;
-          }
-          summary.marked += 1;
-
-          // process_lost 후처리 미터 — 재시도 의미론 동일 정합(정확히 1회, retryCount 소진 규칙 동일).
-          // 종료 중이므로 finalizeAgentStatus/startNextQueuedRunForAgent(새 실행 촉발)은 하지 않는다.
-          if (retryPlanned && agent) {
-            retriedRun = await enqueueProcessLossRetry(retryEnqueueDeps, finalizedRun, agent, interruptedAt);
-            if (retriedRun) summary.retried += 1;
-          } else {
-            const fallback = agent ? resolveAdapterFallbackConfig(agent.adapterConfig) : null;
-            const fallbackAttempt = resolveAdapterFallbackAttempt(run.contextSnapshot);
-            if (agent && fallback && fallbackAttempt < fallback.maxAttempts) {
-              fallbackRun = await enqueueAdapterFallbackRun(retryEnqueueDeps, finalizedRun, agent, interruptedAt, {
-                fallbackCommand: fallback.command,
-                fallbackProvider: fallback.provider,
-                fallbackModel: fallback.model,
-                fallbackThinking: resolveAdapterFallbackThinking(fallback, fallbackAttempt + 1),
-                fallbackReason: SHUTDOWN_INTERRUPTED_ERROR_CODE,
-              });
-              if (fallbackRun) summary.fallbackQueued += 1;
-            }
-          }
-          publishOnce();
-          if (!retriedRun && !fallbackRun) {
-            try {
-              await releaseIssueExecutionAndPromote(finalizedRun, { skipLocked: true });
-              summary.released += 1;
-            } catch (err) {
-              logger.warn(
-                { err, runId: run.id },
-                "shutdown flush: failed to release+promote run; issue lock reaper will recover",
-              );
-            }
-          }
-          await appendRunEvent(finalizedRun, await nextRunEventSeq(finalizedRun.id), {
-            eventType: "lifecycle",
-            stream: "system",
-            level: "warn",
-            message: retriedRun
-              ? `${shutdownMessage}; queued retry ${retriedRun.id}`
-              : fallbackRun
-                ? `${shutdownMessage}; queued adapter fallback ${fallbackRun.id}`
-                : shutdownMessage,
-            payload: {
-              ...(lastPid !== null ? { lastPid } : {}),
-              ...(retriedRun ? { retryRunId: retriedRun.id } : {}),
-              ...(fallbackRun ? { fallbackRunId: fallbackRun.id } : {}),
-            },
-          });
-        } finally { publishOnce(); }
-      } catch (err) {
-        summary.errors += 1;
-        logger.warn(
-          { err, runId },
-          "shutdown flush: failed to mark run; leaving run for reaper recovery",
-        );
-      }
-    }
-    summary.deadlineExceeded = summary.skippedDeadline > 0;
-    if (summary.deadlineExceeded || summary.errors > 0) {
-      logger.warn(
-        { summary },
-        "shutdown flush incomplete: unmarked runs stay running and will be recovered by the reaper",
-      );
-    }
-    return summary;
-  }
+  // [HB-4a 종료 인터럽트 추출] markRunsShutdownInterrupted 는 heartbeat-shutdown-interrupt.ts 로
+  //   기계적 이동했다(동작 무변경). heartbeatService 클로저 값(getRun/setRunStatus/retryEnqueueDeps 등)은
+  //   deps 로 그대로 주입하고, 뒤늦게 정의되는 releaseIssueExecutionAndPromote 는 late-bound
+  //   콜백으로 주입해 TDZ 없이 원래 클로저 의미를 유지한다. heartbeatRuns 상태 쓰기는 이동하지
+  //   않는다(마킹 쓰기는 주입된 setRunStatus 내부에 그대로 남는다).
+  const { markRunsShutdownInterrupted } = createHeartbeatShutdownInterrupt({
+    db,
+    getRun,
+    getAgent,
+    setRunStatus,
+    deferRunStatusPublish,
+    setWakeupStatus,
+    appendRunEvent,
+    nextRunEventSeq,
+    retryEnqueueDeps,
+    releaseIssueExecutionAndPromote: (run, options) => releaseIssueExecutionAndPromote(run, options),
+  });
 
   async function finalizeLinkedRunsForIssueStatus(input: {
     issueId: string;
@@ -1082,158 +957,13 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       casLost: summary.casLost,
     };
   }
-  // [issue 실행잠금 고착 회수기] terminal 실패 run 을 여전히 execution lock(checkout/execution
-  // run)으로 가리키는 in_progress 이슈를 표준 실패 경로로 회수한다. 부실 assignment wakeup
-  // (이슈 미연결)으로 발사된 run 안에서 이슈가 checkout 되고 process_lost 재시도 chain 이
-  // linkage 없이 죽으면, 기존 release 경로는 "내 run id 와 연결된 이슈"만 찾으므로 이슈도
-  // 스텝도 아무도 종결하지 못한다(tts 스톨 사고 2026-09-03, 미션 ac97255c). 살아있는 후계
-  // 런(retry/fallback/issue-linked)이 없을 때만 발동하고, 실제 상태 전환은 기존
-  // releaseIssueExecutionAndPromote 표준 경로(이슈 blocked + 실패 comment + 감사로그 +
-  // 워크플로 스텝 failed 전파)가 담당한다.
-  async function reapStalledIssueExecutionLocks(opts?: {
-    limit?: number;
-  }): Promise<{
-    reaped: number;
-    skippedLiveLock: number;
-    skippedLiveSuccessor: number;
-    skippedLiveIssueRun: number;
-    skipped: number;
-  }> {
-    const limit = opts?.limit ?? 100;
-    const terminalFailureStatuses = ["failed", "timed_out", "cancelled"];
-    // [predicate-unify] 후계/이슈 run 생존은 lifecycleInFlightClause(queued/running + v1 미정산
-    //   terminal)로 판정한다 — 미정산 run 이 점유를 유지하는 동안 lock 회수를 미룬다.
-    const liveRunLiveness = await lifecycleInFlightClause(db);
-    let reaped = 0;
-    let skippedLiveLock = 0;
-    let skippedLiveSuccessor = 0;
-    let skippedLiveIssueRun = 0;
-    let skipped = 0;
-
-    const candidates = await db
-      .select({
-        id: issues.id,
-        companyId: issues.companyId,
-        assigneeAgentId: issues.assigneeAgentId,
-        executionRunId: issues.executionRunId,
-        checkoutRunId: issues.checkoutRunId,
-      })
-      .from(issues)
-      .where(
-        and(
-          eq(issues.status, "in_progress"),
-          or(isNotNull(issues.executionRunId), isNotNull(issues.checkoutRunId)),
-        ),
-      )
-      .limit(limit);
-
-    for (const issue of candidates) {
-      try {
-        const lockRunIds = Array.from(
-          new Set([issue.executionRunId, issue.checkoutRunId].filter(
-            (runId): runId is string => Boolean(runId),
-          )),
-        );
-        if (lockRunIds.length === 0) continue;
-        const lockRuns = await db.select().from(heartbeatRuns).where(inArray(heartbeatRuns.id, lockRunIds));
-        if (lockRuns.length !== lockRunIds.length) {
-          // dangling lock(참조 run 없음)은 다른 계열 — 여기서 건드리지 않는다.
-          skipped++;
-          continue;
-        }
-        const lockRunById = new Map(lockRuns.map((run) => [run.id, run]));
-        // guard 1: 모든 lock 참조가 terminal 실패 상태여야 한다(하나라도 live/succeeded 면 skip).
-        if (lockRuns.some((run) => !terminalFailureStatuses.includes(run.status))) {
-          skippedLiveLock++;
-          continue;
-        }
-        // guard 2: 후계 retry/fallback 런이 살아있으면 skip(재시도 chain 이 작업을 이어받는 중).
-        const liveSuccessors = await db
-          .select({ id: heartbeatRuns.id })
-          .from(heartbeatRuns)
-          .where(
-            and(
-              inArray(heartbeatRuns.retryOfRunId, lockRunIds),
-              liveRunLiveness,
-            ),
-          )
-          .limit(1);
-        if (liveSuccessors.length > 0) {
-          skippedLiveSuccessor++;
-          continue;
-        }
-        // guard 3: 이슈에 연결된 살아있는 run 이 있으면 skip(엔진이 인지한 실행 채택 중).
-        const liveIssueRuns = await db
-          .select({ id: heartbeatRuns.id })
-          .from(heartbeatRuns)
-          .where(
-            and(
-              eq(heartbeatRuns.issueId, issue.id),
-              liveRunLiveness,
-            ),
-          )
-          .limit(1);
-        if (liveIssueRuns.length > 0) {
-          skippedLiveIssueRun++;
-          continue;
-        }
-        const holderRun = lockRunById.get(issue.executionRunId ?? "") ?? lockRunById.get(issue.checkoutRunId ?? "");
-        if (!holderRun) {
-          skipped++;
-          continue;
-        }
-        // 표준 차단 분기(terminal_run_failure)는 assignee 일치를 요구한다.
-        if (issue.assigneeAgentId !== holderRun.agentId) {
-          skipped++;
-          continue;
-        }
-        await releaseIssueExecutionAndPromote(holderRun, { skipLocked: true });
-        const [after] = await db
-          .select({
-            status: issues.status,
-            checkoutRunId: issues.checkoutRunId,
-            executionRunId: issues.executionRunId,
-          })
-          .from(issues)
-          .where(eq(issues.id, issue.id))
-          .limit(1);
-        const transitioned = after !== undefined && (
-          after.status !== "in_progress" ||
-          after.checkoutRunId !== issue.checkoutRunId ||
-          after.executionRunId !== issue.executionRunId
-        );
-        if (transitioned) {
-          reaped++;
-          // [스텝 전파] 이슈가 blocked 로 전환됐으면 연결 워크플로 스텝도 즉시 failed 로
-          // 전파한다(표준 post-tx 동기화와 동일 호출). 실패해도 회수 자체는 유지한다.
-          try {
-            const { workflowService } = await import("./workflow/engine.js");
-            await workflowService.syncRunStatusForIssue(db, issue.id, "heartbeat_promotion");
-          } catch (err) {
-            logger.warn({ err, issueId: issue.id }, "issue execution lock reaper: workflow sync after recovery failed");
-          }
-          logger.warn(
-            {
-              issueId: issue.id,
-              holderRunId: holderRun.id,
-              holderStatus: holderRun.status,
-              holderErrorCode: holderRun.errorCode,
-              nextStatus: after?.status,
-            },
-            "issue execution lock reaper recovered stalled issue via standard failure path",
-          );
-        } else {
-          skipped++;
-        }
-      } catch (err) {
-        // per-issue isolation: 한 이슈 회수 실패가 스윕 전체를 멈추지 않게 한다.
-        logger.warn({ err, issueId: issue.id }, "issue execution lock reaper: per-issue failure; continuing sweep");
-        skipped++;
-      }
-    }
-
-    return { reaped, skippedLiveLock, skippedLiveSuccessor, skippedLiveIssueRun, skipped };
-  }
+  // [HB-4a 실행잠금 고착 회수기 추출] reapStalledIssueExecutionLocks 는 heartbeat-execution-lock-reaper.ts 로
+  //   기계적 이동했다(동작 무변경). releaseIssueExecutionAndPromote 는 late-bound 콜백으로 주입해 TDZ
+  //   없이 원래 클로저 의미를 유지하고 workflow/engine.js dynamic import 는 원본 그대로 유지한다.
+  const { reapStalledIssueExecutionLocks } = createHeartbeatExecutionLockReaper({
+    db,
+    releaseIssueExecutionAndPromote: (run, options) => releaseIssueExecutionAndPromote(run, options),
+  });
   async function resumeQueuedRuns(agentId?: string) {
     for (const targetAgentId of agentId ? [agentId] : await selectQueuedAgentIds(db)) {
       await startNextQueuedRunForAgent(targetAgentId);
