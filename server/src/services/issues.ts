@@ -1,7 +1,6 @@
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import {
-  activityLog,
   agents,
   assets,
   companyMemberships,
@@ -24,7 +23,7 @@ import {
 } from "@paperwork/db";
 import { extractAgentMentionIds, extractProjectMentionIds } from "@paperwork/shared";
 import { conflict, notFound, unprocessable } from "../errors.js";
-import { classifyIssueGroupPhase, createIssueRecord as createIssueRecordRow, isMissionLevelGroupedIssue, type IssueWriteDb } from "./issue-create-records.js";
+import { createIssueRecord as createIssueRecordRow, isMissionLevelGroupedIssue, type IssueWriteDb } from "./issue-create-records.js";
 
 export { classifyIssueGroupPhase } from "./issue-create-records.js";
 export type { IssueGroupPhase, IssueWriteDb } from "./issue-create-records.js";
@@ -32,11 +31,7 @@ import { instanceSettingsService } from "./instance-settings.js";
 import { redactCurrentUserText } from "../log-redaction.js";
 import { type PlanQaWakeupHandler } from "./mission-owner-plan-decisions.js";
 import { logger } from "../middleware/logger.js";
-import {
-  NOT_WAITING_ON_OPERATOR_APPROVAL,
-  operatorApprovalWaitService,
-  type OperatorApprovalWaitMarker,
-} from "./operator-approval-wait.js";
+import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { recordHumanOperatorRequestEvent } from "./missions/human-operator-alert-events.js";
 import { assertWorkflowIssueWorkProductReadyForDone } from "./workflow/work-product-completion-gate.js";
 import type { WorkflowSyncSource } from "./workflow/workflow-sync-source.js";
@@ -51,6 +46,24 @@ import {
   assertCanCompleteWorkflowValidationIssue,
   assertCanCompleteOwnerActionWithHandback,
 } from "./issue-update-completion-guards.js";
+import {
+  escapeLikePattern,
+  inboxVisibleForUserCondition,
+  participatedByAgentCondition,
+  touchedByUserCondition,
+  unreadForUserCondition,
+} from "./issue-query-filters.js";
+import {
+  activeRunMapForIssues,
+  deriveIssueUserContext,
+  normalizeAgentMentionToken,
+  withActiveRuns,
+  withIssueLabels,
+  withOperatorApprovalWait,
+  type IssueRow,
+} from "./issue-enrichment.js";
+
+export { deriveIssueUserContext, normalizeAgentMentionToken } from "./issue-enrichment.js";
 
 const ALL_ISSUE_STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"];
 const MAX_ISSUE_COMMENT_PAGE_LIMIT = 500;
@@ -108,34 +121,10 @@ export interface IssueFilters {
   offset?: number;
 }
 
-type IssueRow = typeof issues.$inferSelect;
-type IssueLabelRow = typeof labels.$inferSelect;
-type IssueActiveRunRow = {
-  id: string;
-  status: string;
-  agentId: string;
-  invocationSource: string;
-  triggerDetail: string | null;
-  startedAt: Date | null;
-  finishedAt: Date | null;
-  createdAt: Date;
-};
-type IssueWithLabels = IssueRow & { labels: IssueLabelRow[]; labelIds: string[]; issueGroup: ReturnType<typeof classifyIssueGroupPhase> };
-type IssueWithLabelsAndRun = IssueWithLabels & { activeRun: IssueActiveRunRow | null };
-// [approval-waiting marker] 파생 필드 — 저장 없음, 조회 시점 조인 계산(operator-approval-wait.ts).
-type IssueWithApprovalWait = IssueWithLabelsAndRun & {
-  waitingOnOperatorApproval: OperatorApprovalWaitMarker;
-};
 type IssueUserCommentStats = {
   issueId: string;
   myLastCommentAt: Date | null;
   lastExternalCommentAt: Date | null;
-};
-type IssueUserContextInput = {
-  createdByUserId: string | null;
-  assigneeUserId: string | null;
-  createdAt: Date | string;
-  updatedAt: Date | string;
 };
 function sameRunLock(checkoutRunId: string | null, actorRunId: string | null) {
   if (actorRunId) return checkoutRunId === actorRunId;
@@ -237,328 +226,6 @@ async function hasCompletedSiblingUpstreamWorkProduct(
     .limit(1)
     .then((rows) => rows[0] ?? null);
   return !!existing;
-}
-
-function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, "\\$&");
-}
-
-function touchedByUserCondition(companyId: string, userId: string) {
-  return sql<boolean>`
-    (
-      ${issues.createdByUserId} = ${userId}
-      OR ${issues.assigneeUserId} = ${userId}
-      OR EXISTS (
-        SELECT 1
-        FROM ${issueReadStates}
-        WHERE ${issueReadStates.issueId} = ${issues.id}
-          AND ${issueReadStates.companyId} = ${companyId}
-          AND ${issueReadStates.userId} = ${userId}
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM ${issueComments}
-        WHERE ${issueComments.issueId} = ${issues.id}
-          AND ${issueComments.companyId} = ${companyId}
-          AND ${issueComments.authorUserId} = ${userId}
-      )
-    )
-  `;
-}
-
-function participatedByAgentCondition(companyId: string, agentId: string) {
-  return sql<boolean>`
-    (
-      ${issues.createdByAgentId} = ${agentId}
-      OR ${issues.assigneeAgentId} = ${agentId}
-      OR EXISTS (
-        SELECT 1
-        FROM ${issueComments}
-        WHERE ${issueComments.issueId} = ${issues.id}
-          AND ${issueComments.companyId} = ${companyId}
-          AND ${issueComments.authorAgentId} = ${agentId}
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM ${activityLog}
-        WHERE ${activityLog.companyId} = ${companyId}
-          AND ${activityLog.entityType} = 'issue'
-          AND ${activityLog.entityId} = ${issues.id}::text
-          AND ${activityLog.agentId} = ${agentId}
-      )
-    )
-  `;
-}
-
-function myLastCommentAtExpr(companyId: string, userId: string) {
-  return sql<Date | null>`
-    (
-      SELECT MAX(${issueComments.createdAt})
-      FROM ${issueComments}
-      WHERE ${issueComments.issueId} = ${issues.id}
-        AND ${issueComments.companyId} = ${companyId}
-        AND ${issueComments.authorUserId} = ${userId}
-    )
-  `;
-}
-
-function myLastReadAtExpr(companyId: string, userId: string) {
-  return sql<Date | null>`
-    (
-      SELECT MAX(${issueReadStates.lastReadAt})
-      FROM ${issueReadStates}
-      WHERE ${issueReadStates.issueId} = ${issues.id}
-        AND ${issueReadStates.companyId} = ${companyId}
-        AND ${issueReadStates.userId} = ${userId}
-    )
-  `;
-}
-
-function myLastTouchAtExpr(companyId: string, userId: string) {
-  const myLastCommentAt = myLastCommentAtExpr(companyId, userId);
-  const myLastReadAt = myLastReadAtExpr(companyId, userId);
-  return sql<Date | null>`
-    GREATEST(
-      COALESCE(${myLastCommentAt}, to_timestamp(0)),
-      COALESCE(${myLastReadAt}, to_timestamp(0)),
-      COALESCE(CASE WHEN ${issues.createdByUserId} = ${userId} THEN ${issues.createdAt} ELSE NULL END, to_timestamp(0)),
-      COALESCE(CASE WHEN ${issues.assigneeUserId} = ${userId} THEN ${issues.updatedAt} ELSE NULL END, to_timestamp(0))
-    )
-  `;
-}
-
-function lastExternalCommentAtExpr(companyId: string, userId: string) {
-  return sql<Date | null>`
-    (
-      SELECT MAX(${issueComments.createdAt})
-      FROM ${issueComments}
-      WHERE ${issueComments.issueId} = ${issues.id}
-        AND ${issueComments.companyId} = ${companyId}
-        AND (
-          ${issueComments.authorUserId} IS NULL
-          OR ${issueComments.authorUserId} <> ${userId}
-        )
-    )
-  `;
-}
-
-function issueLastActivityAtExpr(companyId: string, userId: string) {
-  const lastExternalCommentAt = lastExternalCommentAtExpr(companyId, userId);
-  const myLastTouchAt = myLastTouchAtExpr(companyId, userId);
-  return sql<Date>`
-    COALESCE(
-      ${lastExternalCommentAt},
-      CASE
-        WHEN ${issues.updatedAt} > COALESCE(${myLastTouchAt}, to_timestamp(0))
-        THEN ${issues.updatedAt}
-        ELSE to_timestamp(0)
-      END
-    )
-  `;
-}
-
-function unreadForUserCondition(companyId: string, userId: string) {
-  const touchedCondition = touchedByUserCondition(companyId, userId);
-  const myLastTouchAt = myLastTouchAtExpr(companyId, userId);
-  return sql<boolean>`
-    (
-      ${touchedCondition}
-      AND EXISTS (
-        SELECT 1
-        FROM ${issueComments}
-        WHERE ${issueComments.issueId} = ${issues.id}
-          AND ${issueComments.companyId} = ${companyId}
-          AND (
-            ${issueComments.authorUserId} IS NULL
-            OR ${issueComments.authorUserId} <> ${userId}
-          )
-          AND ${issueComments.createdAt} > ${myLastTouchAt}
-      )
-    )
-  `;
-}
-
-function inboxVisibleForUserCondition(companyId: string, userId: string) {
-  const issueLastActivityAt = issueLastActivityAtExpr(companyId, userId);
-  return sql<boolean>`
-    NOT EXISTS (
-      SELECT 1
-      FROM ${issueInboxArchives}
-      WHERE ${issueInboxArchives.issueId} = ${issues.id}
-        AND ${issueInboxArchives.companyId} = ${companyId}
-        AND ${issueInboxArchives.userId} = ${userId}
-        AND ${issueInboxArchives.archivedAt} >= ${issueLastActivityAt}
-    )
-  `;
-}
-
-/** Named entities commonly emitted in saved issue bodies; unknown `&name;` sequences are left unchanged. */
-const WELL_KNOWN_NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  apos: "'",
-  copy: "\u00A9",
-  gt: ">",
-  lt: "<",
-  nbsp: "\u00A0",
-  quot: '"',
-  ensp: "\u2002",
-  emsp: "\u2003",
-  thinsp: "\u2009",
-};
-
-function decodeNumericHtmlEntity(digits: string, radix: 16 | 10): string | null {
-  const n = Number.parseInt(digits, radix);
-  if (Number.isNaN(n) || n < 0 || n > 0x10ffff) return null;
-  try {
-    return String.fromCodePoint(n);
-  } catch {
-    return null;
-  }
-}
-
-/** Decodes HTML character references in a raw @mention capture so UI-encoded bodies match agent names. */
-export function normalizeAgentMentionToken(raw: string): string {
-  let s = raw.replace(/&#x([0-9a-fA-F]+);/gi, (full, hex: string) => decodeNumericHtmlEntity(hex, 16) ?? full);
-  s = s.replace(/&#([0-9]+);/g, (full, dec: string) => decodeNumericHtmlEntity(dec, 10) ?? full);
-  s = s.replace(/&([a-z][a-z0-9]*);/gi, (full, name: string) => {
-    const decoded = WELL_KNOWN_NAMED_HTML_ENTITIES[name.toLowerCase()];
-    return decoded !== undefined ? decoded : full;
-  });
-  return s.trim();
-}
-
-export function deriveIssueUserContext(
-  issue: IssueUserContextInput,
-  userId: string,
-  stats:
-    | {
-      myLastCommentAt: Date | string | null;
-      myLastReadAt: Date | string | null;
-      lastExternalCommentAt: Date | string | null;
-    }
-    | null
-    | undefined,
-) {
-  const normalizeDate = (value: Date | string | null | undefined) => {
-    if (!value) return null;
-    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  };
-
-  const myLastCommentAt = normalizeDate(stats?.myLastCommentAt);
-  const myLastReadAt = normalizeDate(stats?.myLastReadAt);
-  const createdTouchAt = issue.createdByUserId === userId ? normalizeDate(issue.createdAt) : null;
-  const assignedTouchAt = issue.assigneeUserId === userId ? normalizeDate(issue.updatedAt) : null;
-  const myLastTouchAt = [myLastCommentAt, myLastReadAt, createdTouchAt, assignedTouchAt]
-    .filter((value): value is Date => value instanceof Date)
-    .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
-  const lastExternalCommentAt = normalizeDate(stats?.lastExternalCommentAt);
-  const isUnreadForMe = Boolean(
-    myLastTouchAt &&
-    lastExternalCommentAt &&
-    lastExternalCommentAt.getTime() > myLastTouchAt.getTime(),
-  );
-
-  return {
-    myLastTouchAt,
-    lastExternalCommentAt,
-    isUnreadForMe,
-  };
-}
-
-async function labelMapForIssues(dbOrTx: any, issueIds: string[]): Promise<Map<string, IssueLabelRow[]>> {
-  const map = new Map<string, IssueLabelRow[]>();
-  if (issueIds.length === 0) return map;
-  const rows = await dbOrTx
-    .select({
-      issueId: issueLabels.issueId,
-      label: labels,
-    })
-    .from(issueLabels)
-    .innerJoin(labels, eq(issueLabels.labelId, labels.id))
-    .where(inArray(issueLabels.issueId, issueIds))
-    .orderBy(asc(labels.name), asc(labels.id));
-
-  for (const row of rows) {
-    const existing = map.get(row.issueId);
-    if (existing) existing.push(row.label);
-    else map.set(row.issueId, [row.label]);
-  }
-  return map;
-}
-
-async function withIssueLabels(dbOrTx: any, rows: IssueRow[]): Promise<IssueWithLabels[]> {
-  if (rows.length === 0) return [];
-  const labelsByIssueId = await labelMapForIssues(dbOrTx, rows.map((row) => row.id));
-  return rows.map((row) => {
-    const issueLabels = labelsByIssueId.get(row.id) ?? [];
-    return {
-      ...row,
-      issueGroup: classifyIssueGroupPhase(row),
-      groupSource: classifyIssueGroupPhase(row) ? "originKind_or_title_prefix" : null,
-      labels: issueLabels,
-      labelIds: issueLabels.map((label) => label.id),
-    };
-  });
-}
-
-const ACTIVE_RUN_STATUSES = ["queued", "running"];
-
-async function activeRunMapForIssues(
-  dbOrTx: any,
-  issueRows: Array<Pick<IssueRow, "executionRunId">>,
-): Promise<Map<string, IssueActiveRunRow>> {
-  const map = new Map<string, IssueActiveRunRow>();
-  const runIds = issueRows
-    .map((row) => row.executionRunId)
-    .filter((id): id is string => id != null);
-  if (runIds.length === 0) return map;
-
-  const rows = await dbOrTx
-    .select({
-      id: heartbeatRuns.id,
-      status: heartbeatRuns.status,
-      agentId: heartbeatRuns.agentId,
-      invocationSource: heartbeatRuns.invocationSource,
-      triggerDetail: heartbeatRuns.triggerDetail,
-      startedAt: heartbeatRuns.startedAt,
-      finishedAt: heartbeatRuns.finishedAt,
-      createdAt: heartbeatRuns.createdAt,
-    })
-    .from(heartbeatRuns)
-    .where(
-      and(
-        inArray(heartbeatRuns.id, runIds),
-        inArray(heartbeatRuns.status, ACTIVE_RUN_STATUSES),
-      ),
-    );
-
-  for (const row of rows) {
-    map.set(row.id, row);
-  }
-  return map;
-}
-
-function withActiveRuns(
-  issueRows: IssueWithLabels[],
-  runMap: Map<string, IssueActiveRunRow>,
-): IssueWithLabelsAndRun[] {
-  return issueRows.map((row) => ({
-    ...row,
-    activeRun: row.executionRunId ? (runMap.get(row.executionRunId) ?? null) : null,
-  }));
-}
-
-// [approval-waiting marker] 이슈 행에 파생 마커를 부착한다(배치 조회 결과 전개 — 저장 아님).
-function withOperatorApprovalWait(
-  issueRows: IssueWithLabelsAndRun[],
-  waitMap: Map<string, OperatorApprovalWaitMarker>,
-): IssueWithApprovalWait[] {
-  return issueRows.map((row) => ({
-    ...row,
-    waitingOnOperatorApproval: waitMap.get(row.id) ?? NOT_WAITING_ON_OPERATOR_APPROVAL,
-  }));
 }
 
 export function issueService(db: Db) {
