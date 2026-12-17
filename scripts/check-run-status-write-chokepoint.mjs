@@ -104,7 +104,11 @@ const WRITE_ALLOWLIST = new Map([
   // --- LEGACY: 현재 main 의 합법 사이트(신규 추가 금지, 단계적 수렴 대상) ----
   [
     "server/src/services/heartbeat.ts",
-    "LEGACY|핵심 실행 엔진의 레거시 상태/패치 전이 11곳. setHeartbeatRunStatus 로 단계 수렴 대상",
+    "LEGACY|핵심 실행 엔진의 레거시 상태/패치 전이 10곳. setHeartbeatRunStatus 로 단계 수렴 대상",
+  ],
+  [
+    "server/src/services/heartbeat-finalize-linked-runs.ts",
+    "LEGACY|heartbeat.ts 분리 이동(HB-4b) — finalizeLinkedRunsForIssueStatus 1곳. setHeartbeatRunStatus 로 단계 수렴 대상",
   ],
   [
     "server/src/services/heartbeat-run-event-writer.ts",
