@@ -2,8 +2,8 @@ import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Db } from "@paperwork/db";
-import { agents as agentsTable, companies, heartbeatRuns } from "@paperwork/db";
-import { and, desc, eq, inArray, not, or, sql } from "drizzle-orm";
+import { agents as agentsTable, companies } from "@paperwork/db";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   agentSkillSyncSchema,
   createAgentKeySchema,
@@ -14,7 +14,6 @@ import {
   resetAgentSessionSchema,
   testAdapterEnvironmentSchema,
   type AgentSkillSnapshot,
-  type HeartbeatRunStatus,
   type InstanceSchedulerHeartbeatAgent,
   upsertAgentInstructionsFileSchema,
   updateAgentInstructionsBundleSchema,
@@ -42,7 +41,6 @@ import {
   budgetService,
   heartbeatService,
   issueApprovalService,
-  issueService,
   logActivity,
   mergeAgentConfig,
   secretService,
@@ -58,32 +56,19 @@ import { findServerAdapter, listAdapterModels, listAdapterModelEfforts } from ".
 import type { AgentApiKeyResponsibilityContext } from "../services/agent-api-key-policy.js";
 import { logger } from "../middleware/logger.js";
 import { redactEventPayload } from "../redaction.js";
-import { redactCurrentUserValue } from "../log-redaction.js";
 import { renderOrgChartSvg, type OrgNode, type OrgChartStyle, ORG_CHART_STYLES } from "./org-chart-svg.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import {
-  NOT_WAITING_ON_OPERATOR_APPROVAL,
-  safeMarkerForIssue,
-} from "../services/operator-approval-wait.js";
-import { evaluateFileViewFreshness } from "../services/context-safe-file-views.js";
 import { runClaudeLogin } from "@paperwork/adapter-claude-local/server";
 import {
   DEFAULT_CODEX_LOCAL_BYPASS_APPROVALS_AND_SANDBOX,
   DEFAULT_CODEX_LOCAL_MODEL,
 } from "@paperwork/adapter-codex-local";
+import { registerHeartbeatRunListRoutes } from "./heartbeat-run-list-routes.js";
+import { registerHeartbeatRunDetailRoutes } from "./heartbeat-run-detail-routes.js";
 import {
   loadDefaultAgentInstructionsBundle,
   resolveDefaultAgentInstructionsBundleRole,
 } from "../services/default-agent-instructions.js";
-import {
-  parseOptionalAgentId,
-  parseRunListLimit,
-  parseRunStatsDays,
-  parseAttentionLimit,
-  parseRunStatuses,
-  parseRunCursor,
-  parseDismissedRunIds,
-} from "./heartbeat-run-query-parsers.js";
 
 export function agentRoutes(db: Db) {
   const DEFAULT_INSTRUCTIONS_PATH_KEYS: Record<string, string> = {
@@ -2112,336 +2097,18 @@ export function agentRoutes(db: Db) {
     res.json(result);
   });
 
-  router.get("/companies/:companyId/heartbeat-runs", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const agentId = parseOptionalAgentId(req.query.agentId);
-    const limit = parseRunListLimit(req.query.limit);
-    const runs = await heartbeat.list(companyId, agentId, limit);
-    res.json(runs);
+  registerHeartbeatRunListRoutes(router, {
+    db,
+    heartbeat,
+    svc,
+    getCurrentUserRedactionOptions,
   });
-
-  router.get("/companies/:companyId/heartbeat-runs/page", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const agentId = parseOptionalAgentId(req.query.agentId);
-    const limit = parseRunListLimit(req.query.limit);
-    const cursor = parseRunCursor(req.query.cursor);
-    const page = await heartbeat.listSummaryPage({ companyId, agentId, limit, cursor });
-    res.json(page);
-  });
-
-  router.get("/companies/:companyId/heartbeat-runs/count", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const agentId = parseOptionalAgentId(req.query.agentId);
-    const statuses = parseRunStatuses(req.query.status);
-    const counts = await heartbeat.count({
-      companyId,
-      agentId,
-      statuses: statuses as HeartbeatRunStatus[] | undefined,
-    });
-    res.json(counts);
-  });
-
-  router.get("/companies/:companyId/heartbeat-runs/stats", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const agentId = parseOptionalAgentId(req.query.agentId);
-    const days = parseRunStatsDays(req.query.days);
-    const stats = await heartbeat.stats({ companyId, agentId, days });
-    res.json(stats);
-  });
-
-  router.get("/companies/:companyId/heartbeat-runs/attention", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const agentId = parseOptionalAgentId(req.query.agentId);
-    const limit = parseAttentionLimit(req.query.limit);
-    const cursor = parseRunCursor(req.query.cursor);
-    const dismissedRunIds = parseDismissedRunIds(req.query.dismissedRunIds);
-    const attention = await heartbeat.attention({ companyId, agentId, limit, cursor, dismissedRunIds });
-    res.json(attention);
-  });
-
-  router.get("/companies/:companyId/live-runs", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-
-    const minCountParam = req.query.minCount as string | undefined;
-    const minCount = minCountParam ? Math.max(0, Math.min(20, parseInt(minCountParam, 10) || 0)) : 0;
-    const agentId = parseOptionalAgentId(req.query.agentId);
-
-    const columns = {
-      id: heartbeatRuns.id,
-      status: heartbeatRuns.status,
-      invocationSource: heartbeatRuns.invocationSource,
-      triggerDetail: heartbeatRuns.triggerDetail,
-      startedAt: heartbeatRuns.startedAt,
-      finishedAt: heartbeatRuns.finishedAt,
-      createdAt: heartbeatRuns.createdAt,
-      agentId: heartbeatRuns.agentId,
-      agentName: agentsTable.name,
-      adapterType: agentsTable.adapterType,
-      issueId: heartbeatRuns.issueId,
-    };
-
-    const activeConditions = [
-      eq(heartbeatRuns.companyId, companyId),
-      inArray(heartbeatRuns.status, ["queued", "running"]),
-    ];
-    if (agentId) activeConditions.push(eq(heartbeatRuns.agentId, agentId));
-
-    const liveRuns = await db
-      .select(columns)
-      .from(heartbeatRuns)
-      .innerJoin(agentsTable, eq(heartbeatRuns.agentId, agentsTable.id))
-      .where(and(...activeConditions))
-      .orderBy(desc(heartbeatRuns.createdAt));
-
-    if (minCount > 0 && liveRuns.length < minCount) {
-      const activeIds = liveRuns.map((r) => r.id);
-      const recentConditions = [
-        eq(heartbeatRuns.companyId, companyId),
-        not(inArray(heartbeatRuns.status, ["queued", "running"])),
-        ...(activeIds.length > 0 ? [not(inArray(heartbeatRuns.id, activeIds))] : []),
-      ];
-      if (agentId) recentConditions.push(eq(heartbeatRuns.agentId, agentId));
-      const recentRuns = await db
-        .select(columns)
-        .from(heartbeatRuns)
-        .innerJoin(agentsTable, eq(heartbeatRuns.agentId, agentsTable.id))
-        .where(and(...recentConditions))
-        .orderBy(desc(heartbeatRuns.createdAt))
-        .limit(minCount - liveRuns.length);
-
-      res.json([...liveRuns, ...recentRuns]);
-      return;
-    }
-
-    res.json(liveRuns);
-  });
-
-  router.get("/heartbeat-runs/:runId", async (req, res) => {
-    const runId = req.params.runId as string;
-    const run = await heartbeat.getRun(runId);
-    if (!run) {
-      res.status(404).json({ error: "Heartbeat run not found" });
-      return;
-    }
-    assertCompanyAccess(req, run.companyId);
-    // [approval-waiting marker] 런의 이슈에 pending 운영자 결정/승인이 있으면 파생 필드로 노출(저장 아님).
-    // 관찰 용도라 판정 실패 시 본체 조회를 깨뜨리지 않는다.
-    const approvalWait = run.issueId
-      ? await safeMarkerForIssue(db, run.issueId)
-      : NOT_WAITING_ON_OPERATOR_APPROVAL;
-    res.json(redactCurrentUserValue({ ...run, waitingOnOperatorApproval: approvalWait }, await getCurrentUserRedactionOptions()));
-  });
-
-  router.post("/heartbeat-runs/:runId/cancel", async (req, res) => {
-    assertBoard(req);
-    const runId = req.params.runId as string;
-    const existing = await heartbeat.getRun(runId);
-    if (!existing) {
-      res.status(404).json({ error: "Heartbeat run not found" });
-      return;
-    }
-    await assertCompanyAdminAccess(access, req, existing.companyId);
-    const run = await heartbeat.cancelRun(runId);
-
-    if (run) {
-      await logActivity(db, {
-        companyId: run.companyId,
-        actorType: "user",
-        actorId: req.actor.userId ?? "board",
-        action: "heartbeat.cancelled",
-        entityType: "heartbeat_run",
-        entityId: run.id,
-        details: { agentId: run.agentId },
-      });
-    }
-
-    res.json(run);
-  });
-
-  router.get("/heartbeat-runs/:runId/events", async (req, res) => {
-    const runId = req.params.runId as string;
-    const run = await heartbeat.getRun(runId);
-    if (!run) {
-      res.status(404).json({ error: "Heartbeat run not found" });
-      return;
-    }
-    assertCompanyAccess(req, run.companyId);
-
-    const afterSeq = Number(req.query.afterSeq ?? 0);
-    const limit = Number(req.query.limit ?? 200);
-    const eventsPromise = heartbeat.listEvents(runId, Number.isFinite(afterSeq) ? afterSeq : 0, Number.isFinite(limit) ? limit : 200);
-    const [events, currentUserRedactionOptions] = await Promise.all([eventsPromise, getCurrentUserRedactionOptions()]);
-    const redactedEvents = events.map((event) =>
-      redactCurrentUserValue({
-        ...event,
-        payload: redactEventPayload(event.payload),
-      }, currentUserRedactionOptions),
-    );
-    res.json(redactedEvents);
-  });
-
-  router.get("/heartbeat-runs/:runId/log", async (req, res) => {
-    const runId = req.params.runId as string;
-    const run = await heartbeat.getRun(runId);
-    if (!run) {
-      res.status(404).json({ error: "Heartbeat run not found" });
-      return;
-    }
-    assertCompanyAccess(req, run.companyId);
-
-    const offset = Number(req.query.offset ?? 0);
-    const limitBytes = Number(req.query.limitBytes ?? 256000);
-    const result = await heartbeat.readLog(runId, {
-      offset: Number.isFinite(offset) ? offset : 0,
-      limitBytes: Number.isFinite(limitBytes) ? limitBytes : 256000,
-    });
-
-    res.json(result);
-  });
-
-  router.get("/heartbeat-runs/:runId/workspace-operations", async (req, res) => {
-    const runId = req.params.runId as string;
-    const run = await heartbeat.getRun(runId);
-    if (!run) {
-      res.status(404).json({ error: "Heartbeat run not found" });
-      return;
-    }
-    assertCompanyAccess(req, run.companyId);
-
-    const context = asRecord(run.contextSnapshot);
-    const executionWorkspaceId = asNonEmptyString(context?.executionWorkspaceId);
-    const operations = await workspaceOperations.listForRun(runId, executionWorkspaceId);
-    res.json(redactCurrentUserValue(operations, await getCurrentUserRedactionOptions()));
-  });
-
-  // Reads the file views recorded in the run's context snapshot (with their
-  // machine-generated content fingerprints) and compares them against the
-  // current files in the run's workspace. Read-only diagnostic surface: it does
-  // not gate execution and never parses agent-authored prose.
-  router.get("/heartbeat-runs/:runId/file-view-freshness", async (req, res) => {
-    const runId = req.params.runId as string;
-    const run = await heartbeat.getRun(runId);
-    if (!run) {
-      res.status(404).json({ error: "Heartbeat run not found" });
-      return;
-    }
-    assertCompanyAccess(req, run.companyId);
-
-    const context = asRecord(run.contextSnapshot);
-    const workspaceCwd = asNonEmptyString(asRecord(context?.paperclipWorkspace)?.cwd);
-    const freshness = workspaceCwd
-      ? await evaluateFileViewFreshness({
-          views: context?.paperclipFileViews,
-          workspaceCwd,
-        })
-      : [];
-    res.json({ runId, workspaceCwd, freshness });
-  });
-
-  router.get("/workspace-operations/:operationId/log", async (req, res) => {
-    const operationId = req.params.operationId as string;
-    const operation = await workspaceOperations.getById(operationId);
-    if (!operation) {
-      res.status(404).json({ error: "Workspace operation not found" });
-      return;
-    }
-    assertCompanyAccess(req, operation.companyId);
-
-    const offset = Number(req.query.offset ?? 0);
-    const limitBytes = Number(req.query.limitBytes ?? 256000);
-    const result = await workspaceOperations.readLog(operationId, {
-      offset: Number.isFinite(offset) ? offset : 0,
-      limitBytes: Number.isFinite(limitBytes) ? limitBytes : 256000,
-    });
-
-    res.json(result);
-  });
-
-  router.get("/issues/:issueId/live-runs", async (req, res) => {
-    const rawId = req.params.issueId as string;
-    const issueSvc = issueService(db);
-    const isIdentifier = /^[A-Z]+-\d+$/i.test(rawId);
-    const issue = isIdentifier ? await issueSvc.getByIdentifier(rawId) : await issueSvc.getById(rawId);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-
-    const liveRuns = await db
-      .select({
-        id: heartbeatRuns.id,
-        status: heartbeatRuns.status,
-        invocationSource: heartbeatRuns.invocationSource,
-        triggerDetail: heartbeatRuns.triggerDetail,
-        startedAt: heartbeatRuns.startedAt,
-        finishedAt: heartbeatRuns.finishedAt,
-        createdAt: heartbeatRuns.createdAt,
-        agentId: heartbeatRuns.agentId,
-        agentName: agentsTable.name,
-        adapterType: agentsTable.adapterType,
-      })
-      .from(heartbeatRuns)
-      .innerJoin(agentsTable, eq(heartbeatRuns.agentId, agentsTable.id))
-      .where(
-        and(
-          eq(heartbeatRuns.companyId, issue.companyId),
-          inArray(heartbeatRuns.status, ["queued", "running"]),
-          or(eq(heartbeatRuns.issueId, issue.id), sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${issue.id}`),
-        ),
-      )
-      .orderBy(desc(heartbeatRuns.createdAt));
-
-    res.json(liveRuns);
-  });
-
-  router.get("/issues/:issueId/active-run", async (req, res) => {
-    const rawId = req.params.issueId as string;
-    const issueSvc = issueService(db);
-    const isIdentifier = /^[A-Z]+-\d+$/i.test(rawId);
-    const issue = isIdentifier ? await issueSvc.getByIdentifier(rawId) : await issueSvc.getById(rawId);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-
-    let run = issue.executionRunId ? await heartbeat.getRun(issue.executionRunId) : null;
-    if (run && run.status !== "queued" && run.status !== "running") {
-      run = null;
-    }
-
-    if (!run && issue.assigneeAgentId && issue.status === "in_progress") {
-      const candidateRun = await heartbeat.getActiveRunForAgent(issue.assigneeAgentId);
-      const candidateContext = asRecord(candidateRun?.contextSnapshot);
-      const candidateIssueId = candidateRun?.issueId ?? asNonEmptyString(candidateContext?.issueId);
-      if (candidateRun && candidateIssueId === issue.id) {
-        run = candidateRun;
-      }
-    }
-    if (!run) {
-      res.json(null);
-      return;
-    }
-
-    const agent = await svc.getById(run.agentId);
-    if (!agent) {
-      res.json(null);
-      return;
-    }
-
-    res.json({
-      ...redactCurrentUserValue(run, await getCurrentUserRedactionOptions()),
-      agentId: agent.id,
-      agentName: agent.name,
-      adapterType: agent.adapterType,
-    });
+  registerHeartbeatRunDetailRoutes(router, {
+    db,
+    access,
+    heartbeat,
+    workspaceOperations,
+    getCurrentUserRedactionOptions,
   });
 
   return router;
