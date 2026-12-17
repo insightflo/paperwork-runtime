@@ -1,0 +1,172 @@
+// server/src/services/heartbeat-queue-claim.ts
+//
+// [파일 목적] heartbeat.ts L749-L779/L1403-L1461(추출 시점)의 queued run claim/기동 함수군 —
+//   동작 무변경. heartbeatService 클로저 값은 deps 로 주입받는다. executeRun/resumeQueuedRuns/
+//   drainC5RootNotifications/followupQueueDeps/cancelRunInternal 은 heartbeatService 본문 뒤쪽에서
+//   정의되는 전방 참조라 late-bound getter/콜백으로 주입해 TDZ 나 순환 import 를 만들지 않는다.
+import { and, asc, eq, is, not, inArray } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
+import { heartbeatRuns, type Db } from "@paperwork/db";
+import type { agents, agentWakeupRequests } from "@paperwork/db";
+import { logger } from "../middleware/logger.js";
+import { publishLiveEvent } from "./live-events.js";
+import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
+import { providerBackoffClaimGate } from "./heartbeat-overload-backoff.js";
+import { createHeartbeatC5SharedAdmission, mergeHeartbeatRootNotifications } from "./heartbeat-c5-runtime-context.js";
+import { assertHeartbeatRecoveryAdmission, claimAvailableHeartbeatRuns, claimQueuedRunWithRecoveryGuard } from "./heartbeat-recovery-guard.js";
+import { createReplacementRootNotifications, currentReplacementRootNotifications, isQaCorrectionRootOwnerRequired, type ReplacementRootNotifications } from "./issue-assignment-wakeup.js";
+import { QaCorrectionClaimRejected, withQaCorrectionClaimRoot } from "./workflow/control-flow/qa-correction-claim-root.js";
+import type { QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
+import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
+import { withAgentStartLock } from "./heartbeat-start-lock.js";
+import { promoteQueuedWakeupRequestsForAgent, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
+import { publishQueuedRun } from "./heartbeat-queue-lifecycle.js";
+import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
+import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
+
+type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
+
+/**
+ * HeartbeatQueueClaimDeps — heartbeatService 클로저가 보유한 상태/함수의 주입 계약.
+ * 뒤늦게 정의되는 전방 참조는 getter 로 늦게 바인딩한다(정의 순서와 무관하게 TDZ 없음).
+ */
+export type HeartbeatQueueClaimDeps = {
+  readonly db: Db;
+  readonly c5OwnerRuntime: QaFileOwnerRuntime;
+  readonly getAgent: (agentId: string) => Promise<typeof agents.$inferSelect | null>;
+  readonly countRunningRunsForAgent: (agentId: string) => Promise<number>;
+  readonly cancelRun: (runId: string, reason: string, resumeQueue: boolean) => Promise<unknown>;
+  readonly setWakeupStatus: (
+    wakeupRequestId: string | null | undefined,
+    status: string,
+    patch?: Partial<typeof agentWakeupRequests.$inferInsert>,
+  ) => Promise<void>;
+  readonly recordQueueTransitionEvent: (input: {
+    companyId: string;
+    missionId?: string | null;
+    issueId?: string | null;
+    wakeupRequestId?: string | null;
+    heartbeatRunId?: string | null;
+    workflowRunId?: string | null;
+    workflowStepRunId?: string | null;
+    eventType: string;
+    layer: string;
+    decision?: string | null;
+    reason?: string | null;
+    reasonCode?: string | null;
+    idempotencyKey: string;
+    payload?: Record<string, unknown>;
+  }) => Promise<void>;
+  readonly getExecuteRun: () => (runId: string) => Promise<void>;
+  readonly getResumeQueuedRuns: () => (agentId?: string) => Promise<void>;
+  readonly getDrainC5RootNotifications: () => (notifications: ReplacementRootNotifications) => Promise<void>;
+  readonly getFollowupQueueDeps: () => HeartbeatFollowupQueueDeps;
+};
+
+export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
+  const {
+    db, c5OwnerRuntime, getAgent, countRunningRunsForAgent, cancelRun, setWakeupStatus, recordQueueTransitionEvent,
+    getExecuteRun, getResumeQueuedRuns, getDrainC5RootNotifications, getFollowupQueueDeps,
+  } = deps;
+
+  async function claimQueuedRun(run: typeof heartbeatRuns.$inferSelect,
+    notificationSink?: ReplacementRootNotifications) {
+    const backoffGate = providerBackoffClaimGate(run.contextSnapshot, new Date(), run.retryOfRunId);
+    if (backoffGate === "wait" || backoffGate === "invalid") return { kind: "not_claimed" as const };
+    const ownerRuntime = c5OwnerRuntime;
+    if (is(db, PgTransaction) && !ownerRuntime) {
+      // Validate correction ancestry before registering; a savepoint cannot own execution.
+      try {
+        await withQaCorrectionClaimRoot(db, run,
+          tx => assertHeartbeatRecoveryAdmission(tx, run), async () => {
+            currentReplacementRootNotifications(db)?.agentIds.add(run.agentId);
+          });
+      } catch (error) {
+        // Preserve the ordinary claim refusal contract while correction errors still abort.
+        if (isQaCorrectionRootOwnerRequired(error) || error instanceof QaCorrectionClaimRejected) throw error;
+        await cancelRun(run.id, error instanceof Error ? error.message : "Heartbeat claim refused", false);
+        return { kind: "not_claimed" as const };
+      }
+      // Keep the durable row queued for the owning root drain or scheduler after commit.
+      return { kind: "root_deferred" as const };
+    }
+    const pacingTarget = resolveProviderPacingTarget(run, await getAgent(run.agentId));
+    if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) return { kind: "not_claimed" as const };
+    const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
+    const result = await claimQueuedRunWithRecoveryGuard({
+      db, sharedAdmission, cancelRun, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
+    }, run);
+    if (result.kind === "claimed") globalProviderPacingTracker.acquire(result.run.id, pacingTarget.key, result.run.agentId);
+    if (sharedAdmission && notificationSink) mergeHeartbeatRootNotifications(notificationSink, sharedAdmission.outerNotifications);
+    return result;
+  }
+
+  async function startNextQueuedRunForAgent(agentId: string) {
+    // [HB-3] heartbeatService 뒤쪽에서 정의되는 전방 참조는 호출 시점에 늦게 바인딩한다(TDZ 없음).
+    const executeRun = getExecuteRun();
+    const resumeQueuedRuns = getResumeQueuedRuns();
+    const drainC5RootNotifications = getDrainC5RootNotifications();
+    const followupQueueDeps = getFollowupQueueDeps();
+    const c5QueueOptIn = Boolean(c5OwnerRuntime);
+    const c5Notifications = c5QueueOptIn ? createReplacementRootNotifications() : null;
+    const claimedRuns = await withAgentStartLock(agentId, async () => {
+      const agent = await getAgent(agentId);
+      if (!agent) return [];
+      if (agent.status === "paused" || agent.status === "terminated" || agent.status === "pending_approval") {
+        return [];
+      }
+      const policy = parseHeartbeatPolicy(agent);
+      const runningCount = await countRunningRunsForAgent(agentId);
+      const availableSlots = Math.max(0, policy.maxConcurrentRuns - runningCount);
+      if (availableSlots <= 0) return [];
+
+      const queuedSnapshot = c5QueueOptIn
+        ? await db.select().from(heartbeatRuns)
+          .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
+          .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id))
+        : null;
+      const claimedRuns = await claimAvailableHeartbeatRuns({
+        c5QueueOptIn,
+        select: (slots, attempted) => queuedSnapshot
+          ? Promise.resolve(queuedSnapshot.filter(run => !attempted.includes(run.id)).slice(0, slots))
+          : db.select().from(heartbeatRuns)
+            .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued"),
+              attempted.length ? not(inArray(heartbeatRuns.id, attempted)) : undefined))
+            .orderBy(asc(heartbeatRuns.createdAt)).limit(slots),
+        claim: run => claimQueuedRun(run, c5Notifications ?? undefined),
+        promote: slots => promoteQueuedWakeupRequestsForAgent(followupQueueDeps, agent, slots),
+        publish: publishQueuedRun,
+      }, availableSlots);
+
+      for (const claimedRun of claimedRuns) {
+        const execution = executeRun(claimedRun.id).catch((err) => {
+          logger.error({ err, runId: claimedRun.id }, "queued heartbeat execution failed");
+        }).finally(() => globalProviderPacingTracker.release(claimedRun.id));
+        // [C5 queue drain guard] 성공한 정착 run 만 같은 agent 의 queued wake/run 을 한 번 더 승격한다.
+        //   실행 중에 만들어진 정착 wake(QA refire 등)는 그 run 이 유일한 슬롯을 점유한 탓에
+        //   after-commit drain 시점에 승격되지 못하고 회수 lane(기본 5분)까지 기다려야 한다.
+        //   다만 실패/재시도 run 이나 종료(flush) 중에 승격하면 shutdown 재시작 계약(queued 유지)과
+        //   재시도 예산 판정이 깨지므로(2026-11-07 #623 회귀), 성공 && 비-종료일 때만 승격한다.
+        //   승격은 기존 startNextQueuedRunForAgent 경로를 그대로 써 중복 실행을 만들지 않는다.
+        const drained = execution.then(async () => {
+          if (runtimeExecutionLifecycle.shutdownState()) return;
+          const settled = await db
+            .select({ status: heartbeatRuns.status })
+            .from(heartbeatRuns)
+            .where(eq(heartbeatRuns.id, claimedRun.id))
+            .then((rows) => rows[0] ?? null);
+          if (settled?.status !== "succeeded") return;
+          await resumeQueuedRuns(claimedRun.agentId);
+        }).catch((err) => {
+          logger.warn({ err, agentId: claimedRun.agentId }, "post-run heartbeat queue drain failed");
+        });
+        trackHeartbeatExecution(db, drained);
+      }
+      return claimedRuns;
+    });
+    if (c5Notifications) await drainC5RootNotifications(c5Notifications);
+    return claimedRuns;
+  }
+
+  return { claimQueuedRun, startNextQueuedRunForAgent };
+}

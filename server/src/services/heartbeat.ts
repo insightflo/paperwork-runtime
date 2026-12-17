@@ -11,6 +11,8 @@ import { createHeartbeatSessionStore } from "./heartbeat-session-store.js";
 import { createHeartbeatMissionSessionBinding } from "./heartbeat-mission-session-binding.js";
 import { createHeartbeatRunWorkspaceResolver } from "./heartbeat-run-workspace-resolve.js";
 import { createHeartbeatRunEventWriter } from "./heartbeat-run-event-writer.js";
+import { createHeartbeatAgentStatusFinalize } from "./heartbeat-agent-status-finalize.js";
+import { createHeartbeatQueueClaim } from "./heartbeat-queue-claim.js";
 import type { HeartbeatRuntimeDeps } from "./heartbeat-runtime-deps.js";
 export { resolveRuntimeSessionParamsForWorkspace } from "./heartbeat-workspace-session.js";
 export type { ResolvedWorkspaceForRun } from "./heartbeat-workspace-session.js";
@@ -84,7 +86,6 @@ import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./hear
 import { abortRunHarnessFanouts } from "./run-harness-executor.js";
 import { isRunHarnessEnabled } from "./run-harness-policy.js";
 import { fireAndForgetRunHarnessTerminalOutcome } from "./run-harness-store.js";
-import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess, isTrackedLocalChildProcessAdapter, DETACHED_PROCESS_ERROR_CODE, DETACHED_REAP_AFTER_MS, DETACHED_GRACE_SEC, HEARTBEAT_AGENT_DETACHED_DEMOTE_MS } from "./heartbeat-process-liveness.js";
 import { issueTerminalChildGraceMs, scheduleIssueTerminalChildTermination, sharedActiveRunExecutions } from "./heartbeat-execution-state.js";
 import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
@@ -258,15 +259,9 @@ import {
 import { deriveTaskKey, readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { enqueueAdapterFallbackRun, enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 import { handleTurnBudgetFailureRetry } from "./heartbeat-turn-budget-retry.js";
-import {
-  buildProviderBackoffContract,
-  overloadBackoffEventMessage,
-  providerBackoffClaimGate,
-  resolveOverloadFailureHandling,
-} from "./heartbeat-overload-backoff.js";
+import { resolveOverloadFailureHandling } from "./heartbeat-overload-backoff.js";
 import { withoutWorkflowAttemptProof, readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
-import { assertHeartbeatRecoveryAdmission, claimQueuedRunWithRecoveryGuard, claimAvailableHeartbeatRuns,
-  executeHeartbeatWithRecoveryGuard, startHeartbeatWithC5ExecutionGuard } from "./heartbeat-recovery-guard.js";
+import { executeHeartbeatWithRecoveryGuard, startHeartbeatWithC5ExecutionGuard } from "./heartbeat-recovery-guard.js";
 import { maybeRecordTerminalFinalization } from "./heartbeat-finalization/shadow-terminal-hook.js";
 import {
   SHUTDOWN_INTERRUPTED_ERROR_CODE,
@@ -307,7 +302,6 @@ import { readTerminalContinuationSource, settleTerminalContinuationFromQaSuccess
 import { reapOrphanedRuns } from "./heartbeat-orphan-reaper.js";
 import { assertIssueResumeScopeIdentity, recordResumeStaleResultRejected, resolveHeartbeatResumeScopeFence } from "./workflow/resume-scope-fence.js";
 import { clearRunActivityState, recordRunActivitySignal } from "./heartbeat-stall-classifier.js";
-import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 import { failWakeupForFailedHeartbeat } from "./heartbeat-wakeup-failure.js";
 import { buildAutoCompleteBlockedActivityDetails, evaluateRunAutoCompleteEligibility } from "./heartbeat-auto-complete-guard.js";
 
@@ -329,20 +323,18 @@ const NONWORKFLOW_EXECUTION_SCOPES = new Set([
 ]);
 
 
-import { promoteQueuedWakeupRequestsForAgent, selectQueuedAgentIds, selectDeferredWakeupRequest, failFollowupWake, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
+import { selectQueuedAgentIds, selectDeferredWakeupRequest, failFollowupWake, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
 import { isStoredOperatorDecisionWake, promoteStoredDeferredWakes } from "./heartbeat-stored-recovery-admission.js";
 import { promoteQueuedWakeupRequest, promoteDeferredWakeupRequest, insertInitialWakeupRun, type HeartbeatFollowupPromotionDeps } from "./heartbeat-followup-promotion.js";
 import { enqueueHeartbeatWakeup, type HeartbeatEnqueueWakeupDeps } from "./heartbeat-enqueue-wakeup.js";
 import { readQaCorrectionWakeRef } from "./work-products/qa-correction-producer-attempt.js";
 import { withCorrectionDeliveryRoot, type CorrectionDeliveryInput, type CorrectionDeliveryResult } from "./workflow/control-flow/qa-correction-delivery-root.js";
 import { assertDeliveryInput, requireDelivery } from "./workflow/control-flow/qa-correction-delivery-receipt.js";
-import { createReplacementRootNotifications, currentReplacementRootNotifications, isQaCorrectionRootOwnerRequired,
-  validateAndRegisterQaCorrectionRootDrain, withReplacementRootNotificationDb,
+import { createReplacementRootNotifications, validateAndRegisterQaCorrectionRootDrain, withReplacementRootNotificationDb,
   type ReplacementRootNotifications } from "./issue-assignment-wakeup.js";
 import {
   captureQaCorrectionExecutionIdentity,
   QaCorrectionClaimRejected,
-  withQaCorrectionClaimRoot,
 } from "./workflow/control-flow/qa-correction-claim-root.js";
 import { isC5PreInvocationRollback, QaRemediationAdmissionHold, readC5NotInvokedProof, type C5NotInvokedProof, type QaCorrectionExecutionIdentity,
   type QaRemediationSharedAdmissionRuntime }
@@ -693,90 +685,28 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
   //   heartbeat-retry-enqueue.ts 로 기계적 이동했다(동작 무변경). deps 는 이 팩토리 클로저를 그대로 주입.
   const retryEnqueueDeps: HeartbeatRetryEnqueueDeps = { db, resolveSessionBeforeForWakeup, appendRunEvent };
 
-  async function recordOverloadBackoffRetry(input: {
-    targetRun: typeof heartbeatRuns.$inferSelect;
-    agent: typeof agents.$inferSelect;
-    overloadFailure: ReturnType<typeof resolveOverloadFailureHandling>;
-    eventSeq: number;
-    payload: Record<string, unknown>;
-    swallowEventError?: boolean;
-  }): Promise<boolean> {
-    let backoffRetryRun: typeof heartbeatRuns.$inferSelect | null = null;
-    if (input.overloadFailure.retryQueued && input.overloadFailure.errorClass) {
-      const now = new Date();
-      try {
-        backoffRetryRun = await enqueueProcessLossRetry(retryEnqueueDeps, input.targetRun, input.agent, now, {
-          kind: "adapter_failed_transient",
-          providerBackoff: buildProviderBackoffContract({
-            parentRunId: input.targetRun.id,
-            attempt: input.overloadFailure.attempt,
-            errorClass: input.overloadFailure.errorClass,
-            now,
-            cooldownSec: input.overloadFailure.cooldownSec,
-          }),
-        });
-      } catch (error) {
-        logger.warn({ err: error, runId: input.targetRun.id }, "durable provider backoff retry enqueue failed");
-      }
-    }
-    const eventPromise = appendRunEvent(input.targetRun, input.eventSeq, {
-      eventType: "lifecycle",
-      stream: "system",
-      level: "warn",
-      message: backoffRetryRun || !input.overloadFailure.retryQueued
-        ? overloadBackoffEventMessage(input.overloadFailure)
-        : "Run failed (transient server overload) — durable retry scheduling failed; ordinary settlement may proceed",
-      payload: {
-        ...input.payload,
-        overloadAttempt: input.overloadFailure.attempt,
-        cooldownSec: input.overloadFailure.cooldownSec,
-        retryRunId: backoffRetryRun?.id ?? null,
-      },
-    });
-    await (input.swallowEventError ? eventPromise.catch(() => undefined) : eventPromise);
-    return Boolean(backoffRetryRun);
-  }
+  // [HB-3 에이전트 상태 정착 추출] recordOverloadBackoffRetry/countRunningRunsForAgent/finalizeAgentStatus 는
+  //   heartbeat-agent-status-finalize.ts 로 기계적 이동했다(동작 무변경). deps 는 이 팩토리 클로저를 그대로 주입.
+  const { recordOverloadBackoffRetry, countRunningRunsForAgent, finalizeAgentStatus } =
+    createHeartbeatAgentStatusFinalize({ db, retryEnqueueDeps, getAgent, appendRunEvent });
 
-  async function countRunningRunsForAgent(agentId: string) {
-    const activeClause = await lifecycleActiveClause(db);
-    const [{ count }] = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(heartbeatRuns)
-      .where(and(eq(heartbeatRuns.agentId, agentId), activeClause));
-    return Number(count ?? 0);
-  }
-
-  async function claimQueuedRun(run: typeof heartbeatRuns.$inferSelect,
-    notificationSink?: ReplacementRootNotifications) {
-    const backoffGate = providerBackoffClaimGate(run.contextSnapshot, new Date(), run.retryOfRunId);
-    if (backoffGate === "wait" || backoffGate === "invalid") return { kind: "not_claimed" as const };
-    const ownerRuntime = c5OwnerRuntime;
-    if (is(db, PgTransaction) && !ownerRuntime) {
-      // Validate correction ancestry before registering; a savepoint cannot own execution.
-      try {
-        await withQaCorrectionClaimRoot(db, run,
-          tx => assertHeartbeatRecoveryAdmission(tx, run), async () => {
-            currentReplacementRootNotifications(db)?.agentIds.add(run.agentId);
-          });
-      } catch (error) {
-        // Preserve the ordinary claim refusal contract while correction errors still abort.
-        if (isQaCorrectionRootOwnerRequired(error) || error instanceof QaCorrectionClaimRejected) throw error;
-        await cancelRunInternal(run.id, error instanceof Error ? error.message : "Heartbeat claim refused", false);
-        return { kind: "not_claimed" as const };
-      }
-      // Keep the durable row queued for the owning root drain or scheduler after commit.
-      return { kind: "root_deferred" as const };
-    }
-    const pacingTarget = resolveProviderPacingTarget(run, await getAgent(run.agentId));
-    if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) return { kind: "not_claimed" as const };
-    const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
-    const result = await claimQueuedRunWithRecoveryGuard({
-      db, sharedAdmission, cancelRun: cancelRunInternal, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
-    }, run);
-    if (result.kind === "claimed") globalProviderPacingTracker.acquire(result.run.id, pacingTarget.key, result.run.agentId);
-    if (sharedAdmission && notificationSink) mergeHeartbeatRootNotifications(notificationSink, sharedAdmission.outerNotifications);
-    return result;
-  }
+  // [HB-3 큐 claim 추출] claimQueuedRun/startNextQueuedRunForAgent 는 heartbeat-queue-claim.ts 로
+  //   기계적 이동했다(동작 무변경). 뒤늦게 정의되는 전방 참조(executeRun/resumeQueuedRuns/
+  //   drainC5RootNotifications/followupQueueDeps/cancelRunInternal)는 late-bound getter/콜백으로
+  //   주입해 TDZ 없이 원래 클로저 의미를 그대로 유지한다.
+  const { claimQueuedRun, startNextQueuedRunForAgent } = createHeartbeatQueueClaim({
+    db,
+    c5OwnerRuntime,
+    getAgent,
+    countRunningRunsForAgent,
+    cancelRun: (runId, reason, resumeQueue) => cancelRunInternal(runId, reason, resumeQueue),
+    setWakeupStatus,
+    recordQueueTransitionEvent,
+    getExecuteRun: () => executeRun,
+    getResumeQueuedRuns: () => resumeQueuedRuns,
+    getDrainC5RootNotifications: () => drainC5RootNotifications,
+    getFollowupQueueDeps: () => followupQueueDeps,
+  });
 
   async function pauseAgentForReauthRequired(
     agentId: string,
@@ -810,52 +740,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     }
 
     return paused;
-  }
-
-  async function finalizeAgentStatus(
-    agentId: string,
-    outcome: "succeeded" | "failed" | "cancelled" | "timed_out",
-  ) {
-    const existing = await getAgent(agentId);
-    if (!existing) return;
-
-    if (existing.status === "paused" || existing.status === "terminated") {
-      return;
-    }
-
-    const runningCount = await countRunningRunsForAgent(agentId);
-    const nextStatus =
-      runningCount > 0
-        ? "running"
-        : outcome === "succeeded" || outcome === "cancelled"
-          ? "idle"
-          : "error";
-
-    const updated = await db
-      .update(agents)
-      .set({
-        status: nextStatus,
-        lastHeartbeatAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(agents.id, agentId))
-      .returning()
-      .then((rows) => rows[0] ?? null);
-
-    if (updated) {
-      publishLiveEvent({
-        companyId: updated.companyId,
-        type: "agent.status",
-        payload: {
-          agentId: updated.id,
-          status: updated.status,
-          lastHeartbeatAt: updated.lastHeartbeatAt
-            ? new Date(updated.lastHeartbeatAt).toISOString()
-            : null,
-          outcome,
-        },
-      });
-    }
   }
 
   // [A2] detached child 유예 창 동안 agents.status 가 `running`에 갇힌(phantom running) 상태를
@@ -1398,68 +1282,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         inputTokens, cachedInputTokens, outputTokens, costCents: additionalCostCents, occurredAt: new Date(), pricingSourceClass: result.costPricingStatus,
       }, costService(db, budgetHooks));
     }
-  }
-
-  async function startNextQueuedRunForAgent(agentId: string) {
-    const c5QueueOptIn = Boolean(c5OwnerRuntime);
-    const c5Notifications = c5QueueOptIn ? createReplacementRootNotifications() : null;
-    const claimedRuns = await withAgentStartLock(agentId, async () => {
-      const agent = await getAgent(agentId);
-      if (!agent) return [];
-      if (agent.status === "paused" || agent.status === "terminated" || agent.status === "pending_approval") {
-        return [];
-      }
-      const policy = parseHeartbeatPolicy(agent);
-      const runningCount = await countRunningRunsForAgent(agentId);
-      const availableSlots = Math.max(0, policy.maxConcurrentRuns - runningCount);
-      if (availableSlots <= 0) return [];
-
-      const queuedSnapshot = c5QueueOptIn
-        ? await db.select().from(heartbeatRuns)
-          .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
-          .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id))
-        : null;
-      const claimedRuns = await claimAvailableHeartbeatRuns({
-        c5QueueOptIn,
-        select: (slots, attempted) => queuedSnapshot
-          ? Promise.resolve(queuedSnapshot.filter(run => !attempted.includes(run.id)).slice(0, slots))
-          : db.select().from(heartbeatRuns)
-            .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued"),
-              attempted.length ? not(inArray(heartbeatRuns.id, attempted)) : undefined))
-            .orderBy(asc(heartbeatRuns.createdAt)).limit(slots),
-        claim: run => claimQueuedRun(run, c5Notifications ?? undefined),
-        promote: slots => promoteQueuedWakeupRequestsForAgent(followupQueueDeps, agent, slots),
-        publish: publishQueuedRun,
-      }, availableSlots);
-
-      for (const claimedRun of claimedRuns) {
-        const execution = executeRun(claimedRun.id).catch((err) => {
-          logger.error({ err, runId: claimedRun.id }, "queued heartbeat execution failed");
-        }).finally(() => globalProviderPacingTracker.release(claimedRun.id));
-        // [C5 queue drain guard] 성공한 정착 run 만 같은 agent 의 queued wake/run 을 한 번 더 승격한다.
-        //   실행 중에 만들어진 정착 wake(QA refire 등)는 그 run 이 유일한 슬롯을 점유한 탓에
-        //   after-commit drain 시점에 승격되지 못하고 회수 lane(기본 5분)까지 기다려야 한다.
-        //   다만 실패/재시도 run 이나 종료(flush) 중에 승격하면 shutdown 재시작 계약(queued 유지)과
-        //   재시도 예산 판정이 깨지므로(2026-11-07 #623 회귀), 성공 && 비-종료일 때만 승격한다.
-        //   승격은 기존 startNextQueuedRunForAgent 경로를 그대로 써 중복 실행을 만들지 않는다.
-        const drained = execution.then(async () => {
-          if (runtimeExecutionLifecycle.shutdownState()) return;
-          const settled = await db
-            .select({ status: heartbeatRuns.status })
-            .from(heartbeatRuns)
-            .where(eq(heartbeatRuns.id, claimedRun.id))
-            .then((rows) => rows[0] ?? null);
-          if (settled?.status !== "succeeded") return;
-          await resumeQueuedRuns(claimedRun.agentId);
-        }).catch((err) => {
-          logger.warn({ err, agentId: claimedRun.agentId }, "post-run heartbeat queue drain failed");
-        });
-        trackHeartbeatExecution(db, drained);
-      }
-      return claimedRuns;
-    });
-    if (c5Notifications) await drainC5RootNotifications(c5Notifications);
-    return claimedRuns;
   }
 
   const followupPromotionDeps: HeartbeatFollowupPromotionDeps = {
@@ -6501,7 +6323,7 @@ import {
 } from "./heartbeat-retry-context.js";
 import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
 import { heartbeatRunListColumns } from "./heartbeat-bounded-reads.js";
-import { bindHeartbeatC5OwnerRuntime, createHeartbeatC5SharedAdmission, mergeHeartbeatRootNotifications } from "./heartbeat-c5-runtime-context.js";
+import { bindHeartbeatC5OwnerRuntime } from "./heartbeat-c5-runtime-context.js";
 import { activeHeartbeatExecutionFrames, activeHeartbeatExecutionFramesByDb, type ActiveHeartbeatExecutionFrame } from "./heartbeat-execution-frames.js";
 import { isPrestartUnprovenWorkflowCancel, releasePrestartUnprovenCancelIssue, shouldAutoBlockFailedOwnerRun } from "./heartbeat-prestart-cancel-release.js";
 export { extractClaimedArtifactPaths } from "./heartbeat-artifact-registration.js";
