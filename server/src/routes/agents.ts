@@ -5,27 +5,17 @@ import type { Db } from "@paperwork/db";
 import { agents as agentsTable, companies } from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  agentSkillSyncSchema,
   createAgentKeySchema,
   createAgentHireSchema,
   createAgentSchema,
   deriveAgentUrlKey,
   isUuidLike,
   resetAgentSessionSchema,
-  testAdapterEnvironmentSchema,
-  type AgentSkillSnapshot,
   type InstanceSchedulerHeartbeatAgent,
-  upsertAgentInstructionsFileSchema,
-  updateAgentInstructionsBundleSchema,
   updateAgentPermissionsSchema,
-  updateAgentInstructionsPathSchema,
   wakeAgentSchema,
-  updateAgentSchema,
 } from "@paperwork/shared";
-import {
-  readPaperclipSkillSyncPreference,
-  writePaperclipSkillSyncPreference,
-} from "@paperwork/adapter-utils/server-utils";
+import { writePaperclipSkillSyncPreference } from "@paperwork/adapter-utils/server-utils";
 import { validate } from "../middleware/validate.js";
 import {
   setConfigHygieneWarningsHeader,
@@ -44,15 +34,12 @@ import {
   logActivity,
   mergeAgentConfig,
   secretService,
-  splitAgentLevelKeys,
-  syncInstructionsBundleConfigFromFilePath,
   workspaceOperationService,
 } from "../services/index.js";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { listAgentInboxLite, parseInboxLiteLimitQuery } from "../services/agent-inbox-lite.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";
 import { assertCanManageAgentInScope, hasCompanyWideTaskAssignGrant } from "./access-scope-route-helpers.js";
-import { findServerAdapter, listAdapterModels, listAdapterModelEfforts } from "../adapters/index.js";
 import type { AgentApiKeyResponsibilityContext } from "../services/agent-api-key-policy.js";
 import { logger } from "../middleware/logger.js";
 import { redactEventPayload } from "../redaction.js";
@@ -65,6 +52,9 @@ import {
 } from "@paperwork/adapter-codex-local";
 import { registerHeartbeatRunListRoutes } from "./heartbeat-run-list-routes.js";
 import { registerHeartbeatRunDetailRoutes } from "./heartbeat-run-detail-routes.js";
+import { registerAgentAdapterConfigRoutes } from "./agent-adapter-config-routes.js";
+import { registerAgentInstructionsRoutes } from "./agent-instructions-routes.js";
+import { registerAgentLifecycleRoutes } from "./agent-lifecycle-routes.js";
 import {
   loadDefaultAgentInstructionsBundle,
   resolveDefaultAgentInstructionsBundleRole,
@@ -468,20 +458,6 @@ export function agentRoutes(db: Db) {
     return details;
   }
 
-  function buildUnsupportedSkillSnapshot(
-    adapterType: string,
-    desiredSkills: string[] = [],
-  ): AgentSkillSnapshot {
-    return {
-      adapterType,
-      supported: false,
-      mode: "unsupported",
-      desiredSkills,
-      entries: [],
-      warnings: ["This adapter does not implement skill sync yet."],
-    };
-  }
-
   function shouldMaterializeRuntimeSkillsForAdapter(adapterType: string) {
     return adapterType !== "claude_local";
   }
@@ -620,206 +596,17 @@ export function agentRoutes(db: Db) {
     }
   });
 
-  router.get("/companies/:companyId/adapters/:type/models", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const type = req.params.type as string;
-    const provider =
-      typeof req.query.provider === "string" ? req.query.provider.trim() : undefined;
-    const models = await listAdapterModels(type, provider);
-    res.json(models);
+  registerAgentAdapterConfigRoutes(router, {
+    db,
+    svc,
+    companySkills,
+    secretsSvc,
+    strictSecretsMode,
+    assertCanReadConfigurations,
+    assertCanUpdateAgent,
+    buildRuntimeSkillConfig,
+    resolveDesiredSkillAssignment,
   });
-
-  router.get("/companies/:companyId/adapters/:type/model-efforts", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const type = req.params.type as string;
-    const model = typeof req.query.model === "string" ? req.query.model.trim() : "";
-    if (!model) {
-      res.status(400).json({ error: "Missing required query parameter: model" });
-      return;
-    }
-    try {
-      const efforts = await listAdapterModelEfforts(type, model);
-      res.json(efforts);
-    } catch (err) {
-      // Discovery failure (missing cmd, auth error, format change) — surface as
-      // 502 so the UI query enters an error state and preserves any existing
-      // effort selection rather than treating it as "no efforts supported".
-      const message = err instanceof Error ? err.message : "Model effort discovery failed.";
-      logger.warn({ companyId, type, model, err: message }, "adapter model-efforts discovery failed");
-      res.status(502).json({ error: message });
-    }
-  });
-
-  router.post(
-    "/companies/:companyId/adapters/:type/test-environment",
-    validate(testAdapterEnvironmentSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const type = req.params.type as string;
-      await assertCanReadConfigurations(req, companyId);
-
-      const adapter = findServerAdapter(type);
-      if (!adapter) {
-        res.status(404).json({ error: `Unknown adapter type: ${type}` });
-        return;
-      }
-
-      const inputAdapterConfig =
-        (req.body?.adapterConfig ?? {}) as Record<string, unknown>;
-      const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
-        companyId,
-        inputAdapterConfig,
-        { strictMode: strictSecretsMode },
-      );
-      const { config: runtimeAdapterConfig } = await secretsSvc.resolveAdapterConfigForRuntime(
-        companyId,
-        normalizedAdapterConfig,
-      );
-
-      const result = await adapter.testEnvironment({
-        companyId,
-        adapterType: type,
-        config: runtimeAdapterConfig,
-      });
-
-      res.json(result);
-    },
-  );
-
-  router.get("/agents/:id/skills", async (req, res) => {
-    const id = req.params.id as string;
-    const agent = await svc.getById(id);
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanReadConfigurations(req, agent.companyId);
-
-    const adapter = findServerAdapter(agent.adapterType);
-    if (!adapter?.listSkills) {
-      const preference = readPaperclipSkillSyncPreference(mergeAgentConfig(agent));
-      const runtimeSkillEntries = await companySkills.listRuntimeSkillEntries(agent.companyId, {
-        materializeMissing: false,
-      });
-      const requiredSkills = runtimeSkillEntries.filter((entry) => entry.required).map((entry) => entry.key);
-      res.json(buildUnsupportedSkillSnapshot(agent.adapterType, Array.from(new Set([...requiredSkills, ...preference.desiredSkills]))));
-      return;
-    }
-
-    const { config: runtimeConfig } = await secretsSvc.resolveAdapterConfigForRuntime(
-      agent.companyId,
-      mergeAgentConfig(agent),
-    );
-    const runtimeSkillConfig = await buildRuntimeSkillConfig(
-      agent.companyId,
-      agent.adapterType,
-      runtimeConfig,
-    );
-    const snapshot = await adapter.listSkills({
-      agentId: agent.id,
-      companyId: agent.companyId,
-      adapterType: agent.adapterType,
-      config: runtimeSkillConfig,
-    });
-    res.json(snapshot);
-  });
-
-  router.post(
-    "/agents/:id/skills/sync",
-    validate(agentSkillSyncSchema),
-    async (req, res) => {
-      const id = req.params.id as string;
-      const agent = await svc.getById(id);
-      if (!agent) {
-        res.status(404).json({ error: "Agent not found" });
-        return;
-      }
-      await assertCanUpdateAgent(req, agent);
-
-      const requestedSkills = Array.from(
-        new Set(
-          (req.body.desiredSkills as string[])
-            .map((value) => value.trim())
-            .filter(Boolean),
-        ),
-      );
-      const {
-        adapterConfig: nextAdapterConfig,
-        desiredSkills,
-        runtimeSkillEntries,
-      } = await resolveDesiredSkillAssignment(
-        agent.companyId,
-        agent.adapterType,
-        mergeAgentConfig(agent),
-        requestedSkills,
-      );
-      if (!desiredSkills || !runtimeSkillEntries) {
-        throw unprocessable("Skill sync requires desiredSkills.");
-      }
-      const actor = getActorInfo(req);
-      const updated = await svc.update(agent.id, {
-        adapterConfig: nextAdapterConfig,
-      }, {
-        recordRevision: {
-          createdByAgentId: actor.agentId,
-          createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-          source: "skill-sync",
-        },
-      });
-      if (!updated) {
-        res.status(404).json({ error: "Agent not found" });
-        return;
-      }
-
-      const adapter = findServerAdapter(updated.adapterType);
-      const { config: runtimeConfig } = await secretsSvc.resolveAdapterConfigForRuntime(
-        updated.companyId,
-        mergeAgentConfig(updated),
-      );
-      const runtimeSkillConfig = {
-        ...runtimeConfig,
-        paperclipRuntimeSkills: runtimeSkillEntries,
-      };
-      const snapshot = adapter?.syncSkills
-        ? await adapter.syncSkills({
-            agentId: updated.id,
-            companyId: updated.companyId,
-            adapterType: updated.adapterType,
-            config: runtimeSkillConfig,
-          }, desiredSkills)
-        : adapter?.listSkills
-          ? await adapter.listSkills({
-              agentId: updated.id,
-              companyId: updated.companyId,
-              adapterType: updated.adapterType,
-              config: runtimeSkillConfig,
-            })
-          : buildUnsupportedSkillSnapshot(updated.adapterType, desiredSkills);
-
-      await logActivity(db, {
-        companyId: updated.companyId,
-        actorType: actor.actorType,
-        actorId: actor.actorId,
-        action: "agent.skills_synced",
-        entityType: "agent",
-        entityId: updated.id,
-        agentId: actor.agentId,
-        runId: actor.runId,
-        details: {
-          adapterType: updated.adapterType,
-          desiredSkills,
-          mode: snapshot.mode,
-          supported: snapshot.supported,
-          entryCount: snapshot.entries.length,
-          warningCount: snapshot.warnings.length,
-        },
-      });
-
-      res.json(snapshot);
-    },
-  );
 
   router.get("/companies/:companyId/agents", async (req, res) => {
     const companyId = req.params.companyId as string;
@@ -1433,473 +1220,35 @@ export function agentRoutes(db: Db) {
     res.json(await buildAgentDetail(agent));
   });
 
-  router.patch("/agents/:id/instructions-path", validate(updateAgentInstructionsPathSchema), async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    await assertCanManageInstructionsPath(req, existing);
-
-    const existingAdapterConfig = mergeAgentConfig(existing);
-    const explicitKey = asNonEmptyString(req.body.adapterConfigKey);
-    const defaultKey = DEFAULT_INSTRUCTIONS_PATH_KEYS[existing.adapterType] ?? null;
-    const adapterConfigKey = explicitKey ?? defaultKey;
-    if (!adapterConfigKey) {
-      res.status(422).json({
-        error: `No default instructions path key for adapter type '${existing.adapterType}'. Provide adapterConfigKey.`,
-      });
-      return;
-    }
-
-    const nextAdapterConfig: Record<string, unknown> = { ...existingAdapterConfig };
-    if (req.body.path === null) {
-      delete nextAdapterConfig[adapterConfigKey];
-    } else {
-      nextAdapterConfig[adapterConfigKey] = resolveInstructionsFilePath(req.body.path, existingAdapterConfig);
-    }
-
-    const syncedAdapterConfig = syncInstructionsBundleConfigFromFilePath(existing, nextAdapterConfig);
-    const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
-      existing.companyId,
-      syncedAdapterConfig,
-      { strictMode: strictSecretsMode },
-    );
-    // The merged read starts from agentConfig values; pass the extracted agent
-    // keys back as an explicit agentConfig patch so clears propagate instead of
-    // being resurrected by the update normalizer.
-    const agentConfigPatch = splitAgentLevelKeys(normalizedAdapterConfig).agentConfig;
-    const actor = getActorInfo(req);
-    const agent = await svc.update(
-      id,
-      { adapterConfig: normalizedAdapterConfig, agentConfig: agentConfigPatch },
-      {
-        recordRevision: {
-          createdByAgentId: actor.agentId,
-          createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-          source: "instructions_path_patch",
-        },
-      },
-    );
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    const updatedAdapterConfig = mergeAgentConfig(agent);
-    const pathValue = asNonEmptyString(updatedAdapterConfig[adapterConfigKey]);
-
-    await logActivity(db, {
-      companyId: agent.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "agent.instructions_path_updated",
-      entityType: "agent",
-      entityId: agent.id,
-      details: {
-        adapterConfigKey,
-        path: pathValue,
-        cleared: req.body.path === null,
-      },
-    });
-
-    res.json({
-      agentId: agent.id,
-      adapterType: agent.adapterType,
-      adapterConfigKey,
-      path: pathValue,
-    });
+  registerAgentInstructionsRoutes(router, {
+    db,
+    svc,
+    instructions,
+    secretsSvc,
+    strictSecretsMode,
+    defaultInstructionsPathKeys: DEFAULT_INSTRUCTIONS_PATH_KEYS,
+    asNonEmptyString,
+    assertCanManageInstructionsPath,
+    assertCanReadAgent,
+    resolveInstructionsFilePath,
   });
 
-  router.get("/agents/:id/instructions-bundle", async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanReadAgent(req, existing);
-    res.json(await instructions.getBundle(existing));
-  });
-
-  router.patch("/agents/:id/instructions-bundle", validate(updateAgentInstructionsBundleSchema), async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanManageInstructionsPath(req, existing);
-
-    const actor = getActorInfo(req);
-    const { bundle, adapterConfig } = await instructions.updateBundle(existing, req.body);
-    const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
-      existing.companyId,
-      adapterConfig,
-      { strictMode: strictSecretsMode },
-    );
-    await svc.update(
-      id,
-      { adapterConfig: normalizedAdapterConfig },
-      {
-        recordRevision: {
-          createdByAgentId: actor.agentId,
-          createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-          source: "instructions_bundle_patch",
-        },
-      },
-    );
-
-    await logActivity(db, {
-      companyId: existing.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "agent.instructions_bundle_updated",
-      entityType: "agent",
-      entityId: existing.id,
-      details: {
-        mode: bundle.mode,
-        rootPath: bundle.rootPath,
-        entryFile: bundle.entryFile,
-        clearLegacyPromptTemplate: req.body.clearLegacyPromptTemplate === true,
-      },
-    });
-
-    res.json(bundle);
-  });
-
-  router.get("/agents/:id/instructions-bundle/file", async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanReadAgent(req, existing);
-
-    const relativePath = typeof req.query.path === "string" ? req.query.path : "";
-    if (!relativePath.trim()) {
-      res.status(422).json({ error: "Query parameter 'path' is required" });
-      return;
-    }
-
-    res.json(await instructions.readFile(existing, relativePath));
-  });
-
-  router.put("/agents/:id/instructions-bundle/file", validate(upsertAgentInstructionsFileSchema), async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanManageInstructionsPath(req, existing);
-
-    const actor = getActorInfo(req);
-    const result = await instructions.writeFile(existing, req.body.path, req.body.content, {
-      clearLegacyPromptTemplate: req.body.clearLegacyPromptTemplate,
-    });
-    const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
-      existing.companyId,
-      result.adapterConfig,
-      { strictMode: strictSecretsMode },
-    );
-    await svc.update(
-      id,
-      { adapterConfig: normalizedAdapterConfig },
-      {
-        recordRevision: {
-          createdByAgentId: actor.agentId,
-          createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-          source: "instructions_bundle_file_put",
-        },
-      },
-    );
-
-    await logActivity(db, {
-      companyId: existing.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "agent.instructions_file_updated",
-      entityType: "agent",
-      entityId: existing.id,
-      details: {
-        path: result.file.path,
-        size: result.file.size,
-        clearLegacyPromptTemplate: req.body.clearLegacyPromptTemplate === true,
-      },
-    });
-
-    res.json(result.file);
-  });
-
-  router.delete("/agents/:id/instructions-bundle/file", async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanManageInstructionsPath(req, existing);
-
-    const relativePath = typeof req.query.path === "string" ? req.query.path : "";
-    if (!relativePath.trim()) {
-      res.status(422).json({ error: "Query parameter 'path' is required" });
-      return;
-    }
-
-    const actor = getActorInfo(req);
-    const result = await instructions.deleteFile(existing, relativePath);
-    await logActivity(db, {
-      companyId: existing.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "agent.instructions_file_deleted",
-      entityType: "agent",
-      entityId: existing.id,
-      details: {
-        path: relativePath,
-      },
-    });
-
-    res.json(result.bundle);
-  });
-
-  router.patch("/agents/:id", validate(updateAgentSchema), async (req, res) => {
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanUpdateAgent(req, existing);
-    if (req.actor.type === "board" && req.body.reportsTo !== undefined && req.body.reportsTo !== existing.reportsTo) {
-      await assertCanCreateAgentsForCompany(req, existing.companyId, req.body.reportsTo ?? null);
-    }
-
-    if (Object.prototype.hasOwnProperty.call(req.body, "permissions")) {
-      res.status(422).json({ error: "Use /api/agents/:id/permissions for permission changes" });
-      return;
-    }
-
-    const patchData = mergeDefaultParentIssueIdIntoMetadata(req.body as Record<string, unknown>);
-    if (Object.prototype.hasOwnProperty.call(patchData, "adapterConfig")) {
-      const adapterConfig = asRecord(patchData.adapterConfig);
-      if (!adapterConfig) {
-        res.status(422).json({ error: "adapterConfig must be an object" });
-        return;
-      }
-      const changingInstructionsPath = Object.keys(adapterConfig).some((key) =>
-        KNOWN_INSTRUCTIONS_PATH_KEYS.has(key),
-      );
-      if (changingInstructionsPath) {
-        await assertCanManageInstructionsPath(req, existing);
-      }
-      patchData.adapterConfig = adapterConfig;
-    }
-
-    const requestedAdapterType =
-      typeof patchData.adapterType === "string" ? patchData.adapterType : existing.adapterType;
-    const patchHasAdapterConfig = Object.prototype.hasOwnProperty.call(patchData, "adapterConfig");
-    const touchesAdapterConfiguration =
-      Object.prototype.hasOwnProperty.call(patchData, "adapterType") ||
-      patchHasAdapterConfig;
-    if (touchesAdapterConfiguration) {
-      const rawEffectiveAdapterConfig = patchHasAdapterConfig
-        ? (asRecord(patchData.adapterConfig) ?? {})
-        : mergeAgentConfig(existing);
-      const effectiveAdapterConfig = applyCreateDefaultsByAdapterType(
-        requestedAdapterType,
-        rawEffectiveAdapterConfig,
-      );
-      const normalizedEffectiveAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
-        existing.companyId,
-        effectiveAdapterConfig,
-        { strictMode: strictSecretsMode },
-      );
-      patchData.adapterConfig = syncInstructionsBundleConfigFromFilePath(existing, normalizedEffectiveAdapterConfig);
-      if (
-        !patchHasAdapterConfig &&
-        requestedAdapterType !== existing.adapterType
-      ) {
-        // P4 rule (b): the fabricated fallback config carries the merged env; a
-        // bare adapterType switch must reset engine env instead of replacing it.
-        // Drop env from the patch so the update normalizer applies the
-        // engine-env reset while agentConfig.env stays untouched.
-        const fabricatedConfig = asRecord(patchData.adapterConfig) ?? {};
-        const { env: _env, ...withoutEnv } = fabricatedConfig;
-        patchData.adapterConfig = withoutEnv;
-      }
-    }
-    if (touchesAdapterConfiguration && requestedAdapterType === "opencode_local") {
-      const effectiveAdapterConfig = asRecord(patchData.adapterConfig) ?? {};
-      // Model discovery needs the effective env from BOTH config columns.
-      const mergedExisting = mergeAgentConfig(existing);
-      const validationConfig = { ...effectiveAdapterConfig };
-      if (!Object.prototype.hasOwnProperty.call(validationConfig, "env")) {
-        const mergedEnv = asRecord(mergedExisting.env);
-        if (mergedEnv) {
-          validationConfig.env = mergedEnv;
-        }
-      }
-      await assertAdapterConfigConstraints(
-        existing.companyId,
-        requestedAdapterType,
-        validationConfig,
-      );
-    }
-
-    const actor = getActorInfo(req);
-    const agent = await svc.update(id, patchData, {
-      recordRevision: {
-        createdByAgentId: actor.agentId,
-        createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-        source: "patch",
-      },
-    });
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    await logActivity(db, {
-      companyId: agent.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "agent.updated",
-      entityType: "agent",
-      entityId: agent.id,
-      details: summarizeAgentUpdateDetails(patchData),
-    });
-
-    emitConfigHygieneWarnings(res, { agentId: agent.id, companyId: agent.companyId }, collectAgentConfigHygieneWarnings({
-      role: agent.role,
-      adapterType: agent.adapterType,
-      adapterConfig: asRecord(agent.adapterConfig),
-    }));
-    res.json(agent);
-  });
-
-  router.post("/agents/:id/pause", async (req, res) => {
-    assertBoard(req);
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanCreateAgentsForCompany(req, existing.companyId, existing.id);
-    const agent = await heartbeat.pauseAgent(id);
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    await logActivity(db, {
-      companyId: agent.companyId,
-      actorType: "user",
-      actorId: req.actor.userId ?? "board",
-      action: "agent.paused",
-      entityType: "agent",
-      entityId: agent.id,
-    });
-
-    res.json(agent);
-  });
-
-  router.post("/agents/:id/resume", async (req, res) => {
-    assertBoard(req);
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanCreateAgentsForCompany(req, existing.companyId, existing.id);
-    const agent = await heartbeat.resumeAgent(id);
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    await logActivity(db, {
-      companyId: agent.companyId,
-      actorType: "user",
-      actorId: req.actor.userId ?? "board",
-      action: "agent.resumed",
-      entityType: "agent",
-      entityId: agent.id,
-    });
-
-    await heartbeat.resumeQueuedRuns(agent.id);
-
-    res.json(agent);
-  });
-
-  router.post("/agents/:id/terminate", async (req, res) => {
-    assertBoard(req);
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCanCreateAgentsForCompany(req, existing.companyId, existing.id);
-    const agent = await heartbeat.terminateAgent(id);
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    await logActivity(db, {
-      companyId: agent.companyId,
-      actorType: "user",
-      actorId: req.actor.userId ?? "board",
-      action: "agent.terminated",
-      entityType: "agent",
-      entityId: agent.id,
-    });
-
-    res.json(agent);
-  });
-
-  router.delete("/agents/:id", async (req, res) => {
-    assertBoard(req);
-    const id = req.params.id as string;
-    const existing = await svc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    await assertCompanyAdminAccess(access, req, existing.companyId);
-    const agent = await svc.remove(id);
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-
-    await logActivity(db, {
-      companyId: agent.companyId,
-      actorType: "user",
-      actorId: req.actor.userId ?? "board",
-      action: "agent.deleted",
-      entityType: "agent",
-      entityId: agent.id,
-    });
-
-    res.json({ ok: true });
+  registerAgentLifecycleRoutes(router, {
+    db,
+    svc,
+    access,
+    heartbeat,
+    secretsSvc,
+    strictSecretsMode,
+    knownInstructionsPathKeys: KNOWN_INSTRUCTIONS_PATH_KEYS,
+    assertCanUpdateAgent,
+    assertCanCreateAgentsForCompany,
+    assertCanManageInstructionsPath,
+    mergeDefaultParentIssueIdIntoMetadata,
+    applyCreateDefaultsByAdapterType,
+    assertAdapterConfigConstraints,
+    summarizeAgentUpdateDetails,
+    emitConfigHygieneWarnings,
   });
 
   router.get("/agents/:id/keys", async (req, res) => {
