@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,24 +32,37 @@ import { notFound, unprocessable } from "../errors.js";
 import { agentService, mergeAgentConfig } from "./agents.js";
 import { projectService } from "./projects.js";
 import { secretService } from "./secrets.js";
+import {
+  asString,
+  inferLanguageFromPath,
+  isMarkdownPath,
+  isPlainRecord,
+  parseFrontmatterMarkdown,
+} from "./company-skill-frontmatter.js";
+import type { ImportedSkill } from "./company-skill-keys.js";
+import {
+  buildSkillFileInventory,
+  buildSkillRuntimeName,
+  classifyInventoryKind,
+  deriveCanonicalSkillKey,
+  deriveTrustLevel,
+  normalizePackageFileMap,
+  normalizePortablePath,
+  normalizeSkillKey,
+  normalizeSkillSlug,
+  readCanonicalSkillKey,
+  uniqueImportedSkillKey,
+  uniqueSkillSlug,
+} from "./company-skill-keys.js";
+import {
+  parseGitHubSourceUrl,
+  parseSkillImportSourceInput,
+  resolveRawGitHubUrl,
+} from "./company-skill-source-input.js";
+
+export { parseFrontmatterMarkdown, parseSkillImportSourceInput };
 
 type CompanySkillRow = typeof companySkills.$inferSelect;
-
-type ImportedSkill = {
-  key: string;
-  slug: string;
-  name: string;
-  description: string | null;
-  markdown: string;
-  packageDir?: string | null;
-  sourceType: CompanySkillSourceType;
-  sourceLocator: string | null;
-  sourceRef: string | null;
-  trustLevel: CompanySkillTrustLevel;
-  compatibility: CompanySkillCompatibility;
-  fileInventory: CompanySkillFileInventoryEntry[];
-  metadata: Record<string, unknown> | null;
-};
 
 type PackageSkillConflictStrategy = "replace" | "rename" | "skip";
 
@@ -61,13 +73,6 @@ export type ImportPackageSkillResult = {
   originalSlug: string;
   requestedRefs: string[];
   reason: string | null;
-};
-
-type ParsedSkillImportSource = {
-  resolvedSource: string;
-  requestedSkillSlug: string | null;
-  originalSkillsShUrl: string | null;
-  warnings: string[];
 };
 
 type SkillSourceMeta = {
@@ -142,320 +147,6 @@ const PROJECT_ROOT_SKILL_SUBDIRECTORIES = [
   "assets",
 ] as const;
 
-function asString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function normalizePortablePath(input: string) {
-  const parts: string[] = [];
-  for (const segment of input.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/^\/+/, "").split("/")) {
-    if (!segment || segment === ".") continue;
-    if (segment === "..") {
-      if (parts.length > 0) parts.pop();
-      continue;
-    }
-    parts.push(segment);
-  }
-  return parts.join("/");
-}
-
-function normalizePackageFileMap(files: Record<string, string>) {
-  const out: Record<string, string> = {};
-  for (const [rawPath, content] of Object.entries(files)) {
-    const nextPath = normalizePortablePath(rawPath);
-    if (!nextPath) continue;
-    out[nextPath] = content;
-  }
-  return out;
-}
-
-function normalizeSkillSlug(value: string | null | undefined) {
-  return value ? normalizeAgentUrlKey(value) ?? null : null;
-}
-
-function normalizeSkillKey(value: string | null | undefined) {
-  if (!value) return null;
-  const segments = value
-    .split("/")
-    .map((segment) => normalizeSkillSlug(segment))
-    .filter((segment): segment is string => Boolean(segment));
-  return segments.length > 0 ? segments.join("/") : null;
-}
-
-function hashSkillValue(value: string) {
-  return createHash("sha256").update(value).digest("hex").slice(0, 10);
-}
-
-function uniqueSkillSlug(baseSlug: string, usedSlugs: Set<string>) {
-  if (!usedSlugs.has(baseSlug)) return baseSlug;
-  let attempt = 2;
-  let candidate = `${baseSlug}-${attempt}`;
-  while (usedSlugs.has(candidate)) {
-    attempt += 1;
-    candidate = `${baseSlug}-${attempt}`;
-  }
-  return candidate;
-}
-
-function uniqueImportedSkillKey(companyId: string, baseSlug: string, usedKeys: Set<string>) {
-  const initial = `company/${companyId}/${baseSlug}`;
-  if (!usedKeys.has(initial)) return initial;
-  let attempt = 2;
-  let candidate = `company/${companyId}/${baseSlug}-${attempt}`;
-  while (usedKeys.has(candidate)) {
-    attempt += 1;
-    candidate = `company/${companyId}/${baseSlug}-${attempt}`;
-  }
-  return candidate;
-}
-
-function buildSkillRuntimeName(key: string, slug: string) {
-  if (key.startsWith("paperclipai/paperclip/")) return slug;
-  if (key === slug) return slug;
-  return `${slug}--${hashSkillValue(key)}`;
-}
-
-function readCanonicalSkillKey(frontmatter: Record<string, unknown>, metadata: Record<string, unknown> | null) {
-  const direct = normalizeSkillKey(
-    asString(frontmatter.key)
-    ?? asString(frontmatter.skillKey)
-    ?? asString(metadata?.skillKey)
-    ?? asString(metadata?.canonicalKey)
-    ?? asString(metadata?.paperclipSkillKey),
-  );
-  if (direct) return direct;
-  const paperclip = isPlainRecord(metadata?.paperclip) ? metadata?.paperclip as Record<string, unknown> : null;
-  return normalizeSkillKey(
-    asString(paperclip?.skillKey)
-    ?? asString(paperclip?.key),
-  );
-}
-
-function deriveCanonicalSkillKey(
-  companyId: string,
-  input: Pick<ImportedSkill, "slug" | "sourceType" | "sourceLocator" | "metadata">,
-) {
-  const slug = normalizeSkillSlug(input.slug) ?? "skill";
-  const metadata = isPlainRecord(input.metadata) ? input.metadata : null;
-  const explicitKey = readCanonicalSkillKey({}, metadata);
-  if (explicitKey) return explicitKey;
-
-  const sourceKind = asString(metadata?.sourceKind);
-  if (sourceKind === "paperclip_bundled") {
-    return `paperclipai/paperclip/${slug}`;
-  }
-
-  const owner = normalizeSkillSlug(asString(metadata?.owner));
-  const repo = normalizeSkillSlug(asString(metadata?.repo));
-  if ((input.sourceType === "github" || input.sourceType === "skills_sh" || sourceKind === "github" || sourceKind === "skills_sh") && owner && repo) {
-    return `${owner}/${repo}/${slug}`;
-  }
-
-  if (input.sourceType === "url" || sourceKind === "url") {
-    const locator = asString(input.sourceLocator);
-    if (locator) {
-      try {
-        const url = new URL(locator);
-        const host = normalizeSkillSlug(url.host) ?? "url";
-        return `url/${host}/${hashSkillValue(locator)}/${slug}`;
-      } catch {
-        return `url/unknown/${hashSkillValue(locator)}/${slug}`;
-      }
-    }
-  }
-
-  if (input.sourceType === "local_path") {
-    if (sourceKind === "managed_local") {
-      return `company/${companyId}/${slug}`;
-    }
-    const locator = asString(input.sourceLocator);
-    if (locator) {
-      return `local/${hashSkillValue(path.resolve(locator))}/${slug}`;
-    }
-  }
-
-  return `company/${companyId}/${slug}`;
-}
-
-function classifyInventoryKind(relativePath: string): CompanySkillFileInventoryEntry["kind"] {
-  const normalized = normalizePortablePath(relativePath).toLowerCase();
-  if (normalized.endsWith("/skill.md") || normalized === "skill.md") return "skill";
-  if (normalized.startsWith("references/")) return "reference";
-  if (normalized.startsWith("scripts/")) return "script";
-  if (normalized.startsWith("assets/")) return "asset";
-  if (normalized.endsWith(".md")) return "markdown";
-  const fileName = path.posix.basename(normalized);
-  if (
-    fileName.endsWith(".sh")
-    || fileName.endsWith(".js")
-    || fileName.endsWith(".mjs")
-    || fileName.endsWith(".cjs")
-    || fileName.endsWith(".ts")
-    || fileName.endsWith(".py")
-    || fileName.endsWith(".rb")
-    || fileName.endsWith(".bash")
-  ) {
-    return "script";
-  }
-  if (
-    fileName.endsWith(".png")
-    || fileName.endsWith(".jpg")
-    || fileName.endsWith(".jpeg")
-    || fileName.endsWith(".gif")
-    || fileName.endsWith(".svg")
-    || fileName.endsWith(".webp")
-    || fileName.endsWith(".pdf")
-  ) {
-    return "asset";
-  }
-  return "other";
-}
-
-function deriveTrustLevel(fileInventory: CompanySkillFileInventoryEntry[]): CompanySkillTrustLevel {
-  if (fileInventory.some((entry) => entry.kind === "script")) return "scripts_executables";
-  if (fileInventory.some((entry) => entry.kind === "asset" || entry.kind === "other")) return "assets";
-  return "markdown_only";
-}
-
-function prepareYamlLines(raw: string) {
-  return raw
-    .split("\n")
-    .map((line) => ({
-      indent: line.match(/^ */)?.[0].length ?? 0,
-      content: line.trim(),
-    }))
-    .filter((line) => line.content.length > 0 && !line.content.startsWith("#"));
-}
-
-function parseYamlScalar(rawValue: string): unknown {
-  const trimmed = rawValue.trim();
-  if (trimmed === "") return "";
-  if (trimmed === "null" || trimmed === "~") return null;
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (trimmed === "[]") return [];
-  if (trimmed === "{}") return {};
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
-  if (trimmed.startsWith("\"") || trimmed.startsWith("[") || trimmed.startsWith("{")) {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return trimmed;
-    }
-  }
-  return trimmed;
-}
-
-function parseYamlBlock(
-  lines: Array<{ indent: number; content: string }>,
-  startIndex: number,
-  indentLevel: number,
-): { value: unknown; nextIndex: number } {
-  let index = startIndex;
-  while (index < lines.length && lines[index]!.content.length === 0) index += 1;
-  if (index >= lines.length || lines[index]!.indent < indentLevel) {
-    return { value: {}, nextIndex: index };
-  }
-
-  const isArray = lines[index]!.indent === indentLevel && lines[index]!.content.startsWith("-");
-  if (isArray) {
-    const values: unknown[] = [];
-    while (index < lines.length) {
-      const line = lines[index]!;
-      if (line.indent < indentLevel) break;
-      if (line.indent !== indentLevel || !line.content.startsWith("-")) break;
-      const remainder = line.content.slice(1).trim();
-      index += 1;
-      if (!remainder) {
-        const nested = parseYamlBlock(lines, index, indentLevel + 2);
-        values.push(nested.value);
-        index = nested.nextIndex;
-        continue;
-      }
-      const inlineObjectSeparator = remainder.indexOf(":");
-      if (
-        inlineObjectSeparator > 0 &&
-        !remainder.startsWith("\"") &&
-        !remainder.startsWith("{") &&
-        !remainder.startsWith("[")
-      ) {
-        const key = remainder.slice(0, inlineObjectSeparator).trim();
-        const rawValue = remainder.slice(inlineObjectSeparator + 1).trim();
-        const nextObject: Record<string, unknown> = {
-          [key]: parseYamlScalar(rawValue),
-        };
-        if (index < lines.length && lines[index]!.indent > indentLevel) {
-          const nested = parseYamlBlock(lines, index, indentLevel + 2);
-          if (isPlainRecord(nested.value)) {
-            Object.assign(nextObject, nested.value);
-          }
-          index = nested.nextIndex;
-        }
-        values.push(nextObject);
-        continue;
-      }
-      values.push(parseYamlScalar(remainder));
-    }
-    return { value: values, nextIndex: index };
-  }
-
-  const record: Record<string, unknown> = {};
-  while (index < lines.length) {
-    const line = lines[index]!;
-    if (line.indent < indentLevel) break;
-    if (line.indent !== indentLevel) {
-      index += 1;
-      continue;
-    }
-    const separatorIndex = line.content.indexOf(":");
-    if (separatorIndex <= 0) {
-      index += 1;
-      continue;
-    }
-    const key = line.content.slice(0, separatorIndex).trim();
-    const remainder = line.content.slice(separatorIndex + 1).trim();
-    index += 1;
-    if (!remainder) {
-      const nested = parseYamlBlock(lines, index, indentLevel + 2);
-      record[key] = nested.value;
-      index = nested.nextIndex;
-      continue;
-    }
-    record[key] = parseYamlScalar(remainder);
-  }
-  return { value: record, nextIndex: index };
-}
-
-function parseYamlFrontmatter(raw: string): Record<string, unknown> {
-  const prepared = prepareYamlLines(raw);
-  if (prepared.length === 0) return {};
-  const parsed = parseYamlBlock(prepared, 0, prepared[0]!.indent);
-  return isPlainRecord(parsed.value) ? parsed.value : {};
-}
-
-export function parseFrontmatterMarkdown(raw: string): { frontmatter: Record<string, unknown>; body: string } {
-  const normalized = raw.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
-    return { frontmatter: {}, body: normalized.trim() };
-  }
-  const closing = normalized.indexOf("\n---\n", 4);
-  if (closing < 0) {
-    return { frontmatter: {}, body: normalized.trim() };
-  }
-  const frontmatterRaw = normalized.slice(4, closing).trim();
-  const body = normalized.slice(closing + 5).trim();
-  return {
-    frontmatter: parseYamlFrontmatter(frontmatterRaw),
-    body,
-  };
-}
-
 async function fetchText(url: string) {
   const response = await fetch(url);
   if (!response.ok) {
@@ -494,34 +185,6 @@ async function resolveGitHubCommitSha(owner: string, repo: string, ref: string) 
   return sha;
 }
 
-function parseGitHubSourceUrl(rawUrl: string) {
-  const url = new URL(rawUrl);
-  if (url.hostname !== "github.com") {
-    throw unprocessable("GitHub source must use github.com URL");
-  }
-  const parts = url.pathname.split("/").filter(Boolean);
-  if (parts.length < 2) {
-    throw unprocessable("Invalid GitHub URL");
-  }
-  const owner = parts[0]!;
-  const repo = parts[1]!.replace(/\.git$/i, "");
-  let ref = "main";
-  let basePath = "";
-  let filePath: string | null = null;
-  let explicitRef = false;
-  if (parts[2] === "tree") {
-    ref = parts[3] ?? "main";
-    basePath = parts.slice(4).join("/");
-    explicitRef = true;
-  } else if (parts[2] === "blob") {
-    ref = parts[3] ?? "main";
-    filePath = parts.slice(4).join("/");
-    basePath = filePath ? path.posix.dirname(filePath) : "";
-    explicitRef = true;
-  }
-  return { owner, repo, ref, basePath, filePath, explicitRef };
-}
-
 async function resolveGitHubPinnedRef(parsed: ReturnType<typeof parseGitHubSourceUrl>) {
   if (/^[0-9a-f]{40}$/i.test(parsed.ref.trim())) {
     return {
@@ -535,94 +198,6 @@ async function resolveGitHubPinnedRef(parsed: ReturnType<typeof parseGitHubSourc
     : await resolveGitHubDefaultBranch(parsed.owner, parsed.repo);
   const pinnedRef = await resolveGitHubCommitSha(parsed.owner, parsed.repo, trackingRef);
   return { pinnedRef, trackingRef };
-}
-
-function resolveRawGitHubUrl(owner: string, repo: string, ref: string, filePath: string) {
-  return `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${filePath.replace(/^\/+/, "")}`;
-}
-
-function extractCommandTokens(raw: string) {
-  const matches = raw.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-  return matches.map((token) => token.replace(/^['"]|['"]$/g, ""));
-}
-
-export function parseSkillImportSourceInput(rawInput: string): ParsedSkillImportSource {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    throw unprocessable("Skill source is required.");
-  }
-
-  const warnings: string[] = [];
-  let source = trimmed;
-  let requestedSkillSlug: string | null = null;
-
-  if (/^npx\s+skills\s+add\s+/i.test(trimmed)) {
-    const tokens = extractCommandTokens(trimmed);
-    const addIndex = tokens.findIndex(
-      (token, index) =>
-        token === "add"
-        && index > 0
-        && tokens[index - 1]?.toLowerCase() === "skills",
-    );
-    if (addIndex >= 0) {
-      source = tokens[addIndex + 1] ?? "";
-      for (let index = addIndex + 2; index < tokens.length; index += 1) {
-        const token = tokens[index]!;
-        if (token === "--skill") {
-          requestedSkillSlug = normalizeSkillSlug(tokens[index + 1] ?? null);
-          index += 1;
-          continue;
-        }
-        if (token.startsWith("--skill=")) {
-          requestedSkillSlug = normalizeSkillSlug(token.slice("--skill=".length));
-        }
-      }
-    }
-  }
-
-  const normalizedSource = source.trim();
-  if (!normalizedSource) {
-    throw unprocessable("Skill source is required.");
-  }
-
-  // Key-style imports (org/repo/skill) originate from the skills.sh registry
-  if (!/^https?:\/\//i.test(normalizedSource) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalizedSource)) {
-    const [owner, repo, skillSlugRaw] = normalizedSource.split("/");
-    return {
-      resolvedSource: `https://github.com/${owner}/${repo}`,
-      requestedSkillSlug: normalizeSkillSlug(skillSlugRaw),
-      originalSkillsShUrl: `https://skills.sh/${owner}/${repo}/${skillSlugRaw}`,
-      warnings,
-    };
-  }
-
-  if (!/^https?:\/\//i.test(normalizedSource) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalizedSource)) {
-    return {
-      resolvedSource: `https://github.com/${normalizedSource}`,
-      requestedSkillSlug,
-      originalSkillsShUrl: null,
-      warnings,
-    };
-  }
-
-  // Detect skills.sh URLs and resolve to GitHub: https://skills.sh/org/repo/skill → org/repo/skill key
-  const skillsShMatch = normalizedSource.match(/^https?:\/\/(?:www\.)?skills\.sh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/([A-Za-z0-9_.-]+))?(?:[?#].*)?$/i);
-  if (skillsShMatch) {
-    const [, owner, repo, skillSlugRaw] = skillsShMatch;
-    return {
-      resolvedSource: `https://github.com/${owner}/${repo}`,
-      requestedSkillSlug: skillSlugRaw ? normalizeSkillSlug(skillSlugRaw) : requestedSkillSlug,
-      originalSkillsShUrl: normalizedSource,
-      warnings,
-    };
-  }
-
-  return {
-    resolvedSource: normalizedSource,
-    requestedSkillSlug,
-    originalSkillsShUrl: null,
-    warnings,
-  };
 }
 
 function resolveBundledSkillsRoot() {
@@ -709,56 +284,6 @@ function deriveImportedSkillSource(
       sourceKind: "catalog",
     },
   };
-}
-
-function normalizeSkillDirPrefix(skillDir: string): string {
-  const normalized = normalizePortablePath(skillDir).replace(/^\/+|\/+$/g, "");
-  return normalized === "." ? "" : normalized;
-}
-
-function isFileInsideSkillDir(entry: string, skillDir: string): boolean {
-  const normalizedEntry = normalizePortablePath(entry);
-  const normalizedDir = normalizeSkillDirPrefix(skillDir);
-  if (!normalizedDir) {
-    return normalizedEntry.length > 0;
-  }
-  return normalizedEntry.startsWith(`${normalizedDir}/`);
-}
-
-function buildSkillFileInventory(
-  allFiles: string[],
-  skillPath: string,
-  allSkillPaths: string[] = [skillPath],
-): CompanySkillFileInventoryEntry[] {
-  const normalizedSkillPath = normalizePortablePath(skillPath);
-  const skillDir = normalizeSkillDirPrefix(path.posix.dirname(normalizedSkillPath));
-  const nestedSkillDirs = allSkillPaths
-    .map((candidate) => normalizeSkillDirPrefix(path.posix.dirname(normalizePortablePath(candidate))))
-    .filter((candidateDir) =>
-      candidateDir.length > 0
-      && candidateDir !== skillDir
-      && (!skillDir || candidateDir.startsWith(`${skillDir}/`)),
-    );
-
-  return allFiles
-    .map((entry) => normalizePortablePath(entry))
-    .filter((entry) => {
-      if (entry === normalizedSkillPath) return true;
-      if (!isFileInsideSkillDir(entry, skillDir)) return false;
-      return !nestedSkillDirs.some((nestedDir) => entry.startsWith(`${nestedDir}/`));
-    })
-    .map((entry) => {
-      const relative = entry === normalizedSkillPath
-        ? "SKILL.md"
-        : skillDir
-          ? entry.slice(skillDir.length + 1)
-          : entry;
-      return {
-        path: normalizePortablePath(relative),
-        kind: classifyInventoryKind(relative),
-      };
-    })
-    .sort((left, right) => left.path.localeCompare(right.path));
 }
 
 export function readInlineSkillImports(companyId: string, files: Record<string, string>): ImportedSkill[] {
@@ -1318,27 +843,6 @@ function resolveLocalSkillFilePath(skill: CompanySkill, relativePath: string) {
   const fallbackRoot = path.resolve(skill.sourceLocator);
   const directPath = path.resolve(fallbackRoot, normalized);
   return directPath;
-}
-
-function inferLanguageFromPath(filePath: string) {
-  const fileName = path.posix.basename(filePath).toLowerCase();
-  if (fileName === "skill.md" || fileName.endsWith(".md")) return "markdown";
-  if (fileName.endsWith(".ts")) return "typescript";
-  if (fileName.endsWith(".tsx")) return "tsx";
-  if (fileName.endsWith(".js")) return "javascript";
-  if (fileName.endsWith(".jsx")) return "jsx";
-  if (fileName.endsWith(".json")) return "json";
-  if (fileName.endsWith(".yml") || fileName.endsWith(".yaml")) return "yaml";
-  if (fileName.endsWith(".sh")) return "bash";
-  if (fileName.endsWith(".py")) return "python";
-  if (fileName.endsWith(".html")) return "html";
-  if (fileName.endsWith(".css")) return "css";
-  return null;
-}
-
-function isMarkdownPath(filePath: string) {
-  const fileName = path.posix.basename(filePath).toLowerCase();
-  return fileName === "skill.md" || fileName.endsWith(".md");
 }
 
 function deriveSkillSourceInfo(skill: CompanySkill): {
