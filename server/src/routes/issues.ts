@@ -1,22 +1,14 @@
-import { createReadStream, statSync } from "node:fs";
-import path from "node:path";
 import { Router, type Request, type Response } from "express";
-import multer from "multer";
 import { desc, eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { workflowStepRuns, heartbeatRuns } from "@paperwork/db";
 import {
   addIssueCommentSchema,
-  createIssueAttachmentMetadataSchema,
-  createIssueWorkProductSchema,
   createIssueLabelSchema,
   createWorkItemSchema,
   checkoutIssueSchema,
   createIssueSchema,
   linkIssueApprovalSchema,
-  issueDocumentKeySchema,
-  updateIssueWorkProductSchema,
-  upsertIssueDocumentSchema,
   updateIssueSchema, isUuidLike,
 } from "@paperwork/shared";
 import type { StorageService } from "../storage/types.js";
@@ -42,7 +34,12 @@ import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
 import { assertCanAssignTaskInScope, type TaskAssignScopeTarget } from "./access-scope-route-helpers.js";
 import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
-import { isAllowedContentType, MAX_ATTACHMENT_BYTES } from "../attachment-types.js";
+import { registerIssueAttachmentRoutes } from "./issues-attachments.js";
+import { registerIssueDocumentRoutes } from "./issues-documents.js";
+import {
+  registerIssueWorkProductListRoute,
+  registerIssueWorkProductMutationRoutes,
+} from "./issues-work-products.js";
 import { queueIssueAssignmentWakeup } from "../services/issue-assignment-wakeup.js";
 import { autoResealStaleProducerWorkProductsOnDone } from "../services/work-products/auto-reseal-on-done.js";
 import { applyIssueCreatedSideEffects } from "../services/issue-create-side-effects.js";
@@ -53,9 +50,6 @@ import { syncSrbSourceIssueStatus } from "../services/srb/source-status-sync.js"
 import { deliverOperatorInterruptForIssueComment } from "../services/operator-interrupt.js";
 import { safeMarkerForIssue } from "../services/operator-approval-wait.js";
 import { createPlanQaWakeupHandler } from "../services/missions/plan-qa-wakeup.js";
-import { resolveWorkProductBrowserOpenTarget, resolveWorkProductLocalFilePath } from "../services/work-products.js";
-import { resolveAgentWorkProductRouteGuard } from "../services/issue-execution-cards/work-product-route-guard.js";
-import { handleDelegatedArtifactHandback } from "../services/delegated-artifact-handback.js";
 import { completeUnblockActionWithSourceHandback } from "../services/missions/owner-action-completion.js";
 import { standaloneIssueExecutionContractService } from "../services/standalone-issue-execution-contract.js";
 import { activityService } from "../services/activity.js";
@@ -93,21 +87,6 @@ function parseNonNegativeIntQuery(value: unknown): number {
   return parsed;
 }
 
-function contentTypeForWorkProductPath(filePath: string): string {
-  const extension = path.extname(filePath).toLowerCase();
-  if (extension === ".html" || extension === ".htm") return "text/html; charset=utf-8";
-  if (extension === ".md" || extension === ".markdown") return "text/markdown; charset=utf-8";
-  if (extension === ".txt" || extension === ".log") return "text/plain; charset=utf-8";
-  if (extension === ".json") return "application/json; charset=utf-8";
-  if (extension === ".pdf") return "application/pdf";
-  if (extension === ".png") return "image/png";
-  if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
-  if (extension === ".gif") return "image/gif";
-  if (extension === ".svg") return "image/svg+xml";
-  if (extension === ".webp") return "image/webp";
-  return "application/octet-stream";
-}
-
 export function issueRoutes(db: Db, storage: StorageService) {
   const router = Router();
   const svc = issueService(db);
@@ -127,18 +106,6 @@ export function issueRoutes(db: Db, storage: StorageService) {
   const workProductsSvc = workProductService(db);
   const documentsSvc = documentService(db);
   const workflowsSvc = workflowService;
-  const upload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1 },
-  });
-
-  function withContentPath<T extends { id: string }>(attachment: T) {
-    return {
-      ...attachment,
-      contentPath: `/api/attachments/${attachment.id}/content`,
-    };
-  }
-
   async function getIssueWorkflowWakeContext(issueId: string) {
     if (typeof db.select !== "function") return {};
     try {
@@ -173,15 +140,6 @@ export function issueRoutes(db: Db, storage: StorageService) {
       ...(issue.missionId ? { missionId: issue.missionId } : {}),
       ...workflowContext,
     };
-  }
-
-  async function runSingleFileUpload(req: Request, res: Response) {
-    await new Promise<void>((resolve, reject) => {
-      upload.single("file")(req, res, (err: unknown) => {
-        if (err) reject(err);
-        else resolve();
-      });
-    });
   }
 
   async function assertCanManageIssueApprovalLinks(req: Request, res: Response, companyId: string) {
@@ -729,333 +687,11 @@ export function issueRoutes(db: Db, storage: StorageService) {
     });
   });
 
-  router.get("/issues/:id/work-products", async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-    const workProducts = await workProductsSvc.listForIssue(issue.id);
-    res.json(workProducts);
-  });
+  registerIssueWorkProductListRoute(router, { db, svc, access, workProductsSvc });
 
-  router.get("/issues/:id/documents", async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-    const docs = await documentsSvc.listIssueDocuments(issue.id);
-    res.json(docs);
-  });
+  registerIssueDocumentRoutes(router, { db, svc, access, documentsSvc });
 
-  router.get("/issues/:id/documents/:key", async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-    const keyParsed = issueDocumentKeySchema.safeParse(String(req.params.key ?? "").trim().toLowerCase());
-    if (!keyParsed.success) {
-      res.status(400).json({ error: "Invalid document key", details: keyParsed.error.issues });
-      return;
-    }
-    const doc = await documentsSvc.getIssueDocumentByKey(issue.id, keyParsed.data);
-    if (!doc) {
-      res.status(404).json({ error: "Document not found" });
-      return;
-    }
-    res.json(doc);
-  });
-
-  router.put("/issues/:id/documents/:key", validate(upsertIssueDocumentSchema), async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    await assertCompanyWriteAccess(access, req, issue.companyId);
-    const keyParsed = issueDocumentKeySchema.safeParse(String(req.params.key ?? "").trim().toLowerCase());
-    if (!keyParsed.success) {
-      res.status(400).json({ error: "Invalid document key", details: keyParsed.error.issues });
-      return;
-    }
-
-    const actor = getActorInfo(req);
-    const result = await documentsSvc.upsertIssueDocument({
-      issueId: issue.id,
-      key: keyParsed.data,
-      title: req.body.title ?? null,
-      format: req.body.format,
-      body: req.body.body,
-      changeSummary: req.body.changeSummary ?? null,
-      baseRevisionId: req.body.baseRevisionId ?? null,
-      createdByAgentId: actor.agentId ?? null,
-      createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-    });
-    const doc = result.document;
-
-    await logActivity(db, {
-      companyId: issue.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: result.created ? "issue.document_created" : "issue.document_updated",
-      entityType: "issue",
-      entityId: issue.id,
-      details: {
-        key: doc.key,
-        documentId: doc.id,
-        title: doc.title,
-        format: doc.format,
-        revisionNumber: doc.latestRevisionNumber,
-      },
-    });
-
-    res.status(result.created ? 201 : 200).json(doc);
-  });
-
-  router.get("/issues/:id/documents/:key/revisions", async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-    const keyParsed = issueDocumentKeySchema.safeParse(String(req.params.key ?? "").trim().toLowerCase());
-    if (!keyParsed.success) {
-      res.status(400).json({ error: "Invalid document key", details: keyParsed.error.issues });
-      return;
-    }
-    const revisions = await documentsSvc.listIssueDocumentRevisions(issue.id, keyParsed.data);
-    res.json(revisions);
-  });
-
-  router.delete("/issues/:id/documents/:key", async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    await assertCompanyWriteAccess(access, req, issue.companyId);
-    if (req.actor.type !== "board") {
-      res.status(403).json({ error: "Board authentication required" });
-      return;
-    }
-    const keyParsed = issueDocumentKeySchema.safeParse(String(req.params.key ?? "").trim().toLowerCase());
-    if (!keyParsed.success) {
-      res.status(400).json({ error: "Invalid document key", details: keyParsed.error.issues });
-      return;
-    }
-    const removed = await documentsSvc.deleteIssueDocument(issue.id, keyParsed.data);
-    if (!removed) {
-      res.status(404).json({ error: "Document not found" });
-      return;
-    }
-    const actor = getActorInfo(req);
-    await logActivity(db, {
-      companyId: issue.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.document_deleted",
-      entityType: "issue",
-      entityId: issue.id,
-      details: {
-        key: removed.key,
-        documentId: removed.id,
-        title: removed.title,
-      },
-    });
-    res.json({ ok: true });
-  });
-
-  router.post("/issues/:id/work-products", hermesOpsMutationGuard("issue.work-products.create"), validate(createIssueWorkProductSchema), async (req, res) => {
-    const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    await assertCompanyWriteAccess(access, req, issue.companyId);
-    const actor = getActorInfo(req);
-    const workProductRouteGuard = await resolveAgentWorkProductRouteGuard({
-      db,
-      companyId: issue.companyId,
-      issueId: issue.id,
-      actorType: actor.actorType,
-    });
-    if (workProductRouteGuard.block) {
-      res.status(422).json({ error: workProductRouteGuard.message ?? "blocked" });
-      return;
-    }
-    const product = await workProductsSvc.createForIssue(issue.id, issue.companyId, {
-      ...req.body,
-      projectId: req.body.projectId ?? issue.projectId ?? null, createdByRunId: actor.runId ?? null,
-    });
-    if (!product) {
-      res.status(422).json({ error: "Invalid work product payload" });
-      return;
-    }
-    await logActivity(db, {
-      companyId: issue.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.work_product_created",
-      entityType: "issue",
-      entityId: issue.id,
-      details: { workProductId: product.id, type: product.type, provider: product.provider },
-    });
-    try {
-      await handleDelegatedArtifactHandback({
-        db,
-        heartbeat: heartbeatService(db),
-        childIssueId: issue.id,
-        childWorkProductId: product.id,
-        requestedByActorType: actor.actorType,
-        requestedByActorId: actor.actorId,
-        sourceRunId: actor.runId,
-      });
-    } catch (err) {
-      logger.warn(
-        { err, issueId: issue.id, workProductId: product.id },
-        "failed to hand back delegated workProduct to parent workflow issue",
-      );
-    }
-    res.status(201).json(product);
-  });
-
-  router.patch("/work-products/:workProductId", hermesOpsMutationGuard("issue.work-products.update"), validate(updateIssueWorkProductSchema), async (req, res) => {
-    const id = req.params.workProductId as string;
-    const existing = await workProductsSvc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Work product not found" });
-      return;
-    }
-    await assertCompanyWriteAccess(access, req, existing.companyId);
-    const product = await workProductsSvc.update(id, req.body);
-    if (!product) {
-      res.status(404).json({ error: "Work product not found" });
-      return;
-    }
-    const actor = getActorInfo(req);
-    await logActivity(db, {
-      companyId: existing.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.work_product_updated",
-      entityType: "issue",
-      entityId: existing.issueId,
-      details: { workProductId: product.id, changedKeys: Object.keys(req.body).sort() },
-    });
-    res.json(product);
-  });
-
-  router.post("/work-products/:workProductId/open", async (req, res) => {
-    if (req.actor.type !== "board") {
-      res.status(403).json({ error: "Board authentication required" });
-      return;
-    }
-
-    const id = req.params.workProductId as string;
-    const existing = await workProductsSvc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Work product not found" });
-      return;
-    }
-    assertCompanyAccess(req, existing.companyId);
-
-    const target = resolveWorkProductBrowserOpenTarget(existing);
-    if (!target) {
-      res.status(422).json({ error: "Work product has no browser-openable URL or local file path", code: "no_open_target" });
-      return;
-    }
-
-    res.json({ ok: true, target });
-  });
-
-  router.get("/work-products/:workProductId/content", async (req, res, next) => {
-    const id = req.params.workProductId as string;
-    const existing = await workProductsSvc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Work product not found" });
-      return;
-    }
-    assertCompanyAccess(req, existing.companyId);
-
-    const filePath = resolveWorkProductLocalFilePath(existing);
-    if (!filePath) {
-      res.status(422).json({ error: "Work product has no local file path", code: "no_local_path" });
-      return;
-    }
-
-    let stat;
-    try {
-      stat = statSync(filePath);
-    } catch {
-      res.status(404).json({ error: "Work product path does not exist", code: "path_not_found" });
-      return;
-    }
-    if (!stat.isFile()) {
-      res.status(422).json({ error: "Work product path is not a file", code: "not_a_file" });
-      return;
-    }
-
-    res.setHeader("Content-Type", contentTypeForWorkProductPath(filePath));
-    res.setHeader("Content-Length", String(stat.size));
-    res.setHeader("Cache-Control", "private, max-age=60");
-    const filename = path.basename(filePath) || "work-product";
-    res.setHeader("Content-Disposition", `inline; filename=\"${filename.replaceAll("\"", "")}\"`);
-
-    const stream = createReadStream(filePath);
-    stream.on("error", (err) => {
-      next(err);
-    });
-    stream.pipe(res);
-  });
-
-  router.delete("/work-products/:workProductId", hermesOpsMutationGuard("issue.work-products.delete"), async (req, res) => {
-    const id = req.params.workProductId as string;
-    const existing = await workProductsSvc.getById(id);
-    if (!existing) {
-      res.status(404).json({ error: "Work product not found" });
-      return;
-    }
-    await assertCompanyWriteAccess(access, req, existing.companyId);
-    const removed = await workProductsSvc.remove(id);
-    if (!removed) {
-      res.status(404).json({ error: "Work product not found" });
-      return;
-    }
-    const actor = getActorInfo(req);
-    await logActivity(db, {
-      companyId: existing.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.work_product_deleted",
-      entityType: "issue",
-      entityId: existing.issueId,
-      details: { workProductId: removed.id, type: removed.type },
-    });
-    res.json(removed);
-  });
+  registerIssueWorkProductMutationRoutes(router, { db, svc, access, workProductsSvc });
 
   router.post("/issues/:id/read", async (req, res) => {
     const id = req.params.id as string;
@@ -2051,169 +1687,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.status(201).json(comment);
   });
 
-  router.get("/issues/:id/attachments", async (req, res) => {
-    const issueId = req.params.id as string;
-    const issue = await svc.getById(issueId);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
-    const attachments = await svc.listAttachments(issueId);
-    res.json(attachments.map(withContentPath));
-  });
-
-  router.post("/companies/:companyId/issues/:issueId/attachments", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const issueId = req.params.issueId as string;
-    await assertCompanyWriteAccess(access, req, companyId);
-    const issue = await svc.getById(issueId);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    if (issue.companyId !== companyId) {
-      res.status(422).json({ error: "Issue does not belong to company" });
-      return;
-    }
-
-    try {
-      await runSingleFileUpload(req, res);
-    } catch (err) {
-      if (err instanceof multer.MulterError) {
-        if (err.code === "LIMIT_FILE_SIZE") {
-          res.status(422).json({ error: `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes` });
-          return;
-        }
-        res.status(400).json({ error: err.message });
-        return;
-      }
-      throw err;
-    }
-
-    const file = (req as Request & { file?: { mimetype: string; buffer: Buffer; originalname: string } }).file;
-    if (!file) {
-      res.status(400).json({ error: "Missing file field 'file'" });
-      return;
-    }
-    const contentType = (file.mimetype || "").toLowerCase();
-    if (!isAllowedContentType(contentType)) {
-      res.status(422).json({ error: `Unsupported attachment type: ${contentType || "unknown"}` });
-      return;
-    }
-    if (file.buffer.length <= 0) {
-      res.status(422).json({ error: "Attachment is empty" });
-      return;
-    }
-
-    const parsedMeta = createIssueAttachmentMetadataSchema.safeParse(req.body ?? {});
-    if (!parsedMeta.success) {
-      res.status(400).json({ error: "Invalid attachment metadata", details: parsedMeta.error.issues });
-      return;
-    }
-
-    const actor = getActorInfo(req);
-    const stored = await storage.putFile({
-      companyId,
-      namespace: `issues/${issueId}`,
-      originalFilename: file.originalname || null,
-      contentType,
-      body: file.buffer,
-    });
-
-    const attachment = await svc.createAttachment({
-      issueId,
-      issueCommentId: parsedMeta.data.issueCommentId ?? null,
-      provider: stored.provider,
-      objectKey: stored.objectKey,
-      contentType: stored.contentType,
-      byteSize: stored.byteSize,
-      sha256: stored.sha256,
-      originalFilename: stored.originalFilename,
-      createdByAgentId: actor.agentId,
-      createdByUserId: actor.actorType === "user" ? actor.actorId : null,
-    });
-
-    await logActivity(db, {
-      companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.attachment_added",
-      entityType: "issue",
-      entityId: issueId,
-      details: {
-        attachmentId: attachment.id,
-        originalFilename: attachment.originalFilename,
-        contentType: attachment.contentType,
-        byteSize: attachment.byteSize,
-      },
-    });
-
-    res.status(201).json(withContentPath(attachment));
-  });
-
-  router.get("/attachments/:attachmentId/content", async (req, res, next) => {
-    const attachmentId = req.params.attachmentId as string;
-    const attachment = await svc.getAttachmentById(attachmentId);
-    if (!attachment) {
-      res.status(404).json({ error: "Attachment not found" });
-      return;
-    }
-    assertCompanyAccess(req, attachment.companyId);
-
-    const object = await storage.getObject(attachment.companyId, attachment.objectKey);
-    res.setHeader("Content-Type", attachment.contentType || object.contentType || "application/octet-stream");
-    res.setHeader("Content-Length", String(attachment.byteSize || object.contentLength || 0));
-    res.setHeader("Cache-Control", "private, max-age=60");
-    const filename = attachment.originalFilename ?? "attachment";
-    res.setHeader("Content-Disposition", `inline; filename=\"${filename.replaceAll("\"", "")}\"`);
-
-    object.stream.on("error", (err) => {
-      next(err);
-    });
-    object.stream.pipe(res);
-  });
-
-  router.delete("/attachments/:attachmentId", async (req, res) => {
-    const attachmentId = req.params.attachmentId as string;
-    const attachment = await svc.getAttachmentById(attachmentId);
-    if (!attachment) {
-      res.status(404).json({ error: "Attachment not found" });
-      return;
-    }
-    await assertCompanyWriteAccess(access, req, attachment.companyId);
-
-    try {
-      await storage.deleteObject(attachment.companyId, attachment.objectKey);
-    } catch (err) {
-      logger.warn({ err, attachmentId }, "storage delete failed while removing attachment");
-    }
-
-    const removed = await svc.removeAttachment(attachmentId);
-    if (!removed) {
-      res.status(404).json({ error: "Attachment not found" });
-      return;
-    }
-
-    const actor = getActorInfo(req);
-    await logActivity(db, {
-      companyId: removed.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.attachment_removed",
-      entityType: "issue",
-      entityId: removed.issueId,
-      details: {
-        attachmentId: removed.id,
-      },
-    });
-
-    res.json({ ok: true });
-  });
+  registerIssueAttachmentRoutes(router, { db, storage, svc, access });
 
   /**
    * POST /issues/:id/owner-action/complete-with-handback
