@@ -3,24 +3,17 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
   rmSync,
-  statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createServer } from "node:net";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   applyPendingMigrations,
-  agents,
   assets,
   companies,
   createDb,
@@ -28,8 +21,6 @@ import {
   documents,
   ensurePostgresDatabase,
   formatDatabaseBackupResult,
-  goals,
-  heartbeatRuns,
   inspectMigrations,
   issueAttachments,
   issueComments,
@@ -47,6 +38,30 @@ import type { PaperclipConfig } from "../config/schema.js";
 import { readConfig, resolveConfigPath, writeConfig } from "../config/store.js";
 import { printPaperclipCliBanner } from "../utils/banner.js";
 import { resolveRuntimeLikePath } from "../utils/path-resolver.js";
+import {
+  copyGitHooksToWorktreeGitDir,
+  detectGitBranchName,
+  extractExecSyncErrorMessage,
+  localBranchExists,
+  nonEmpty,
+  rebindWorkspaceCwd,
+  resolveGitWorktreeAddArgs,
+} from "./worktree-git-utils.js";
+import {
+  closeDb,
+  ensureEmbeddedPostgres,
+  findAvailablePort,
+  rebindSeededProjectWorkspaces,
+  resolveSourceConnectionString,
+  type ClosableDb,
+  type EmbeddedPostgresHandle,
+  type OpenDbHandle,
+  type SeedWorktreeDatabaseResult,
+} from "./worktree-embedded-postgres.js";
+import {
+  collectMergePlan,
+  type ResolvedMergeCompany,
+} from "./worktree-merge-collect.js";
 import { openConfiguredStorage, readSourceAttachmentBody, type ConfiguredStorage } from "./worktree-storage.js";
 export { isMissingStorageObjectError, readSourceAttachmentBody } from "./worktree-storage.js";
 import {
@@ -64,17 +79,19 @@ import {
   type WorktreeLocalPaths,
 } from "./worktree-lib.js";
 import {
-  buildWorktreeMergePlan,
   parseWorktreeMergeScopes,
-  type IssueAttachmentRow,
-  type IssueDocumentRow,
-  type DocumentRevisionRow,
   type PlannedAttachmentInsert,
   type PlannedCommentInsert,
   type PlannedIssueDocumentInsert,
   type PlannedIssueDocumentMerge,
   type PlannedIssueInsert,
 } from "./worktree-merge-history-lib.js";
+
+export {
+  copyGitHooksToWorktreeGitDir,
+  rebindWorkspaceCwd,
+  resolveGitWorktreeAddArgs,
+};
 
 type WorktreeInitOptions = {
   name?: string;
@@ -114,55 +131,6 @@ type WorktreeMergeHistoryOptions = {
   yes?: boolean;
 };
 
-type EmbeddedPostgresInstance = {
-  initialise(): Promise<void>;
-  start(): Promise<void>;
-  stop(): Promise<void>;
-};
-
-type EmbeddedPostgresCtor = new (opts: {
-  databaseDir: string;
-  user: string;
-  password: string;
-  port: number;
-  persistent: boolean;
-  initdbFlags?: string[];
-  onLog?: (message: unknown) => void;
-  onError?: (message: unknown) => void;
-}) => EmbeddedPostgresInstance;
-
-type EmbeddedPostgresHandle = {
-  port: number;
-  startedByThisProcess: boolean;
-  stop: () => Promise<void>;
-};
-
-type GitWorkspaceInfo = {
-  root: string;
-  commonDir: string;
-  gitDir: string;
-  hooksPath: string;
-};
-
-type CopiedGitHooksResult = {
-  sourceHooksPath: string;
-  targetHooksPath: string;
-  copied: boolean;
-};
-
-type SeedWorktreeDatabaseResult = {
-  backupSummary: string;
-  reboundWorkspaces: Array<{
-    name: string;
-    fromCwd: string;
-    toCwd: string;
-  }>;
-};
-
-function nonEmpty(value: string | null | undefined): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
 function isCurrentSourceConfigPath(sourceConfigPath: string): boolean {
   const currentConfigPath = process.env.PAPERCLIP_CONFIG;
   if (!currentConfigPath || currentConfigPath.trim().length === 0) {
@@ -198,276 +166,6 @@ export function resolveWorktreeMakeTargetPath(name: string): string {
   return path.resolve(os.homedir(), resolveWorktreeMakeName(name));
 }
 
-function extractExecSyncErrorMessage(error: unknown): string | null {
-  if (!error || typeof error !== "object") {
-    return error instanceof Error ? error.message : null;
-  }
-
-  const stderr = "stderr" in error ? error.stderr : null;
-  if (typeof stderr === "string") {
-    return nonEmpty(stderr);
-  }
-  if (stderr instanceof Buffer) {
-    return nonEmpty(stderr.toString("utf8"));
-  }
-
-  return error instanceof Error ? nonEmpty(error.message) : null;
-}
-
-function localBranchExists(cwd: string, branchName: string): boolean {
-  try {
-    execFileSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
-      cwd,
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function resolveGitWorktreeAddArgs(input: {
-  branchName: string;
-  targetPath: string;
-  branchExists: boolean;
-  startPoint?: string;
-}): string[] {
-  if (input.branchExists && !input.startPoint) {
-    return ["worktree", "add", input.targetPath, input.branchName];
-  }
-  const commitish = input.startPoint ?? "HEAD";
-  return ["worktree", "add", "-b", input.branchName, input.targetPath, commitish];
-}
-
-function readPidFilePort(postmasterPidFile: string): number | null {
-  if (!existsSync(postmasterPidFile)) return null;
-  try {
-    const lines = readFileSync(postmasterPidFile, "utf8").split("\n");
-    const port = Number(lines[3]?.trim());
-    return Number.isInteger(port) && port > 0 ? port : null;
-  } catch {
-    return null;
-  }
-}
-
-function readRunningPostmasterPid(postmasterPidFile: string): number | null {
-  if (!existsSync(postmasterPidFile)) return null;
-  try {
-    const pid = Number(readFileSync(postmasterPidFile, "utf8").split("\n")[0]?.trim());
-    if (!Number.isInteger(pid) || pid <= 0) return null;
-    process.kill(pid, 0);
-    return pid;
-  } catch {
-    return null;
-  }
-}
-
-async function isPortAvailable(port: number): Promise<boolean> {
-  return await new Promise<boolean>((resolve) => {
-    const server = createServer();
-    server.unref();
-    server.once("error", () => resolve(false));
-    server.listen(port, "127.0.0.1", () => {
-      server.close(() => resolve(true));
-    });
-  });
-}
-
-async function findAvailablePort(preferredPort: number, reserved = new Set<number>()): Promise<number> {
-  let port = Math.max(1, Math.trunc(preferredPort));
-  while (reserved.has(port) || !(await isPortAvailable(port))) {
-    port += 1;
-  }
-  return port;
-}
-
-function detectGitBranchName(cwd: string): string | null {
-  try {
-    const value = execFileSync("git", ["branch", "--show-current"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return nonEmpty(value);
-  } catch {
-    return null;
-  }
-}
-
-function detectGitWorkspaceInfo(cwd: string): GitWorkspaceInfo | null {
-  try {
-    const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const commonDirRaw = execFileSync("git", ["rev-parse", "--git-common-dir"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const gitDirRaw = execFileSync("git", ["rev-parse", "--git-dir"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const hooksPathRaw = execFileSync("git", ["rev-parse", "--git-path", "hooks"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return {
-      root: path.resolve(root),
-      commonDir: path.resolve(root, commonDirRaw),
-      gitDir: path.resolve(root, gitDirRaw),
-      hooksPath: path.resolve(root, hooksPathRaw),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function copyDirectoryContents(sourceDir: string, targetDir: string): boolean {
-  if (!existsSync(sourceDir)) return false;
-
-  const entries = readdirSync(sourceDir, { withFileTypes: true });
-  if (entries.length === 0) return false;
-
-  mkdirSync(targetDir, { recursive: true });
-
-  let copied = false;
-  for (const entry of entries) {
-    const sourcePath = path.resolve(sourceDir, entry.name);
-    const targetPath = path.resolve(targetDir, entry.name);
-
-    if (entry.isDirectory()) {
-      mkdirSync(targetPath, { recursive: true });
-      copyDirectoryContents(sourcePath, targetPath);
-      copied = true;
-      continue;
-    }
-
-    if (entry.isSymbolicLink()) {
-      rmSync(targetPath, { recursive: true, force: true });
-      symlinkSync(readlinkSync(sourcePath), targetPath);
-      copied = true;
-      continue;
-    }
-
-    copyFileSync(sourcePath, targetPath);
-    try {
-      chmodSync(targetPath, statSync(sourcePath).mode & 0o777);
-    } catch {
-      // best effort
-    }
-    copied = true;
-  }
-
-  return copied;
-}
-
-export function copyGitHooksToWorktreeGitDir(cwd: string): CopiedGitHooksResult | null {
-  const workspace = detectGitWorkspaceInfo(cwd);
-  if (!workspace) return null;
-
-  const sourceHooksPath = workspace.hooksPath;
-  const targetHooksPath = path.resolve(workspace.gitDir, "hooks");
-
-  if (sourceHooksPath === targetHooksPath) {
-    return {
-      sourceHooksPath,
-      targetHooksPath,
-      copied: false,
-    };
-  }
-
-  return {
-    sourceHooksPath,
-    targetHooksPath,
-    copied: copyDirectoryContents(sourceHooksPath, targetHooksPath),
-  };
-}
-
-export function rebindWorkspaceCwd(input: {
-  sourceRepoRoot: string;
-  targetRepoRoot: string;
-  workspaceCwd: string;
-}): string | null {
-  const sourceRepoRoot = path.resolve(input.sourceRepoRoot);
-  const targetRepoRoot = path.resolve(input.targetRepoRoot);
-  const workspaceCwd = path.resolve(input.workspaceCwd);
-  const relative = path.relative(sourceRepoRoot, workspaceCwd);
-  if (!relative || relative === "") {
-    return targetRepoRoot;
-  }
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    return null;
-  }
-  return path.resolve(targetRepoRoot, relative);
-}
-
-async function rebindSeededProjectWorkspaces(input: {
-  targetConnectionString: string;
-  currentCwd: string;
-}): Promise<SeedWorktreeDatabaseResult["reboundWorkspaces"]> {
-  const targetRepo = detectGitWorkspaceInfo(input.currentCwd);
-  if (!targetRepo) return [];
-
-  const db = createDb(input.targetConnectionString);
-  const closableDb = db as typeof db & {
-    $client?: { end?: (opts?: { timeout?: number }) => Promise<void> };
-  };
-
-  try {
-    const rows = await db
-      .select({
-        id: projectWorkspaces.id,
-        name: projectWorkspaces.name,
-        cwd: projectWorkspaces.cwd,
-      })
-      .from(projectWorkspaces);
-
-    const rebound: SeedWorktreeDatabaseResult["reboundWorkspaces"] = [];
-    for (const row of rows) {
-      const workspaceCwd = nonEmpty(row.cwd);
-      if (!workspaceCwd) continue;
-
-      const sourceRepo = detectGitWorkspaceInfo(workspaceCwd);
-      if (!sourceRepo) continue;
-      if (sourceRepo.commonDir !== targetRepo.commonDir) continue;
-
-      const reboundCwd = rebindWorkspaceCwd({
-        sourceRepoRoot: sourceRepo.root,
-        targetRepoRoot: targetRepo.root,
-        workspaceCwd,
-      });
-      if (!reboundCwd) continue;
-
-      const normalizedCurrent = path.resolve(workspaceCwd);
-      if (reboundCwd === normalizedCurrent) continue;
-      if (!existsSync(reboundCwd)) continue;
-
-      await db
-        .update(projectWorkspaces)
-        .set({
-          cwd: reboundCwd,
-          updatedAt: new Date(),
-        })
-        .where(eq(projectWorkspaces.id, row.id));
-
-      rebound.push({
-        name: row.name,
-        fromCwd: normalizedCurrent,
-        toCwd: reboundCwd,
-      });
-    }
-
-    return rebound;
-  } finally {
-    await closableDb.$client?.end?.({ timeout: 5 }).catch(() => undefined);
-  }
-}
-
 export function resolveSourceConfigPath(opts: WorktreeInitOptions): string {
   if (opts.sourceConfigPathOverride) return path.resolve(opts.sourceConfigPathOverride);
   if (opts.fromConfig) return path.resolve(opts.fromConfig);
@@ -477,21 +175,6 @@ export function resolveSourceConfigPath(opts: WorktreeInitOptions): string {
   const sourceHome = path.resolve(expandHomePrefix(opts.fromDataDir ?? "~/.paperclip"));
   const sourceInstanceId = sanitizeWorktreeInstanceId(opts.fromInstance ?? "default");
   return path.resolve(sourceHome, "instances", sourceInstanceId, "config.json");
-}
-
-function resolveSourceConnectionString(config: PaperclipConfig, envEntries: Record<string, string>, portOverride?: number): string {
-  if (config.database.mode === "postgres") {
-    const connectionString = nonEmpty(envEntries.DATABASE_URL) ?? nonEmpty(config.database.connectionString);
-    if (!connectionString) {
-      throw new Error(
-        "Source instance uses postgres mode but has no connection string in config or adjacent .env.",
-      );
-    }
-    return connectionString;
-  }
-
-  const port = portOverride ?? config.database.embeddedPostgresPort;
-  return `postgres://paperclip:paperclip@127.0.0.1:${port}/paperclip`;
 }
 
 export function copySeededSecretsKey(input: {
@@ -541,57 +224,6 @@ export function copySeededSecretsKey(input: {
   } catch {
     // best effort
   }
-}
-
-async function ensureEmbeddedPostgres(dataDir: string, preferredPort: number): Promise<EmbeddedPostgresHandle> {
-  const moduleName = "embedded-postgres";
-  let EmbeddedPostgres: EmbeddedPostgresCtor;
-  try {
-    const mod = await import(moduleName);
-    EmbeddedPostgres = mod.default as EmbeddedPostgresCtor;
-  } catch {
-    throw new Error(
-      "Embedded PostgreSQL support requires dependency `embedded-postgres`. Reinstall dependencies and try again.",
-    );
-  }
-
-  const postmasterPidFile = path.resolve(dataDir, "postmaster.pid");
-  const runningPid = readRunningPostmasterPid(postmasterPidFile);
-  if (runningPid) {
-    return {
-      port: readPidFilePort(postmasterPidFile) ?? preferredPort,
-      startedByThisProcess: false,
-      stop: async () => {},
-    };
-  }
-
-  const port = await findAvailablePort(preferredPort);
-  const instance = new EmbeddedPostgres({
-    databaseDir: dataDir,
-    user: "paperclip",
-    password: "paperclip",
-    port,
-    persistent: true,
-    initdbFlags: ["--encoding=UTF8", "--locale=C"],
-    onLog: () => {},
-    onError: () => {},
-  });
-
-  if (!existsSync(path.resolve(dataDir, "PG_VERSION"))) {
-    await instance.initialise();
-  }
-  if (existsSync(postmasterPidFile)) {
-    rmSync(postmasterPidFile, { force: true });
-  }
-  await instance.start();
-
-  return {
-    port,
-    startedByThisProcess: true,
-    stop: async () => {
-      await instance.stop();
-    },
-  };
 }
 
 async function seedWorktreeDatabase(input: {
@@ -1142,25 +774,6 @@ export async function worktreeEnvCommand(opts: WorktreeEnvOptions): Promise<void
   console.log(formatShellExports(out));
 }
 
-type ClosableDb = ReturnType<typeof createDb> & {
-  $client?: { end?: (opts?: { timeout?: number }) => Promise<void> };
-};
-
-type OpenDbHandle = {
-  db: ClosableDb;
-  stop: () => Promise<void>;
-};
-
-type ResolvedMergeCompany = {
-  id: string;
-  name: string;
-  issuePrefix: string;
-};
-
-async function closeDb(db: ClosableDb): Promise<void> {
-  await db.$client?.end?.({ timeout: 5 }).catch(() => undefined);
-}
-
 function resolveCurrentEndpoint(): ResolvedWorktreeEndpoint {
   return {
     rootPath: path.resolve(process.cwd()),
@@ -1385,258 +998,6 @@ function renderMergePlan(plan: Awaited<ReturnType<typeof collectMergePlan>>["pla
   lines.push("Identifiers shown above are provisional preview values. `--apply` reserves fresh issue numbers at write time.");
 
   return lines.join("\n");
-}
-
-async function collectMergePlan(input: {
-  sourceDb: ClosableDb;
-  targetDb: ClosableDb;
-  company: ResolvedMergeCompany;
-  scopes: ReturnType<typeof parseWorktreeMergeScopes>;
-  importProjectIds?: Iterable<string>;
-  projectIdOverrides?: Record<string, string | null | undefined>;
-}) {
-  const companyId = input.company.id;
-  const [
-    targetCompanyRow,
-    sourceIssuesRows,
-    targetIssuesRows,
-    sourceCommentsRows,
-    targetCommentsRows,
-    sourceIssueDocumentsRows,
-    targetIssueDocumentsRows,
-    sourceDocumentRevisionRows,
-    targetDocumentRevisionRows,
-    sourceAttachmentRows,
-    targetAttachmentRows,
-    sourceProjectsRows,
-    sourceProjectWorkspaceRows,
-    targetProjectsRows,
-    targetAgentsRows,
-    targetProjectWorkspaceRows,
-    targetGoalsRows,
-    runCountRows,
-  ] = await Promise.all([
-    input.targetDb
-      .select({
-        issueCounter: companies.issueCounter,
-      })
-      .from(companies)
-      .where(eq(companies.id, companyId))
-      .then((rows) => rows[0] ?? null),
-    input.sourceDb
-      .select()
-      .from(issues)
-      .where(eq(issues.companyId, companyId)),
-    input.targetDb
-      .select()
-      .from(issues)
-      .where(eq(issues.companyId, companyId)),
-    input.scopes.includes("comments")
-      ? input.sourceDb
-        .select()
-        .from(issueComments)
-        .where(eq(issueComments.companyId, companyId))
-      : Promise.resolve([]),
-    input.targetDb
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.companyId, companyId)),
-    input.sourceDb
-      .select({
-        id: issueDocuments.id,
-        companyId: issueDocuments.companyId,
-        issueId: issueDocuments.issueId,
-        documentId: issueDocuments.documentId,
-        key: issueDocuments.key,
-        linkCreatedAt: issueDocuments.createdAt,
-        linkUpdatedAt: issueDocuments.updatedAt,
-        title: documents.title,
-        format: documents.format,
-        latestBody: documents.latestBody,
-        latestRevisionId: documents.latestRevisionId,
-        latestRevisionNumber: documents.latestRevisionNumber,
-        createdByAgentId: documents.createdByAgentId,
-        createdByUserId: documents.createdByUserId,
-        updatedByAgentId: documents.updatedByAgentId,
-        updatedByUserId: documents.updatedByUserId,
-        documentCreatedAt: documents.createdAt,
-        documentUpdatedAt: documents.updatedAt,
-      })
-      .from(issueDocuments)
-      .innerJoin(documents, eq(issueDocuments.documentId, documents.id))
-      .innerJoin(issues, eq(issueDocuments.issueId, issues.id))
-      .where(eq(issues.companyId, companyId)),
-    input.targetDb
-      .select({
-        id: issueDocuments.id,
-        companyId: issueDocuments.companyId,
-        issueId: issueDocuments.issueId,
-        documentId: issueDocuments.documentId,
-        key: issueDocuments.key,
-        linkCreatedAt: issueDocuments.createdAt,
-        linkUpdatedAt: issueDocuments.updatedAt,
-        title: documents.title,
-        format: documents.format,
-        latestBody: documents.latestBody,
-        latestRevisionId: documents.latestRevisionId,
-        latestRevisionNumber: documents.latestRevisionNumber,
-        createdByAgentId: documents.createdByAgentId,
-        createdByUserId: documents.createdByUserId,
-        updatedByAgentId: documents.updatedByAgentId,
-        updatedByUserId: documents.updatedByUserId,
-        documentCreatedAt: documents.createdAt,
-        documentUpdatedAt: documents.updatedAt,
-      })
-      .from(issueDocuments)
-      .innerJoin(documents, eq(issueDocuments.documentId, documents.id))
-      .innerJoin(issues, eq(issueDocuments.issueId, issues.id))
-      .where(eq(issues.companyId, companyId)),
-    input.sourceDb
-      .select({
-        id: documentRevisions.id,
-        companyId: documentRevisions.companyId,
-        documentId: documentRevisions.documentId,
-        revisionNumber: documentRevisions.revisionNumber,
-        body: documentRevisions.body,
-        changeSummary: documentRevisions.changeSummary,
-        createdByAgentId: documentRevisions.createdByAgentId,
-        createdByUserId: documentRevisions.createdByUserId,
-        createdAt: documentRevisions.createdAt,
-      })
-      .from(documentRevisions)
-      .innerJoin(issueDocuments, eq(documentRevisions.documentId, issueDocuments.documentId))
-      .innerJoin(issues, eq(issueDocuments.issueId, issues.id))
-      .where(eq(issues.companyId, companyId)),
-    input.targetDb
-      .select({
-        id: documentRevisions.id,
-        companyId: documentRevisions.companyId,
-        documentId: documentRevisions.documentId,
-        revisionNumber: documentRevisions.revisionNumber,
-        body: documentRevisions.body,
-        changeSummary: documentRevisions.changeSummary,
-        createdByAgentId: documentRevisions.createdByAgentId,
-        createdByUserId: documentRevisions.createdByUserId,
-        createdAt: documentRevisions.createdAt,
-      })
-      .from(documentRevisions)
-      .innerJoin(issueDocuments, eq(documentRevisions.documentId, issueDocuments.documentId))
-      .innerJoin(issues, eq(issueDocuments.issueId, issues.id))
-      .where(eq(issues.companyId, companyId)),
-    input.sourceDb
-      .select({
-        id: issueAttachments.id,
-        companyId: issueAttachments.companyId,
-        issueId: issueAttachments.issueId,
-        issueCommentId: issueAttachments.issueCommentId,
-        assetId: issueAttachments.assetId,
-        provider: assets.provider,
-        objectKey: assets.objectKey,
-        contentType: assets.contentType,
-        byteSize: assets.byteSize,
-        sha256: assets.sha256,
-        originalFilename: assets.originalFilename,
-        createdByAgentId: assets.createdByAgentId,
-        createdByUserId: assets.createdByUserId,
-        assetCreatedAt: assets.createdAt,
-        assetUpdatedAt: assets.updatedAt,
-        attachmentCreatedAt: issueAttachments.createdAt,
-        attachmentUpdatedAt: issueAttachments.updatedAt,
-      })
-      .from(issueAttachments)
-      .innerJoin(assets, eq(issueAttachments.assetId, assets.id))
-      .innerJoin(issues, eq(issueAttachments.issueId, issues.id))
-      .where(eq(issues.companyId, companyId)),
-    input.targetDb
-      .select({
-        id: issueAttachments.id,
-        companyId: issueAttachments.companyId,
-        issueId: issueAttachments.issueId,
-        issueCommentId: issueAttachments.issueCommentId,
-        assetId: issueAttachments.assetId,
-        provider: assets.provider,
-        objectKey: assets.objectKey,
-        contentType: assets.contentType,
-        byteSize: assets.byteSize,
-        sha256: assets.sha256,
-        originalFilename: assets.originalFilename,
-        createdByAgentId: assets.createdByAgentId,
-        createdByUserId: assets.createdByUserId,
-        assetCreatedAt: assets.createdAt,
-        assetUpdatedAt: assets.updatedAt,
-        attachmentCreatedAt: issueAttachments.createdAt,
-        attachmentUpdatedAt: issueAttachments.updatedAt,
-      })
-      .from(issueAttachments)
-      .innerJoin(assets, eq(issueAttachments.assetId, assets.id))
-      .innerJoin(issues, eq(issueAttachments.issueId, issues.id))
-      .where(eq(issues.companyId, companyId)),
-    input.sourceDb
-      .select()
-      .from(projects)
-      .where(eq(projects.companyId, companyId)),
-    input.sourceDb
-      .select()
-      .from(projectWorkspaces)
-      .where(eq(projectWorkspaces.companyId, companyId)),
-    input.targetDb
-      .select()
-      .from(projects)
-      .where(eq(projects.companyId, companyId)),
-    input.targetDb
-      .select()
-      .from(agents)
-      .where(eq(agents.companyId, companyId)),
-    input.targetDb
-      .select()
-      .from(projectWorkspaces)
-      .where(eq(projectWorkspaces.companyId, companyId)),
-    input.targetDb
-      .select()
-      .from(goals)
-      .where(eq(goals.companyId, companyId)),
-    input.sourceDb
-      .select({ count: sql<number>`count(*)::int` })
-      .from(heartbeatRuns)
-      .where(eq(heartbeatRuns.companyId, companyId)),
-  ]);
-
-  if (!targetCompanyRow) {
-    throw new Error(`Target company ${companyId} was not found.`);
-  }
-
-  const plan = buildWorktreeMergePlan({
-    companyId,
-    companyName: input.company.name,
-    issuePrefix: input.company.issuePrefix,
-    previewIssueCounterStart: targetCompanyRow.issueCounter,
-    scopes: input.scopes,
-    sourceIssues: sourceIssuesRows,
-    targetIssues: targetIssuesRows,
-    sourceComments: sourceCommentsRows,
-    targetComments: targetCommentsRows,
-    sourceProjects: sourceProjectsRows,
-    sourceProjectWorkspaces: sourceProjectWorkspaceRows,
-    sourceDocuments: sourceIssueDocumentsRows as IssueDocumentRow[],
-    targetDocuments: targetIssueDocumentsRows as IssueDocumentRow[],
-    sourceDocumentRevisions: sourceDocumentRevisionRows as DocumentRevisionRow[],
-    targetDocumentRevisions: targetDocumentRevisionRows as DocumentRevisionRow[],
-    sourceAttachments: sourceAttachmentRows as IssueAttachmentRow[],
-    targetAttachments: targetAttachmentRows as IssueAttachmentRow[],
-    targetAgents: targetAgentsRows,
-    targetProjects: targetProjectsRows,
-    targetProjectWorkspaces: targetProjectWorkspaceRows,
-    targetGoals: targetGoalsRows,
-    importProjectIds: input.importProjectIds,
-    projectIdOverrides: input.projectIdOverrides,
-  });
-
-  return {
-    plan,
-    sourceProjects: sourceProjectsRows,
-    targetProjects: targetProjectsRows,
-    unsupportedRunCount: runCountRows[0]?.count ?? 0,
-  };
 }
 
 type ProjectMappingSelections = {
