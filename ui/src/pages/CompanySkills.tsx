@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type SVGProps } from "react";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CompanySkillCreateRequest, CompanySkillDetail, CompanySkillFileDetail, CompanySkillUpdateStatus,
+  CompanySkillCreateRequest, CompanySkillDetail, CompanySkillFileDetail, CompanySkillSourceBadge, CompanySkillUpdateStatus,
 } from "@paperwork/shared";
 import { companySkillsApi } from "../api/companySkills";
 import { useCompany } from "../context/CompanyContext";
@@ -23,7 +23,6 @@ import {
   parseSkillRoute,
   shortRef,
   skillRoute,
-  sourceMeta,
   splitFrontmatter,
   stripFrontmatter,
 } from "./company-skills/skillTreeModel";
@@ -44,6 +43,10 @@ import {
   Code2,
   Eye,
   ExternalLink,
+  FileCheck2,
+  Folder,
+  Github,
+  Link2,
   Pencil,
   Plus,
   RefreshCw,
@@ -51,6 +54,37 @@ import {
   Search,
   Wrench,
 } from "lucide-react";
+
+function VercelMark(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M12 4 21 19H3z" />
+    </svg>
+  );
+}
+
+function sourceMeta(sourceBadge: CompanySkillSourceBadge, sourceLabel: string | null) {
+  const normalizedLabel = sourceLabel?.toLowerCase() ?? "";
+  const isSkillsShManaged =
+    normalizedLabel.includes("skills.sh") || normalizedLabel.includes("vercel-labs/skills");
+
+  switch (sourceBadge) {
+    case "skills_sh":
+      return { icon: VercelMark, label: sourceLabel ?? "skills.sh", managedLabel: "skills.sh managed" };
+    case "github":
+      return isSkillsShManaged
+        ? { icon: VercelMark, label: sourceLabel ?? "skills.sh", managedLabel: "skills.sh managed" }
+        : { icon: Github, label: sourceLabel ?? "GitHub", managedLabel: "GitHub managed" };
+    case "url":
+      return { icon: Link2, label: sourceLabel ?? "URL", managedLabel: "URL managed" };
+    case "local":
+      return { icon: Folder, label: sourceLabel ?? "Folder", managedLabel: "Folder managed" };
+    case "paperclip":
+      return { icon: FileCheck2, label: sourceLabel ?? "Paperwork", managedLabel: "Paperwork managed" };
+    default:
+      return { icon: Boxes, label: sourceLabel ?? "Catalog", managedLabel: "Catalog managed" };
+  }
+}
 
 // Cockpit primitives (approved Linear + Datadog palette; mirrors .cockpit-strip/.cockpit-toolbar).
 const CARD = "tactile-card rounded-[12px] transition-colors";
@@ -830,6 +864,7 @@ export function CompanySkills() {
               expandedSkillId={expandedSkillId}
               expandedDirs={expandedDirs}
               selectedPaths={selectedSkillId ? { [selectedSkillId]: selectedPath } : {}}
+              getSourceMeta={sourceMeta}
               onToggleSkill={(currentSkillId) => setExpandedSkillId((current) => current === currentSkillId ? null : currentSkillId)}
               onToggleDir={(currentSkillId, path) => {
                 setExpandedDirs((current) => {

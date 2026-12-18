@@ -1,10 +1,8 @@
-import type { SVGProps } from "react";
 import type {
   CompanySkillFileInventoryEntry,
   CompanySkillProjectScanResult,
-  CompanySkillSourceBadge,
 } from "@paperwork/shared";
-import { Boxes, FileCheck2, FileCode2, FileText, Folder, Github, Link2 } from "lucide-react";
+import { FileCode2, FileText } from "lucide-react";
 
 export type SkillTreeNode = {
   name: string;
@@ -13,14 +11,6 @@ export type SkillTreeNode = {
   fileKind?: CompanySkillFileInventoryEntry["kind"];
   children: SkillTreeNode[];
 };
-
-function VercelMark(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
-      <path d="M12 4 21 19H3z" />
-    </svg>
-  );
-}
 
 export function stripFrontmatter(markdown: string) {
   const normalized = markdown.replace(/\r\n/g, "\n");
@@ -88,29 +78,6 @@ export function buildTree(entries: CompanySkillFileInventoryEntry[]) {
 
   sortNode(root);
   return root.children;
-}
-
-export function sourceMeta(sourceBadge: CompanySkillSourceBadge, sourceLabel: string | null) {
-  const normalizedLabel = sourceLabel?.toLowerCase() ?? "";
-  const isSkillsShManaged =
-    normalizedLabel.includes("skills.sh") || normalizedLabel.includes("vercel-labs/skills");
-
-  switch (sourceBadge) {
-    case "skills_sh":
-      return { icon: VercelMark, label: sourceLabel ?? "skills.sh", managedLabel: "skills.sh managed" };
-    case "github":
-      return isSkillsShManaged
-        ? { icon: VercelMark, label: sourceLabel ?? "skills.sh", managedLabel: "skills.sh managed" }
-        : { icon: Github, label: sourceLabel ?? "GitHub", managedLabel: "GitHub managed" };
-    case "url":
-      return { icon: Link2, label: sourceLabel ?? "URL", managedLabel: "URL managed" };
-    case "local":
-      return { icon: Folder, label: sourceLabel ?? "Folder", managedLabel: "Folder managed" };
-    case "paperclip":
-      return { icon: FileCheck2, label: sourceLabel ?? "Paperwork", managedLabel: "Paperwork managed" };
-    default:
-      return { icon: Boxes, label: sourceLabel ?? "Catalog", managedLabel: "Catalog managed" };
-  }
 }
 
 export function shortRef(ref: string | null | undefined) {

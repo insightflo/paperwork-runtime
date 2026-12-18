@@ -1,3 +1,4 @@
+import type { ComponentType, SVGProps } from "react";
 import type { CompanySkillListItem } from "@paperwork/shared";
 import { Link } from "@/lib/router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -7,7 +8,6 @@ import {
   buildTree,
   fileIcon,
   skillRoute,
-  sourceMeta,
   type SkillTreeNode,
 } from "./skillTreeModel";
 
@@ -116,6 +116,7 @@ export function SkillList({
   onToggleDir,
   onSelectSkill,
   onSelectPath,
+  getSourceMeta,
 }: {
   skills: CompanySkillListItem[];
   selectedSkillId: string | null;
@@ -127,6 +128,10 @@ export function SkillList({
   onToggleDir: (skillId: string, path: string) => void;
   onSelectSkill: (skillId: string) => void;
   onSelectPath: (skillId: string, path: string) => void;
+  getSourceMeta: (
+    sourceBadge: CompanySkillListItem["sourceBadge"],
+    sourceLabel: string | null,
+  ) => { icon: ComponentType<SVGProps<SVGSVGElement>>; label: string; managedLabel: string };
 }) {
   const filteredSkills = skills.filter((skill) => {
     const haystack = `${skill.name} ${skill.key} ${skill.slug} ${skill.sourceLabel ?? ""}`.toLowerCase();
@@ -146,7 +151,7 @@ export function SkillList({
       {filteredSkills.map((skill) => {
         const expanded = expandedSkillId === skill.id;
         const tree = buildTree(skill.fileInventory);
-        const source = sourceMeta(skill.sourceBadge, skill.sourceLabel);
+        const source = getSourceMeta(skill.sourceBadge, skill.sourceLabel);
         const SourceIcon = source.icon;
 
         return (
