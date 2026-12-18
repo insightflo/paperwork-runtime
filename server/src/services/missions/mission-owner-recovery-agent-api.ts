@@ -21,6 +21,7 @@ import { classifyNonRestartableFailure, MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_F
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { readMissionScheduleHorizon, shouldBlockPrematureScheduledHumanSubmission } from "./mission-schedule-horizon.js";
 import { isExactOwnerHumanReplay, lockOwnerHumanSubmission, recordOwnerHumanSubmission, type OwnerHumanSubmissionInput } from "./owner-human-request-submit.js";
+import { resumePreviewEligibleForRun } from "./resume-signals.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
 export type OwnerRecoveryApiActor = {
@@ -231,6 +232,10 @@ export async function submitMissionOwnerDecision(input: {
           { code: MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED });
       }
     }
+    const workflowRunId = needsHumanAlert ? humanAuthority?.run?.id ?? null : null;
+    const resumeEligible = workflowRunId
+      ? await resumePreviewEligibleForRun(input.db, { companyId: issue.companyId, missionId: issue.missionId!, workflowRunId })
+      : undefined;
     const human = needsHumanAlert
       ? await recordOwnerHumanSubmission(humanAuthority!, effectiveSubmission)
       : null;
@@ -248,8 +253,8 @@ export async function submitMissionOwnerDecision(input: {
         card = await createMissionOwnerHumanInputDecisionCard(
           tx as unknown as Db,
           supersedeFallbackPending
-            ? { ...human.humanInputCardSpec, allowSupersedeFallback: true }
-            : human.humanInputCardSpec,
+            ? { ...human.humanInputCardSpec, allowSupersedeFallback: true, resumeEligible }
+            : { ...human.humanInputCardSpec, resumeEligible },
         );
       } catch (error) {
         if (error instanceof HttpError) throw error;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
+import type { OperatorDecisionOption } from "@paperwork/shared/types/operator-decision";
 import { validateAndHashOperatorDecisionCreate } from "../services/operator-decision-result.js";
 import { buildFailureContextCardOptions } from "../services/missions/human-card-options-contract.js";
 import {
@@ -9,7 +10,11 @@ import {
   type MissionOwnerHumanInputCardSpec,
 } from "../services/missions/mission-owner-human-input-card.js";
 import { buildLegacyMissionOwnerHumanInputDecisionCardVariants } from "../services/missions/mission-owner-human-input-card-precompact.js";
-import { contextualizeEscalationFailure } from "../services/missions/escalation-card-context.js";
+import {
+  applyContextualRecommendation,
+  buildContextualFallbackOptions,
+  contextualizeEscalationFailure,
+} from "../services/missions/escalation-card-context.js";
 
 function baseSpec(overrides: Partial<MissionOwnerHumanInputCardSpec> = {}): MissionOwnerHumanInputCardSpec {
   return {
@@ -23,6 +28,12 @@ function baseSpec(overrides: Partial<MissionOwnerHumanInputCardSpec> = {}): Miss
     workflowRunId: randomUUID(),
     ...overrides,
   };
+}
+
+function decisionOptions(): OperatorDecisionOption[] {
+  return ["resume-this-run", "retry-revised-input", "replan-mission"].map((id) => ({
+    id, label: id, description: null, facts: [], evidenceRefs: [],
+  }));
 }
 
 describe("CARD-1a deterministic escalation card contextualization & moi2 hash compatibility", () => {
@@ -106,6 +117,56 @@ describe("CARD-1a deterministic escalation card contextualization & moi2 hash co
     expect(res.recommendedOptionId).toBe("resume-this-run");
     expect(res.recommendedOptionId).not.toBe("restart-workflow-from-start");
     expect(res.structuredOptions.some((o) => o.id === "resume-this-run" && o.recommended === true)).toBe(true);
+  });
+
+  it.each([
+    "generate-image HTTP 503 Service Unavailable",
+    "fetch-data HTTP 429 Too Many Requests rate limit",
+    "per_call_time_fuse_exceeded",
+  ])("gates contextual resume recommendation when resume preview is ineligible: %s", (reason) => {
+    const ctx = contextualizeEscalationFailure({ reason });
+    expect(ctx).toBeTruthy();
+    const gated = applyContextualRecommendation(decisionOptions(), ctx!, false);
+    expect(gated.find((option) => option.id === "resume-this-run")).not.toMatchObject({ recommended: true });
+    expect(gated.filter((option) => option.recommended === true).map((option) => option.id)).toEqual(["retry-revised-input"]);
+
+    const fallback = buildContextualFallbackOptions({ failureContext: reason, hasFailedRun: true, resumeEligible: false });
+    expect(fallback?.structuredOptions.some((option) => option.id === "resume-this-run")).toBe(false);
+    expect(fallback?.recommendedOptionId).toBe("retry-revised-input");
+    expect(fallback?.structuredOptions.filter((option) => option.recommended === true).map((option) => option.id)).toEqual(["retry-revised-input"]);
+
+    const viaFailureContext = buildFailureContextCardOptions({
+      failureClass: null, hasFailedRun: true, failureContext: reason, resumeEligible: false,
+    });
+    expect(viaFailureContext.structuredOptions.some((option) => option.id === "resume-this-run")).toBe(false);
+    expect(viaFailureContext.recommendedOptionId).toBe("retry-revised-input");
+  });
+
+  it("strips even an explicit resume recommendation when resume preview is ineligible", () => {
+    const ctx = contextualizeEscalationFailure({ reason: "generate-image HTTP 503 Service Unavailable" })!;
+    const explicit = decisionOptions().map((option) => option.id === "resume-this-run"
+      ? { ...option, recommended: true, recommendationReason: "producer selected resume" }
+      : option);
+    const gated = applyContextualRecommendation(explicit, ctx, false);
+    expect(gated.find((option) => option.id === "resume-this-run")).not.toMatchObject({ recommended: true });
+    expect(gated.filter((option) => option.recommended === true).map((option) => option.id)).toEqual(["retry-revised-input"]);
+  });
+
+  it("preserves legacy resume recommendation behavior when resumeEligible is true or undefined", () => {
+    const reason = "generate-image HTTP 503 Service Unavailable";
+    const ctx = contextualizeEscalationFailure({ reason })!;
+    const legacy = applyContextualRecommendation(decisionOptions(), ctx);
+    expect(applyContextualRecommendation(decisionOptions(), ctx, true)).toEqual(legacy);
+    expect(applyContextualRecommendation(decisionOptions(), ctx, undefined)).toEqual(legacy);
+    expect(legacy.find((option) => option.id === "resume-this-run")).toMatchObject({ recommended: true });
+
+    const legacyFallback = buildContextualFallbackOptions({ failureContext: reason, hasFailedRun: true });
+    for (const resumeEligible of [true, undefined] as const) {
+      const fallback = buildContextualFallbackOptions({ failureContext: reason, hasFailedRun: true, resumeEligible });
+      expect(fallback).toEqual(legacyFallback);
+      expect(fallback?.recommendedOptionId).toBe("resume-this-run");
+      expect(fallback?.structuredOptions.some((option) => option.id === "resume-this-run" && option.recommended === true)).toBe(true);
+    }
   });
 
   it("avoids Korean numeric false positives and clips long tool names within 240-char symptom schema limit", () => {
