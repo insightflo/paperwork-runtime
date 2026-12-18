@@ -21,8 +21,10 @@ import { classifyNonRestartableFailure, MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_F
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { readMissionScheduleHorizon, shouldBlockPrematureScheduledHumanSubmission } from "./mission-schedule-horizon.js";
 import { isExactOwnerHumanReplay, lockOwnerHumanSubmission, recordOwnerHumanSubmission, type OwnerHumanSubmissionInput } from "./owner-human-request-submit.js";
-import { resumePreviewEligibleForRun } from "./resume-signals.js";
+import { deriveResumeStartStep } from "./terminal-resume-from-decision.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
+import { assembleResumePreview } from "../workflow/resume/preview.js";
+import { loadResumeSignerFromEnv } from "../workflow/resume/signer.js";
 
 export type OwnerRecoveryApiActor = {
   readonly actorType: "agent" | "user";
@@ -110,9 +112,7 @@ export async function submitMissionOwnerDecision(input: {
       }
     }
     const needsHumanAlert = ownerDecisionRequestsHuman(effectiveSubmission.decision);
-    if (needsHumanAlert && !humanAuthority) {
-      throw conflict("Owner-recovery human submission scope changed; resubmit");
-    }
+    if (needsHumanAlert && !humanAuthority) throw conflict("Owner-recovery human submission scope changed; resubmit");
     const isHumanReplay = needsHumanAlert && humanAuthority
       ? await isExactOwnerHumanReplay(humanAuthority, effectiveSubmission)
       : false;
@@ -232,13 +232,17 @@ export async function submitMissionOwnerDecision(input: {
           { code: MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED });
       }
     }
-    const workflowRunId = needsHumanAlert ? humanAuthority?.run?.id ?? null : null;
-    const resumeEligible = workflowRunId
-      ? await resumePreviewEligibleForRun(input.db, { companyId: issue.companyId, missionId: issue.missionId!, workflowRunId })
-      : undefined;
     const human = needsHumanAlert
       ? await recordOwnerHumanSubmission(humanAuthority!, effectiveSubmission)
       : null;
+    const verifiedWorkflowRunId = human?.humanInputCardSpec.workflowRunId ?? null;
+    let resumeEligible: boolean | undefined;
+    if (verifiedWorkflowRunId) try {
+      const startStepId = await deriveResumeStartStep(tx, verifiedWorkflowRunId);
+      resumeEligible = startStepId !== null && (await assembleResumePreview(tx, {
+        companyId: issue.companyId, missionId: issue.missionId!, workflowRunId: verifiedWorkflowRunId, startStepId,
+      }, loadResumeSignerFromEnv())).preview.eligible;
+    } catch { resumeEligible = false; }
     const recorded = human?.recorded ?? await recordMissionOwnerDecision({
       db: tx,
       issue: { id: issue.id, companyId: issue.companyId, missionId: issue.missionId! },
@@ -274,9 +278,7 @@ export async function submitMissionOwnerDecision(input: {
       "owner human card accepted with quality warnings",
     );
   }
-  if (human?.humanInserted && human.humanPayload) {
-    publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
-  }
+  if (human?.humanInserted && human.humanPayload) publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
   if (
     submission.decision === "recover_artifact"
     && submission.recoveryTarget?.kind !== "tool_step"

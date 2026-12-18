@@ -127,7 +127,7 @@ describe("CARD-1a deterministic escalation card contextualization & moi2 hash co
     const ctx = contextualizeEscalationFailure({ reason });
     expect(ctx).toBeTruthy();
     const gated = applyContextualRecommendation(decisionOptions(), ctx!, false);
-    expect(gated.find((option) => option.id === "resume-this-run")).not.toMatchObject({ recommended: true });
+    expect(gated.some((option) => option.id === "resume-this-run")).toBe(false);
     expect(gated.filter((option) => option.recommended === true).map((option) => option.id)).toEqual(["retry-revised-input"]);
 
     const fallback = buildContextualFallbackOptions({ failureContext: reason, hasFailedRun: true, resumeEligible: false });
@@ -142,14 +142,30 @@ describe("CARD-1a deterministic escalation card contextualization & moi2 hash co
     expect(viaFailureContext.recommendedOptionId).toBe("retry-revised-input");
   });
 
-  it("strips even an explicit resume recommendation when resume preview is ineligible", () => {
+  it("removes even an explicit static resume recommendation when resume preview is ineligible", () => {
     const ctx = contextualizeEscalationFailure({ reason: "generate-image HTTP 503 Service Unavailable" })!;
     const explicit = decisionOptions().map((option) => option.id === "resume-this-run"
       ? { ...option, recommended: true, recommendationReason: "producer selected resume" }
       : option);
     const gated = applyContextualRecommendation(explicit, ctx, false);
-    expect(gated.find((option) => option.id === "resume-this-run")).not.toMatchObject({ recommended: true });
+    expect(gated.some((option) => option.id === "resume-this-run")).toBe(false);
     expect(gated.filter((option) => option.recommended === true).map((option) => option.id)).toEqual(["retry-revised-input"]);
+  });
+
+  it("removes prebuilt static resume options from mission owner cards when ineligible", () => {
+    const card = buildMissionOwnerHumanInputDecisionCard(baseSpec({
+      reason: "운영자 확인이 필요합니다",
+      nextAction: "방향을 선택해 주세요",
+      resumeEligible: false,
+      structuredOptions: [
+        { id: "resume-this-run", action: "resume_run", label: "실패 단계 재개", outcomeSummary: "실패 단계부터 다시 실행합니다.", recommended: true, recommendationReason: "producer selected resume" },
+        { id: "retry-revised-input", action: "revise_input_retry", label: "입력 수정 후 재시도", outcomeSummary: "수정된 입력으로 재시도합니다." },
+        { id: "replan-mission", action: "replan_mission", label: "재계획", outcomeSummary: "계획을 다시 수립합니다." },
+      ],
+    }));
+    expect(card.definition.options.map((option) => option.id)).toEqual(["retry-revised-input", "replan-mission"]);
+    expect(card.definition.options.some((option) => option.id === "resume-this-run")).toBe(false);
+    expect(card.definition.options.some((option) => option.recommended === true)).toBe(false);
   });
 
   it("preserves legacy resume recommendation behavior when resumeEligible is true or undefined", () => {

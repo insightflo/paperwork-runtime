@@ -142,11 +142,16 @@ export function applyContextualRecommendation(
   ctx: EscalationCardContext | null,
   resumeEligible?: boolean,
 ): OperatorDecisionOption[] {
+  const admitted = resumeEligible === false
+    && options.some((option) => option.id === "resume-this-run")
+    && options.some((option) => option.id !== "resume-this-run")
+    ? options.filter((option) => option.id !== "resume-this-run")
+    : [...options];
   const gated = resumeEligible === false
-    ? options.map((option) => option.id === "resume-this-run"
+    ? admitted.map((option) => option.id === "resume-this-run"
       ? { ...option, recommended: undefined, recommendationReason: undefined }
       : option)
-    : [...options];
+    : admitted;
   if (gated.some((o) => o.recommended === true)) return gated;
   if (!ctx) return gated;
   const preferredOptionIds = resumeEligible === false
