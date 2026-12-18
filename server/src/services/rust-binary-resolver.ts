@@ -10,8 +10,8 @@ const RESOLVED_RUST_BINARY_CACHE = new Map<string, string>();
  * Resolves a Rust SSOT engine binary path.
  * Priority:
  *   1. Explicit env override (must be an absolute path without NUL; relative/invalid throws)
- *   2. Prebuilt hardened multicall binary: .paperwork-core/bin/<binaryName>
- *   3. Workspace staged release binary:    crates/<crateDir>/target/release/<binaryName>
+ *   2. Workspace staged release binary:    crates/<crateDir>/target/release/<binaryName>
+ *   3. Prebuilt hardened multicall binary: .paperwork-core/bin/<binaryName>
  *   4. Workspace unified release binary:   target/release/<binaryName>
  *   5. Workspace unified debug binary:     target/debug/<binaryName>
  */
@@ -57,8 +57,8 @@ export function resolveRustBinary(
       ? [`paperwork-${binaryName.slice("paperclip-".length)}`, binaryName]
       : [binaryName];
   const baseDirs = [
-    path.join(REPO_ROOT, ".paperwork-core", "bin"),
     path.join(REPO_ROOT, "crates", crateDir, "target", "release"),
+    path.join(REPO_ROOT, ".paperwork-core", "bin"),
     path.join(REPO_ROOT, "target", "release"),
     path.join(REPO_ROOT, "target", "debug"),
   ];
