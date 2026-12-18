@@ -7,9 +7,9 @@ const pages = ["Costs", "Projects", "CompanySkills"] as const;
 type Opening = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
 
 function inspect(page: typeof pages[number]) {
-  const source = ts.createSourceFile(`${page}.tsx`, readFileSync(
-    new URL(`../${page}.tsx`, import.meta.url), "utf8",
-  ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const files = page === "CompanySkills"
+    ? [`../${page}.tsx`, "../company-skills/SkillFileBrowser.tsx", "../company-skills/skillTreeModel.tsx"]
+    : [`../${page}.tsx`];
   const openings: Opening[] = [];
   const elements: ts.JsxElement[] = [];
   function visit(node: ts.Node) {
@@ -17,7 +17,12 @@ function inspect(page: typeof pages[number]) {
     if (ts.isJsxElement(node)) elements.push(node);
     ts.forEachChild(node, visit);
   }
-  visit(source);
+  for (const file of files) {
+    const source = ts.createSourceFile(file, readFileSync(
+      new URL(file, import.meta.url), "utf8",
+    ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    visit(source);
+  }
   return { openings, elements };
 }
 
