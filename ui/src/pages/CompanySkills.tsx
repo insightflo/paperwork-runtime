@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState, type SVGProps } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CompanySkillCreateRequest, CompanySkillDetail, CompanySkillFileDetail, CompanySkillFileInventoryEntry,
-  CompanySkillListItem, CompanySkillProjectScanResult, CompanySkillSourceBadge, CompanySkillUpdateStatus,
+  CompanySkillCreateRequest, CompanySkillDetail, CompanySkillFileDetail, CompanySkillUpdateStatus,
 } from "@paperwork/shared";
 import { companySkillsApi } from "../api/companySkills";
 import { useCompany } from "../context/CompanyContext";
@@ -16,6 +15,18 @@ import { MarkdownBody } from "../components/MarkdownBody";
 import { MarkdownEditor } from "../components/MarkdownEditor";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { ToolAdminPanel } from "./company-skills/ToolAdminPanel";
+import { SkillList } from "./company-skills/SkillFileBrowser";
+import {
+  formatProjectScanSummary,
+  mergeFrontmatter,
+  parentDirectoryPaths,
+  parseSkillRoute,
+  shortRef,
+  skillRoute,
+  sourceMeta,
+  splitFrontmatter,
+  stripFrontmatter,
+} from "./company-skills/skillTreeModel";
 import {
   Dialog,
   DialogContent,
@@ -24,25 +35,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Boxes,
-  ChevronDown,
-  ChevronRight,
   Code2,
   Eye,
-  FileCode2,
-  FileText,
-  Folder,
-  FolderOpen,
-  Github,
-  Link2,
   ExternalLink,
-  FileCheck2,
   Pencil,
   Plus,
   RefreshCw,
@@ -59,192 +60,6 @@ const LABEL = "text-[11px] font-semibold uppercase tracking-wider text-slate-500
 const CTA = "bg-cyan-700 text-white hover:bg-cyan-800 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400";
 const TAB_CLASS =
   "h-7 cursor-pointer rounded-md px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/35 dark:focus-visible:ring-cyan-400/30 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-[inset_0_-2px_0_var(--pw-cobalt),0_1px_2px_rgba(15,23,42,0.08)] dark:aria-pressed:bg-muted dark:aria-pressed:text-foreground dark:aria-pressed:shadow-[inset_0_-2px_0_var(--pw-cobalt),inset_0_1px_0_rgba(255,255,255,0.08)] text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground";
-
-type SkillTreeNode = {
-  name: string;
-  path: string | null;
-  kind: "dir" | "file";
-  fileKind?: CompanySkillFileInventoryEntry["kind"];
-  children: SkillTreeNode[];
-};
-
-const SKILL_TREE_BASE_INDENT = 16;
-const SKILL_TREE_STEP_INDENT = 24;
-const SKILL_TREE_ROW_HEIGHT_CLASS = "min-h-9";
-
-function VercelMark(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
-      <path d="M12 4 21 19H3z" />
-    </svg>
-  );
-}
-
-function stripFrontmatter(markdown: string) {
-  const normalized = markdown.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) return normalized.trim();
-  const closing = normalized.indexOf("\n---\n", 4);
-  if (closing < 0) return normalized.trim();
-  return normalized.slice(closing + 5).trim();
-}
-
-function splitFrontmatter(markdown: string): { frontmatter: string | null; body: string } {
-  const normalized = markdown.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
-    return { frontmatter: null, body: normalized };
-  }
-  const closing = normalized.indexOf("\n---\n", 4);
-  if (closing < 0) {
-    return { frontmatter: null, body: normalized };
-  }
-  return {
-    frontmatter: normalized.slice(4, closing).trim(),
-    body: normalized.slice(closing + 5).trimStart(),
-  };
-}
-
-function mergeFrontmatter(markdown: string, body: string) {
-  const parsed = splitFrontmatter(markdown);
-  if (!parsed.frontmatter) return body;
-  return ["---", parsed.frontmatter, "---", "", body].join("\n");
-}
-
-function buildTree(entries: CompanySkillFileInventoryEntry[]) {
-  const root: SkillTreeNode = { name: "", path: null, kind: "dir", children: [] };
-
-  for (const entry of entries) {
-    const segments = entry.path.split("/").filter(Boolean);
-    let current = root;
-    let currentPath = "";
-    for (const [index, segment] of segments.entries()) {
-      currentPath = currentPath ? `${currentPath}/${segment}` : segment;
-      const isLeaf = index === segments.length - 1;
-      let next = current.children.find((child) => child.name === segment);
-      if (!next) {
-        next = {
-          name: segment,
-          path: isLeaf ? entry.path : currentPath,
-          kind: isLeaf ? "file" : "dir",
-          fileKind: isLeaf ? entry.kind : undefined,
-          children: [],
-        };
-        current.children.push(next);
-      }
-      current = next;
-    }
-  }
-
-  function sortNode(node: SkillTreeNode) {
-    node.children.sort((left, right) => {
-      if (left.kind !== right.kind) return left.kind === "dir" ? -1 : 1;
-      if (left.name === "SKILL.md") return -1;
-      if (right.name === "SKILL.md") return 1;
-      return left.name.localeCompare(right.name);
-    });
-    node.children.forEach(sortNode);
-  }
-
-  sortNode(root);
-  return root.children;
-}
-
-function sourceMeta(sourceBadge: CompanySkillSourceBadge, sourceLabel: string | null) {
-  const normalizedLabel = sourceLabel?.toLowerCase() ?? "";
-  const isSkillsShManaged =
-    normalizedLabel.includes("skills.sh") || normalizedLabel.includes("vercel-labs/skills");
-
-  switch (sourceBadge) {
-    case "skills_sh":
-      return { icon: VercelMark, label: sourceLabel ?? "skills.sh", managedLabel: "skills.sh managed" };
-    case "github":
-      return isSkillsShManaged
-        ? { icon: VercelMark, label: sourceLabel ?? "skills.sh", managedLabel: "skills.sh managed" }
-        : { icon: Github, label: sourceLabel ?? "GitHub", managedLabel: "GitHub managed" };
-    case "url":
-      return { icon: Link2, label: sourceLabel ?? "URL", managedLabel: "URL managed" };
-    case "local":
-      return { icon: Folder, label: sourceLabel ?? "Folder", managedLabel: "Folder managed" };
-    case "paperclip":
-      return { icon: FileCheck2, label: sourceLabel ?? "Paperwork", managedLabel: "Paperwork managed" };
-    default:
-      return { icon: Boxes, label: sourceLabel ?? "Catalog", managedLabel: "Catalog managed" };
-  }
-}
-
-function shortRef(ref: string | null | undefined) {
-  if (!ref) return null;
-  return ref.slice(0, 7);
-}
-
-function formatProjectScanSummary(result: CompanySkillProjectScanResult) {
-  const parts = [
-    `${result.discovered} found`,
-    `${result.imported.length} imported`,
-    `${result.updated.length} updated`,
-  ];
-  if (result.conflicts.length > 0) parts.push(`${result.conflicts.length} conflicts`);
-  if (result.skipped.length > 0) parts.push(`${result.skipped.length} skipped`);
-  return `${parts.join(", ")} across ${result.scannedWorkspaces} workspace${result.scannedWorkspaces === 1 ? "" : "s"}.`;
-}
-
-function fileIcon(kind: CompanySkillFileInventoryEntry["kind"]) {
-  if (kind === "script" || kind === "reference") return FileCode2;
-  return FileText;
-}
-
-function encodeSkillFilePath(filePath: string) {
-  return filePath.split("/").map((segment) => encodeURIComponent(segment)).join("/");
-}
-
-function decodeSkillFilePath(filePath: string | undefined) {
-  if (!filePath) return "SKILL.md";
-  return filePath
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment);
-      } catch {
-        return segment;
-      }
-    })
-    .join("/");
-}
-
-function parseSkillRoute(routePath: string | undefined) {
-  const segments = (routePath ?? "").split("/").filter(Boolean);
-  if (segments.length === 0) {
-    return { skillId: null, filePath: "SKILL.md" };
-  }
-
-  const [rawSkillId, rawMode, ...rest] = segments;
-  const skillId = rawSkillId ? decodeURIComponent(rawSkillId) : null;
-  if (!skillId) {
-    return { skillId: null, filePath: "SKILL.md" };
-  }
-
-  if (rawMode === "files") {
-    return {
-      skillId,
-      filePath: decodeSkillFilePath(rest.join("/")),
-    };
-  }
-
-  return { skillId, filePath: "SKILL.md" };
-}
-
-function skillRoute(skillId: string, filePath?: string | null) {
-  return filePath ? `/skills/${skillId}/files/${encodeSkillFilePath(filePath)}` : `/skills/${skillId}`;
-}
-
-function parentDirectoryPaths(filePath: string) {
-  const segments = filePath.split("/").filter(Boolean);
-  const parents: string[] = [];
-  for (let index = 0; index < segments.length - 1; index += 1) {
-    parents.push(segments.slice(0, index + 1).join("/"));
-  }
-  return parents;
-}
 
 function NewSkillForm({
   onCreate,
@@ -307,201 +122,6 @@ function NewSkillForm({
           </Button>
         </div>
       </div>
-    </div>
-  );
-}
-
-function SkillTree({
-  nodes,
-  skillId,
-  selectedPath,
-  expandedDirs,
-  onToggleDir,
-  onSelectPath,
-  depth = 0,
-}: {
-  nodes: SkillTreeNode[];
-  skillId: string;
-  selectedPath: string;
-  expandedDirs: Set<string>;
-  onToggleDir: (path: string) => void;
-  onSelectPath: (path: string) => void;
-  depth?: number;
-}) {
-  return (
-    <div>
-      {nodes.map((node) => {
-        const expanded = node.kind === "dir" && node.path ? expandedDirs.has(node.path) : false;
-        if (node.kind === "dir") {
-          return (
-            <div key={node.path ?? node.name}>
-              <div
-                className={cn(
-                  "group grid w-full grid-cols-[minmax(0,1fr)_2.25rem] items-center gap-x-1 pr-3 text-left text-sm text-muted-foreground hover:bg-accent/30 hover:text-foreground",
-                  SKILL_TREE_ROW_HEIGHT_CLASS,
-                )}
-              >
-                <button
-                  type="button" aria-expanded={expanded}
-                  className="flex min-w-0 items-center gap-2 py-1 text-left"
-                  style={{ paddingLeft: `${SKILL_TREE_BASE_INDENT + depth * SKILL_TREE_STEP_INDENT}px` }}
-                  onClick={() => node.path && onToggleDir(node.path)}
-                >
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                    {expanded ? <FolderOpen className="h-3.5 w-3.5" /> : <Folder className="h-3.5 w-3.5" />}
-                  </span>
-                  <span className="truncate">{node.name}</span>
-                </button>
-                <button
-                  type="button" aria-label={expanded ? `Collapse ${node.name}` : `Expand ${node.name}`} aria-expanded={expanded}
-                  className="flex h-9 w-9 items-center justify-center self-center rounded-sm text-muted-foreground opacity-70 transition-[background-color,color,opacity] hover:bg-accent hover:text-foreground group-hover:opacity-100"
-                  onClick={() => node.path && onToggleDir(node.path)}
-                >
-                  {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                </button>
-              </div>
-              {expanded && (
-                <SkillTree
-                  nodes={node.children}
-                  skillId={skillId}
-                  selectedPath={selectedPath}
-                  expandedDirs={expandedDirs}
-                  onToggleDir={onToggleDir}
-                  onSelectPath={onSelectPath}
-                  depth={depth + 1}
-                />
-              )}
-            </div>
-          );
-        }
-
-        const FileIcon = fileIcon(node.fileKind ?? "other");
-        return (
-          <Link
-            key={node.path ?? node.name}
-            className={cn(
-              "flex w-full items-center gap-2 pr-3 text-left text-sm text-muted-foreground hover:bg-accent/30 hover:text-foreground",
-              SKILL_TREE_ROW_HEIGHT_CLASS,
-              node.path === selectedPath && "bg-slate-50 text-foreground shadow-[inset_2px_0_0_var(--pw-cobalt)] dark:bg-muted dark:shadow-[inset_2px_0_0_var(--pw-cobalt)]",
-            )}
-            style={{ paddingInlineStart: `${SKILL_TREE_BASE_INDENT + depth * SKILL_TREE_STEP_INDENT}px` }}
-            to={skillRoute(skillId, node.path)}
-            onClick={() => node.path && onSelectPath(node.path)}
-          >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-              <FileIcon className="h-3.5 w-3.5" />
-            </span>
-            <span className="truncate">{node.name}</span>
-          </Link>
-        );
-      })}
-    </div>
-  );
-}
-
-function SkillList({
-  skills,
-  selectedSkillId,
-  skillFilter,
-  expandedSkillId,
-  expandedDirs,
-  selectedPaths,
-  onToggleSkill,
-  onToggleDir,
-  onSelectSkill,
-  onSelectPath,
-}: {
-  skills: CompanySkillListItem[];
-  selectedSkillId: string | null;
-  skillFilter: string;
-  expandedSkillId: string | null;
-  expandedDirs: Record<string, Set<string>>;
-  selectedPaths: Record<string, string>;
-  onToggleSkill: (skillId: string) => void;
-  onToggleDir: (skillId: string, path: string) => void;
-  onSelectSkill: (skillId: string) => void;
-  onSelectPath: (skillId: string, path: string) => void;
-}) {
-  const filteredSkills = skills.filter((skill) => {
-    const haystack = `${skill.name} ${skill.key} ${skill.slug} ${skill.sourceLabel ?? ""}`.toLowerCase();
-    return haystack.includes(skillFilter.toLowerCase());
-  });
-
-  if (filteredSkills.length === 0) {
-    return (
-      <div className="px-4 py-6 text-sm text-muted-foreground">
-        No skills match this filter.
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-2 px-3 py-3">
-      {filteredSkills.map((skill) => {
-        const expanded = expandedSkillId === skill.id;
-        const tree = buildTree(skill.fileInventory);
-        const source = sourceMeta(skill.sourceBadge, skill.sourceLabel);
-        const SourceIcon = source.icon;
-
-        return (
-          <div key={skill.id} className={`overflow-hidden ${CARD}`}>
-            <div
-              className={cn(
-                "group grid grid-cols-[minmax(0,1fr)_2.25rem] items-center gap-x-1 px-3 py-1.5 hover:bg-accent/30",
-                skill.id === selectedSkillId && "bg-slate-50 text-foreground shadow-[inset_2px_0_0_var(--pw-cobalt)] dark:bg-muted dark:shadow-[inset_2px_0_0_var(--pw-cobalt)]",
-              )}
-            >
-              <Link
-                to={skillRoute(skill.id)}
-                className="flex min-w-0 items-center self-stretch pr-2 text-left no-underline"
-                onClick={() => onSelectSkill(skill.id)}
-              >
-                <span className="flex min-w-0 items-center gap-2 self-center">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground opacity-75 transition-opacity group-hover:opacity-100">
-                        <SourceIcon className="h-3.5 w-3.5" />
-                        <span className="sr-only">{source.managedLabel}</span>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">{source.managedLabel}</TooltipContent>
-                  </Tooltip>
-                  <span className="min-w-0 overflow-hidden text-[13px] font-medium leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]">
-                    {skill.name}
-                  </span>
-                </span>
-              </Link>
-              <button
-                type="button"
-                className="flex h-9 w-9 shrink-0 items-center justify-center self-center rounded-sm text-muted-foreground opacity-80 transition-[background-color,color,opacity] hover:bg-accent hover:text-foreground group-hover:opacity-100"
-                onClick={() => onToggleSkill(skill.id)}
-                aria-label={expanded ? `Collapse ${skill.name}` : `Expand ${skill.name}`} aria-expanded={expanded}
-              >
-                {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-            <div
-              aria-hidden={!expanded} inert={!expanded}
-              className={cn(
-                "grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]",
-                expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-              )}
-            >
-              <div className="min-h-0 overflow-hidden">
-                <SkillTree
-                  nodes={tree}
-                  skillId={skill.id}
-                  selectedPath={selectedPaths[skill.id] ?? "SKILL.md"}
-                  expandedDirs={expandedDirs[skill.id] ?? new Set<string>()}
-                  onToggleDir={(path) => onToggleDir(skill.id, path)}
-                  onSelectPath={(path) => onSelectPath(skill.id, path)}
-                  depth={1}
-                />
-              </div>
-            </div>
-          </div>
-        );
-      })}
     </div>
   );
 }

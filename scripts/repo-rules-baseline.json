@@ -229,7 +229,7 @@
     "ui/src/pages/company-skills/ToolDefinitionEditor.tsx": 2,
     "ui/src/pages/CompanyInstructions.tsx": 7,
     "ui/src/pages/CompanySettings.tsx": 5,
-    "ui/src/pages/CompanySkills.tsx": 3,
+    "ui/src/pages/CompanySkills.tsx": 2,
     "ui/src/pages/Costs.tsx": 9,
     "ui/src/pages/Dashboard.tsx": 4,
     "ui/src/pages/EnterpriseBots.tsx": 3,
