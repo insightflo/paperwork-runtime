@@ -9,7 +9,8 @@ import { validateAndHashOperatorDecisionCreate } from "../operator-decision-resu
 import { stripOperatorDecisionServerContext } from "../operator-decision-server-context.js";
 import { MISSION_OWNER_DECISION_EVENT_TYPE, MISSION_OWNER_DECISION_SOURCE, MISSION_OWNER_RECOVERY_LAYER, normalizeSubmission } from "./mission-owner-decision-contract.js";
 import { assertOwnerHumanOriginalDecision, readOwnerToolIdentity } from "./owner-human-request-authority.js";
-import { buildMissionOwnerHumanInputDecisionCard, findPendingMissionHumanCard, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./mission-owner-human-input-card.js";
+import { buildMissionOwnerHumanInputDecisionCard, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./mission-owner-human-input-card.js";
+import { isBoundOwnerHumanCardCancelledWithoutPending } from "./owner-human-request-card.js";
 import { buildLegacyMissionOwnerHumanInputDecisionCardVariants } from "./mission-owner-human-input-card-precompact.js";
 import { readOwnerHumanCurrentForScope, type OwnerHumanCurrentRecord } from "./owner-human-request-state.js";
 import { OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanLifetimeKey, ownerHumanLifetimeSchema, sameOwnerHumanValue, type OwnerHumanScope, type OwnerHumanTx } from "./owner-human-request-contract.js";
@@ -17,9 +18,7 @@ import { buildHistoricalDefaultOwnerHumanInputVariant } from "./mission-owner-hu
 import type { OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";
 import { ownerRecoveryRunMatches, ownerRecoveryStepMatches } from "./owner-recovery-submission-guards.js";
 type ToolTarget = Extract<OwnerRecoveryTarget, { kind: "tool_step" }>;
-export type ExactRecoveryScope =
-  | { kind: "source_issue"; issueId: string }
-  | ({ kind: "tool_step" } & ToolTarget);
+export type ExactRecoveryScope = { kind: "source_issue"; issueId: string } | ({ kind: "tool_step" } & ToolTarget);
 export type OwnerRetryHumanWaitContext = {
   companyId: string;
   missionId: string;
@@ -256,15 +255,6 @@ async function currentToolTarget(tx: OwnerHumanTx, context: OwnerRetryHumanWaitC
     eq(workflowStepRuns.workflowRunId, target.workflowRunId)));
   return Boolean(run && step && ownerRecoveryRunMatches(run, target) && ownerRecoveryStepMatches(step, target));
 }
-async function cancelledBoundCardWithoutPending(tx: OwnerHumanTx, current: OwnerHumanCurrentRecord,
-  context: OwnerRetryHumanWaitContext) {
-  const requestKey = current.lifetime.identityMode === "legacy_exact"
-    ? `moi1:${current.lifetime.decisionEventId}` : `moi2:${current.lifetime.lifetimeId}`;
-  const [card] = await tx.select({ status: operatorDecisions.status }).from(operatorDecisions).where(and(
-    eq(operatorDecisions.companyId, context.companyId), eq(operatorDecisions.requestKey, requestKey))).limit(1);
-  return card?.status === "cancelled"
-    && !(await findPendingMissionHumanCard(tx, context.companyId, context.missionId));
-}
 /** SELECT-only. Caller holds the company-scoped mission row lock before invoking this reader. */
 export async function readExactOwnerRetryHumanWait(
   tx: OwnerHumanTx,
@@ -301,9 +291,7 @@ export async function readExactOwnerRetryHumanWait(
         if (current?.pointer.recoveryNeeded) {
           const later = await exactLaterRetry(tx, current, target, context);
           if (later === "unresolved") return unresolved("owner_retry_event_unresolved", checkedScopes);
-          if (!later && !await cancelledBoundCardWithoutPending(tx, current, context)) {
-            bindingIds.add(current.lifetime.lifetimeId);
-          }
+          if (!later && !await isBoundOwnerHumanCardCancelledWithoutPending(tx, current, context)) bindingIds.add(current.lifetime.lifetimeId);
         }
       } else {
         const scope: OwnerHumanScope = { companyId: context.companyId, missionId: context.missionId,
@@ -316,9 +304,7 @@ export async function readExactOwnerRetryHumanWait(
             || identity.sourceIssueId !== current.lifetime.sourceIssueId) return unresolved("owner_tool_binding_unresolved", checkedScopes);
           const requested = current.lifetime.submission.recoveryTarget;
           if (!requested || requested.kind !== "tool_step") return unresolved("owner_tool_target_unresolved", checkedScopes);
-          if (sameToolTarget(requested, target) && !await cancelledBoundCardWithoutPending(tx, current, context)) {
-            bindingIds.add(current.lifetime.lifetimeId);
-          }
+          if (sameToolTarget(requested, target) && !await isBoundOwnerHumanCardCancelledWithoutPending(tx, current, context)) bindingIds.add(current.lifetime.lifetimeId);
         }
       }
       const legacy = await legacyWaitForScope(tx, target, context);
