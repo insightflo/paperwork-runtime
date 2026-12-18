@@ -139,13 +139,28 @@ export function contextualizeEscalationFailure(input: {
 /** Promote the highest-priority non-restart admitted option if no option is already recommended. */
 export function applyContextualRecommendation(
   options: ReadonlyArray<OperatorDecisionOption>,
-  ctx: EscalationCardContext,
+  ctx: EscalationCardContext | null,
+  resumeEligible?: boolean,
 ): OperatorDecisionOption[] {
-  if (options.some((o) => o.recommended === true)) return [...options];
-  const pickId = ctx.preferredOptionIds.find((id) => id !== WORKFLOW_RESTART_FROM_START_OPTION_ID && options.some((o) => o.id === id));
-  if (!pickId) return [...options];
+  const admitted = resumeEligible === false
+    && options.some((option) => option.id === "resume-this-run")
+    && options.some((option) => option.id !== "resume-this-run")
+    ? options.filter((option) => option.id !== "resume-this-run")
+    : [...options];
+  const gated = resumeEligible === false
+    ? admitted.map((option) => option.id === "resume-this-run"
+      ? { ...option, recommended: undefined, recommendationReason: undefined }
+      : option)
+    : admitted;
+  if (gated.some((o) => o.recommended === true)) return gated;
+  if (!ctx) return gated;
+  const preferredOptionIds = resumeEligible === false
+    ? ctx.preferredOptionIds.filter((id) => id !== "resume-this-run")
+    : ctx.preferredOptionIds;
+  const pickId = preferredOptionIds.find((id) => id !== WORKFLOW_RESTART_FROM_START_OPTION_ID && gated.some((o) => o.id === id));
+  if (!pickId) return gated;
   const reason = clipText(ctx.recommendationReason, 900);
-  return options.map((option) => option.id === pickId
+  return gated.map((option) => option.id === pickId
     ? { ...option, recommended: true, recommendationReason: reason }
     : option);
 }
@@ -154,16 +169,18 @@ export function applyContextualRecommendation(
 export function buildContextualFallbackOptions(input: {
   failureContext?: string | null;
   hasFailedRun: boolean;
+  resumeEligible?: boolean;
 }): FailureContextCardOptionsResult | null {
   const ctx = contextualizeEscalationFailure({ reason: input.failureContext });
   if (!ctx) return null;
-  const availableIds = new Set(input.hasFailedRun
+  const includeResume = input.hasFailedRun && input.resumeEligible !== false;
+  const availableIds = new Set(includeResume
     ? ["resume-this-run", "retry-revised-input", "replan-mission", "cancel-mission"]
     : ["retry-revised-input", "replan-mission", "cancel-mission"]);
   const preferredId = ctx.preferredOptionIds.find((id) => id !== WORKFLOW_RESTART_FROM_START_OPTION_ID && availableIds.has(id))
     ?? "retry-revised-input";
   const options: RecoveryCardStructuredOption[] = [
-    ...(input.hasFailedRun ? [{
+    ...(includeResume ? [{
       id: "resume-this-run",
       action: "resume_run" as const,
       label: "실패 단계부터 재개",

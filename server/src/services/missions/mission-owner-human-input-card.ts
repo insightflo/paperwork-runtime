@@ -73,6 +73,7 @@ export type MissionOwnerHumanInputCardSpec = {
   readonly sourceIssueId?: string | null;
   /** [D5] 실제 workflowRuns 행 존재가 호출부에서 확인된 id 만. heartbeatRuns.id 는 절대 아니다. */
   readonly workflowRunId?: string | null;
+  readonly resumeEligible?: boolean;
   /** [D3] payload 구조화 options(선택적 — 없으면 기본 approve/hold/reject). */
   readonly structuredOptions?: unknown;
   /** [요청자 추천] 카드 선택지 중 추천할 옵션 id(선택). 대응 옵션이 없으면 무시된다(fail-open). */
@@ -87,10 +88,7 @@ export type MissionOwnerHumanInputCardSpec = {
 };
 
 const clip = (value: string, max: number) => value.length > max ? value.slice(0, max) : value;
-const present = (value: string | null | undefined) => {
-  const trimmed = typeof value === "string" ? value.trim() : "";
-  return trimmed ? trimmed : undefined;
-};
+const present = (value: string | null | undefined) => value?.trim() || undefined;
 
 // Symptoms stay complete Korean sentences; foreign/mid-token clipped lines fall back to pointer.
 export const SYMPTOM_EVIDENCE_POINTER = "요청 원문(영어 포함)은 아래 '상세 근거'의 이슈 링크 본문에서 확인해 주세요.";
@@ -271,7 +269,9 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
       }
       : { ...option, recommended: undefined, recommendationReason: undefined })
     : definition.options;
-  const options = escalationCtx ? applyContextualRecommendation(baseOptions, escalationCtx) : baseOptions;
+  const options = escalationCtx || input.resumeEligible === false
+    ? applyContextualRecommendation(baseOptions, escalationCtx, input.resumeEligible)
+    : baseOptions;
   const recommendedDefinition = { ...definition, options };
   const rawSymptom = formatSymptom(present(input.reason)) ?? formatSymptom(present(input.nextAction));
   const symptom = escalationCtx && (!rawSymptom || rawSymptom.includes(SYMPTOM_EVIDENCE_POINTER))

@@ -147,7 +147,7 @@ const NON_RESTARTABLE_PRESETS: Record<NonRestartableFailureClass, FailurePreset>
   },
 };
 
-export function buildFailureContextCardOptions(input: { failureClass: NonRestartableFailureClass | null; hasFailedRun: boolean; failureContext?: string | null }): FailureContextCardOptionsResult {
+export function buildFailureContextCardOptions(input: { failureClass: NonRestartableFailureClass | null; hasFailedRun: boolean; failureContext?: string | null; resumeEligible?: boolean }): FailureContextCardOptionsResult {
   if (input.failureClass) {
     const preset = NON_RESTARTABLE_PRESETS[input.failureClass];
     return {
@@ -161,7 +161,11 @@ export function buildFailureContextCardOptions(input: { failureClass: NonRestart
       reasonLine2: preset.reasonLine2,
     };
   }
-  const contextual = input.failureContext ? buildContextualFallbackOptions(input) : null;
+  const contextual = input.failureContext ? buildContextualFallbackOptions({
+    failureContext: input.failureContext,
+    hasFailedRun: input.hasFailedRun,
+    resumeEligible: input.resumeEligible,
+  }) : null;
   if (contextual) return contextual;
   const deadTargetCopy = DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option }));
   if (!input.hasFailedRun) {
