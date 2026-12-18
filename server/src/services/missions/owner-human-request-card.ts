@@ -9,7 +9,7 @@ import { conflict } from "../../errors.js";
 import type { OperatorDecisionActor } from "../operator-decision-create.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
 import { stripOperatorDecisionServerContext } from "../operator-decision-server-context.js";
-import { buildMissionOwnerHumanInputDecisionCard, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./mission-owner-human-input-card.js";
+import { buildMissionOwnerHumanInputDecisionCard, findPendingMissionHumanCard, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./mission-owner-human-input-card.js";
 import { buildLegacyMissionOwnerHumanInputDecisionCardVariants } from "./mission-owner-human-input-card-precompact.js";
 import { buildHistoricalDefaultOwnerHumanInputVariant } from "./mission-owner-human-default-definition.js";
 import { lockOwnerHumanRequestAuthority, type OwnerHumanAuthority } from "./owner-human-request-authority.js";
@@ -182,6 +182,7 @@ export async function lockOwnerHumanCurrentCard(auth: OwnerHumanAuthority,
   const selected = storedInput ?? expected;
   if (card && !sameOwnerHumanValue(input, expected) && !sameOwnerHumanValue(input, selected)) return fail();
   if (card) assertCard(card, selected, lifetime.authorAgentId);
+  if (card?.status === "cancelled") throw conflict("owner_human_request_card_cancelled");
   return { current, input: selected, card: card ?? null };
 }
 
@@ -202,4 +203,17 @@ export async function connectOwnerHumanRequestCard(tx: OwnerHumanTx, guard: Guar
     payload: { schemaVersion: 1, kind: linkKind, lifetimeId: lifetime.lifetimeId,
       decisionEventId: lifetime.decisionEventId, operatorDecisionId: cardId },
   });
+}
+
+export async function isBoundOwnerHumanCardCancelledWithoutPending(
+  tx: OwnerHumanTx,
+  current: OwnerHumanCurrentRecord,
+  scope: { companyId: string; missionId: string },
+) {
+  const requestKey = current.lifetime.identityMode === "legacy_exact"
+    ? `moi1:${current.lifetime.decisionEventId}` : `moi2:${current.lifetime.lifetimeId}`;
+  const [card] = await tx.select({ status: operatorDecisions.status }).from(operatorDecisions).where(and(
+    eq(operatorDecisions.companyId, scope.companyId), eq(operatorDecisions.requestKey, requestKey))).limit(1);
+  return card?.status === "cancelled"
+    && !(await findPendingMissionHumanCard(tx, scope.companyId, scope.missionId));
 }

@@ -27,6 +27,8 @@ type OperatorDecisionCreateDependencies = {
 };
 
 type GuardDb = MissionTerminalCleanupDb;
+const isCancelledOwnerHumanReplay = (decision: typeof operatorDecisions.$inferSelect) =>
+  decision.status === "cancelled" && decision.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE;
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const causeToken = (value: unknown) => {
@@ -147,6 +149,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     const existing = await executor.select().from(operatorDecisions).where(and(eq(operatorDecisions.companyId, companyId),
       eq(operatorDecisions.requestKey, requestKey))).then((rows) => rows[0] ?? null);
     if (!existing) return null;
+    if (isCancelledOwnerHumanReplay(existing)) throw conflict("owner_human_request_card_cancelled");
     if (existing.requestHash !== requestHash) throw conflictFor(existing.id, existing.status, "Operator decision request key conflict");
     return { decision: (await read.getRequired(existing.id)), replayed: true };
   }
@@ -193,7 +196,10 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
           if (replay) return { id: replay.decision.id, replayed: true };
         }
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
-        if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
+        if (ownerCard?.card) {
+          if (isCancelledOwnerHumanReplay(ownerCard.card)) throw conflict("owner_human_request_card_cancelled");
+          return { id: ownerCard.card.id, replayed: true };
+        }
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
         const missionId = validated.input.sourceContext.missionId;
         let storedSourceContext: typeof operatorDecisions.$inferInsert.sourceContext = validated.input.sourceContext;
