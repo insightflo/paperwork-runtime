@@ -13,6 +13,7 @@ import { createHeartbeatRunWorkspaceResolver } from "./heartbeat-run-workspace-r
 import { createHeartbeatRunEventWriter } from "./heartbeat-run-event-writer.js";
 import { createHeartbeatAgentStatusFinalize } from "./heartbeat-agent-status-finalize.js";
 import { createHeartbeatQueueClaim } from "./heartbeat-queue-claim.js";
+import { createHeartbeatCorrectionDelivery } from "./heartbeat-correction-delivery.js";
 import { createHeartbeatShutdownInterrupt } from "./heartbeat-shutdown-interrupt.js";
 import { createHeartbeatExecutionLockReaper } from "./heartbeat-execution-lock-reaper.js";
 import { createHeartbeatFinalizeLinkedRuns } from "./heartbeat-finalize-linked-runs.js";
@@ -261,7 +262,7 @@ import { deriveTaskKey, readNonEmptyString, resolveAdapterFallbackAttempt } from
 import { enqueueAdapterFallbackRun, enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 import { handleTurnBudgetFailureRetry } from "./heartbeat-turn-budget-retry.js";
 import { resolveOverloadFailureHandling } from "./heartbeat-overload-backoff.js";
-import { withoutWorkflowAttemptProof, readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
+import { readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import { executeHeartbeatWithRecoveryGuard, startHeartbeatWithC5ExecutionGuard } from "./heartbeat-recovery-guard.js";
 import { maybeRecordTerminalFinalization } from "./heartbeat-finalization/shadow-terminal-hook.js";
 import {
@@ -296,6 +297,7 @@ import {
   type TerminalFollowup,
 } from "./heartbeat-terminal-release-continuation.js";
 import { readTerminalContinuationSource, settleTerminalContinuationFromQaSuccessor } from "./heartbeat-terminal-successor-settlement.js";
+import { readExactTerminalQualityCompletion, safeTypedQualityHold } from "./heartbeat-terminal-quality-read.js";
 import { reapOrphanedRuns } from "./heartbeat-orphan-reaper.js";
 import { assertIssueResumeScopeIdentity, recordResumeStaleResultRejected, resolveHeartbeatResumeScopeFence } from "./workflow/resume-scope-fence.js";
 import { clearRunActivityState, recordRunActivitySignal } from "./heartbeat-stall-classifier.js";
@@ -325,9 +327,7 @@ import { isStoredOperatorDecisionWake, promoteStoredDeferredWakes } from "./hear
 import { promoteQueuedWakeupRequest, promoteDeferredWakeupRequest, insertInitialWakeupRun, type HeartbeatFollowupPromotionDeps } from "./heartbeat-followup-promotion.js";
 import { enqueueHeartbeatWakeup, type HeartbeatEnqueueWakeupDeps } from "./heartbeat-enqueue-wakeup.js";
 import { readQaCorrectionWakeRef } from "./work-products/qa-correction-producer-attempt.js";
-import { withCorrectionDeliveryRoot, type CorrectionDeliveryInput, type CorrectionDeliveryResult } from "./workflow/control-flow/qa-correction-delivery-root.js";
-import { assertDeliveryInput, requireDelivery } from "./workflow/control-flow/qa-correction-delivery-receipt.js";
-import { createReplacementRootNotifications, validateAndRegisterQaCorrectionRootDrain, withReplacementRootNotificationDb,
+import { createReplacementRootNotifications, withReplacementRootNotificationDb,
   type ReplacementRootNotifications } from "./issue-assignment-wakeup.js";
 import {
   captureQaCorrectionExecutionIdentity,
@@ -863,6 +863,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     enrichWakeContextSnapshot,
     resolveSessionBeforeForWakeup,
   };
+  const { connectCorrectionDelivery, deliverStoredQaCorrectionWake, drainC5RootNotifications } = createHeartbeatCorrectionDelivery({
+    db,
+    deferredWakeContextKey: DEFERRED_WAKE_CONTEXT_KEY,
+    followupPromotionDeps,
+    resolveSessionBeforeForWakeup,
+    getRun,
+    startNextQueuedRunForAgent,
+    resumeQueuedRuns,
+  });
   const followupQueueDeps: HeartbeatFollowupQueueDeps = {
     db,
     deferredWakeContextKey: DEFERRED_WAKE_CONTEXT_KEY,
@@ -874,94 +883,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     promoteDeferredOwner: (agent, limit) => promoteStoredDeferredWakes(db, followupPromotionDeps, agent, limit, isWorkflowStepResumeWake),
     deliverCorrection: connectCorrectionDelivery,
   };
-
-  // Stored requests carry a server proof and reserved context; neither is caller payload.
-  async function connectCorrectionDelivery(candidate: CorrectionDeliveryInput | { wakeupRequestId: string },
-    transactionProfile: "public_callback" | "recovery_skip_locked"):
-    Promise<{ kind: CorrectionDeliveryResult["kind"] | "nested_pending"; run: typeof heartbeatRuns.$inferSelect | null }> {
-    let input: CorrectionDeliveryInput;
-    if ("wakeupRequestId" in candidate) {
-      const [wake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, candidate.wakeupRequestId));
-      requireDelivery(wake, "candidate");
-      const ref = readQaCorrectionWakeRef(wake);
-      const clean = withoutWorkflowAttemptProof(wake.payload) ?? {};
-      const saved = clean[DEFERRED_WAKE_CONTEXT_KEY];
-      requireDelivery(ref && saved && typeof saved === "object" && !Array.isArray(saved), "context");
-      delete clean[DEFERRED_WAKE_CONTEXT_KEY];
-      const contextSnapshot = saved as Record<string, unknown>;
-      const deferredReason = (wake.status === "deferred_issue_execution" && wake.runId === null
-        && wake.reason === "issue_execution_deferred") || (wake.runId !== null && wake.reason === "issue_execution_promoted");
-      requireDelivery(wake.issueId && wake.missionId && wake.workflowRunId && wake.workflowStepRunId
-        && wake.workflowExecutionGeneration !== null, "scope");
-      input = { mode: wake.status === "deferred_issue_execution" ? "deferred" : "queued", ref,
-        companyId: wake.companyId, agentId: wake.agentId, issueId: wake.issueId, missionId: wake.missionId,
-        workflowRunId: wake.workflowRunId, workflowStepRunId: wake.workflowStepRunId,
-        workflowExecutionGeneration: wake.workflowExecutionGeneration, candidateWakeupRequestId: wake.id,
-        request: { idempotencyKey: wake.idempotencyKey!, source: wake.source, triggerDetail: wake.triggerDetail,
-          reason: deferredReason ? contextSnapshot.wakeReason as string | null : wake.reason,
-          requestKind: wake.requestKind, requestedByActorType: wake.requestedByActorType,
-          requestedByActorId: wake.requestedByActorId, payload: clean, contextSnapshot } };
-    } else input = candidate;
-    assertDeliveryInput(input);
-    if (is(db, PgTransaction)) {
-      await validateAndRegisterQaCorrectionRootDrain(db, input);
-      return { kind: "nested_pending", run: null };
-    }
-    const r = input.request, contextSnapshot = r.contextSnapshot, taskKey = deriveTaskKey(contextSnapshot, r.payload);
-    const mention = r.reason === "issue_comment_mentioned" || contextSnapshot.wakeReason === "issue_comment_mentioned";
-    const result = await withCorrectionDeliveryRoot(db, input, async (tx, wake) => {
-      const [currentAgent] = await tx.select().from(agents).where(and(eq(agents.id, input.agentId), eq(agents.companyId, input.companyId)));
-      const [issue] = await tx.select().from(issues).where(and(eq(issues.id, input.issueId), eq(issues.companyId, input.companyId)));
-      requireDelivery(currentAgent && issue, "scope");
-      if (input.mode === "deferred") return promoteDeferredWakeupRequest(followupPromotionDeps, tx, { deferred: wake, deferredAgent: currentAgent, issue });
-      const isWorkflowStepResume = isWorkflowStepResumeWake({ ...r, contextSnapshot });
-      if (input.mode === "initial") {
-        const sessionBefore = await resolveSessionBeforeForWakeup(
-          currentAgent, mention ? `mission:${input.missionId}` : taskKey, { missionId: input.missionId },
-        );
-        return insertInitialWakeupRun(followupPromotionDeps, tx, {
-          agent: currentAgent, request: wake, contextSnapshot, taskKey, sessionBefore,
-          issue: mention ? null : issue, isWorkflowStepResume,
-        });
-      }
-      return promoteQueuedWakeupRequest(followupPromotionDeps, tx, {
-        agent: currentAgent, request: wake, promotedContextSnapshot: contextSnapshot,
-        promotedSource: wake.source as WakeupOptions["source"], promotedTriggerDetail: wake.triggerDetail,
-        promotedIssueId: issue.id, promotedTaskKey: taskKey, missionIdForWake: input.missionId, promotedIssue: issue,
-        isWorkflowStepResume, isPlanReworkPromotion: r.reason === "mission_owner_plan_rework_requested" && issue.originKind === "mission_main_executor_plan",
-      });
-    }, { transactionProfile });
-    if (result.kind === "waiting") return { kind: result.kind, run: null };
-    const run = await getRun(result.heartbeatRunId);
-    requireDelivery(run && run.wakeupRequestId === result.wakeupRequestId && run.companyId === input.companyId
-      && run.agentId === input.agentId && (result.kind !== "new_delivery" || result.startRunId === run.id), "writer_link");
-    return { kind: result.kind, run };
-  }
-
-
-
-  async function deliverStoredQaCorrectionWake(wakeupRequestId: string,
-    transactionProfile: "public_callback" | "recovery_skip_locked", resumeQueue: boolean) {
-    const result = await connectCorrectionDelivery({ wakeupRequestId }, transactionProfile);
-    if (result.kind !== "new_delivery" || !result.run) return;
-    publishQueuedRun(result.run);
-    if (resumeQueue) await startNextQueuedRunForAgent(result.run.agentId);
-  }
-
-  async function drainC5RootNotifications(notifications: ReplacementRootNotifications) {
-    for (const wakeupRequestId of [...notifications.correctionWakeupRequestIds].sort()) {
-      try { await deliverStoredQaCorrectionWake(wakeupRequestId, "public_callback", true); }
-      catch (error) {
-        logger.warn({ err: error, wakeupRequestId }, "committed C5 correction wake notification remains undrained");
-      }
-    }
-    for (const agentId of [...notifications.agentIds].sort()) {
-      try { await resumeQueuedRuns(agentId); }
-      catch (error) { logger.warn({ err: error, agentId }, "committed C5 queue notification remains undrained"); }
-    }
-  }
-
-
 
   async function executeRun(runId: string) {
     let run = await getRun(runId);
@@ -5305,89 +5226,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     }
   }
 
-  type TerminalQualityRead = { kind: "not_applicable" } | { kind: "ready" } | { kind: "held"; reason: string };
-  async function readExactTerminalQualityCompletion(source: {
-    companyId: string; missionId: string; workflowRunId: string; dispatchAuthorityVersion: number;
-    workflowStepRunId: string; stepId: string; issueId: string; executionGeneration: number;
-    retryCount: number; iterationIndex: number;
-  }): Promise<TerminalQualityRead> {
-    const { QA_REMEDIATION_PREPARATION_EVENT_TYPE, QA_REMEDIATION_PREPARATION_SCHEMA_VERSION_V3,
-      parseQaRemediationPreparation, qaRemediationPreparationKey } = await import("./workflow/control-flow/qa-remediation-preparation-contract.js");
-    const rows = await db.select().from(workflowTransitionEvents).where(and(
-      eq(workflowTransitionEvents.companyId, source.companyId),
-      eq(workflowTransitionEvents.workflowRunId, source.workflowRunId),
-      eq(workflowTransitionEvents.workflowStepRunId, source.workflowStepRunId),
-      eq(workflowTransitionEvents.eventType, QA_REMEDIATION_PREPARATION_EVENT_TYPE),
-    ));
-    if (rows.length === 0) return { kind: "not_applicable" };
-    const candidates: Array<{ row: typeof workflowTransitionEvents.$inferSelect;
-      preparation: ReturnType<typeof parseQaRemediationPreparation> }> = [];
-    for (const row of rows) {
-      let preparation: ReturnType<typeof parseQaRemediationPreparation>;
-      try { preparation = parseQaRemediationPreparation(row.payload); }
-      catch { return { kind: "held", reason: "quality_reservation_malformed" }; }
-      if (row.id !== preparation.preparationId || row.companyId !== preparation.companyId
-        || row.missionId !== preparation.missionId || row.workflowRunId !== preparation.workflowRunId
-        || row.workflowStepRunId !== preparation.producer.stepRunId || row.issueId !== preparation.producer.issueId
-        || row.executionGeneration !== preparation.producer.executionGeneration
-        || row.idempotencyKey !== qaRemediationPreparationKey(preparation)) {
-        return { kind: "held", reason: "quality_reservation_row_binding_mismatch" };
-      }
-      if (preparation.companyId === source.companyId && preparation.missionId === source.missionId
-        && preparation.workflowRunId === source.workflowRunId
-        && preparation.dispatchAuthorityVersion === source.dispatchAuthorityVersion
-        && preparation.producer.stepRunId === source.workflowStepRunId && preparation.producer.stepId === source.stepId
-        && preparation.producer.issueId === source.issueId
-        && preparation.producer.executionGeneration === source.executionGeneration
-        && preparation.producer.retryCount === source.retryCount
-        && preparation.producer.iterationIndex === source.iterationIndex) candidates.push({ row, preparation });
-    }
-    if (candidates.length === 0) return { kind: "not_applicable" };
-    if (candidates.length !== 1) return { kind: "held", reason: "quality_reservation_exact_source_ambiguous" };
-    const { row, preparation } = candidates[0]!;
-    if (preparation.schemaVersion !== QA_REMEDIATION_PREPARATION_SCHEMA_VERSION_V3) return { kind: "not_applicable" };
-
-    const { classifyQualityActionHistory } = await import("./workflow/control-flow/qa-remediation-quality-history.js");
-    const classified = await db.transaction(tx => classifyQualityActionHistory(tx, {
-      companyId: preparation.companyId, missionId: preparation.missionId, workflowRunId: preparation.workflowRunId,
-      producerStepRunId: preparation.producer.stepRunId,
-      qaStepRunIds: preparation.verdicts.map(verdict => verdict.qa.stepRunId),
-      qualityActionId: preparation.qualityBinding.actionId,
-    }));
-    if (!classified || "detail" in classified || classified.row.id !== row.id
-      || !isDeepStrictEqual(classified.preparation, preparation)) {
-      return { kind: "held", reason: "quality_reservation_exact_readback_failed" };
-    }
-
-    const { qaRemediationCompletionKey, validateQaRemediationCompletionEvidence } =
-      await import("./workflow/control-flow/qa-remediation-completion-evidence.js");
-    const { QA_REMEDIATION_COMPLETION_EVENT_TYPE } = await import("./workflow/control-flow/qa-remediation-completion.js");
-    const completions = await db.select().from(workflowTransitionEvents).where(and(
-      eq(workflowTransitionEvents.companyId, source.companyId),
-      eq(workflowTransitionEvents.workflowRunId, source.workflowRunId),
-      eq(workflowTransitionEvents.workflowStepRunId, source.workflowStepRunId),
-      eq(workflowTransitionEvents.eventType, QA_REMEDIATION_COMPLETION_EVENT_TYPE),
-      eq(workflowTransitionEvents.idempotencyKey, qaRemediationCompletionKey(preparation)),
-    ));
-    if (completions.length !== 1) return { kind: "held", reason: "quality_completion_missing_or_ambiguous" };
-    const completion = await validateQaRemediationCompletionEvidence(db, completions[0]!, preparation);
-    if (!completion.ok || completion.completion.schemaVersion !== "workflow.qa-remediation.complete.v3"
-      || !completion.completion.qualityUseEvidenceRefId || completion.completion.wakes.length === 0) {
-      return { kind: "held", reason: completion.ok ? "quality_completion_not_v3" : `quality_completion_${completion.reason}` };
-    }
-    return { kind: "ready" };
-  }
-
-  function safeTypedQualityHold(error: unknown): { outcome: string; reason?: string } | null {
-    if (!error || typeof error !== "object" || !("result" in error)) return null;
-    const result = (error as { result?: unknown }).result;
-    if (!result || typeof result !== "object" || Array.isArray(result)) return null;
-    const fields = result as Record<string, unknown>;
-    const safe = (value: unknown) => typeof value === "string" && /^[a-z0-9_:-]{1,96}$/.test(value) ? value : undefined;
-    const outcome = safe(fields.outcome), reason = safe(fields.reason);
-    return outcome ? { outcome, ...(reason ? { reason } : {}) } : null;
-  }
-
   async function drainTerminalReleaseContinuation(db: Db, eventId: string): Promise<{ kind: "complete" } | { kind: "held"; reason: string }> {
     const loaded = await readTerminalReleaseManifest(db, eventId);
     if (loaded.kind !== "found") return loaded;
@@ -5434,7 +5272,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         if (action.companyId !== sourceRead.manifest.source.companyId || action.issueId !== sourceRead.manifest.source.issueId) {
           effect = { kind: "held", reason: "terminal_issue_sync_scope_mismatch" };
         } else {
-          const quality = await readExactTerminalQualityCompletion(sourceRead.manifest.source);
+          const quality = await readExactTerminalQualityCompletion(db, sourceRead.manifest.source);
           if (quality.kind === "held") {
             logger.warn({ companyId: sourceRead.manifest.source.companyId, missionId: sourceRead.manifest.source.missionId,
               workflowRunId: sourceRead.manifest.source.workflowRunId,
