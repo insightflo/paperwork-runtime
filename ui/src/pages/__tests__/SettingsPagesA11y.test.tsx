@@ -8,7 +8,7 @@ type Opening = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
 
 function inspect(page: typeof pages[number]) {
   const files = page === "CompanySkills"
-    ? [`../${page}.tsx`, "../company-skills/SkillFileBrowser.tsx"]
+    ? [`../${page}.tsx`, "../company-skills/SkillFileBrowser.tsx", "../company-skills/skillTreeModel.tsx"]
     : [`../${page}.tsx`];
   const openings: Opening[] = [];
   const elements: ts.JsxElement[] = [];
