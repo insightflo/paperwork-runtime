@@ -99,7 +99,7 @@ export async function retryIssueLessToolWorkflowStepInternal<TStep>(input: {
       }
     }
     if (!authority) await tx.update(workflowRuns).set({ status: "running", completedAt: null,
-      startedAt: run.startedAt ?? new Date(), ...(guard ? { dispatchAuthorityVersion: sql`${workflowRuns.dispatchAuthorityVersion} + 1` } : {}),
+      startedAt: new Date(), ...(guard ? { dispatchAuthorityVersion: sql`${workflowRuns.dispatchAuthorityVersion} + 1` } : {}),
     }).where(eq(workflowRuns.id, run.id));
     const metadata = { ...(stepRun.metadata ?? {}) };
     for (const key of ["toolResult", "toolInvocation", "toolQueue", "cacheHit", "controlFlowSkipped", "ownerToolRetry"]) delete metadata[key];

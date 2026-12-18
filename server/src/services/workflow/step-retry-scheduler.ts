@@ -256,6 +256,7 @@ export async function scheduleWorkflowStepRetry(
         .set({
           status: "running",
           completedAt: null,
+          startedAt: now,
           dispatchAuthorityVersion: sql`${workflowRuns.dispatchAuthorityVersion} + 1`,
         })
         .where(and(
