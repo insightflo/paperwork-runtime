@@ -151,6 +151,7 @@ export async function createOwnerUnblockCapEscalationCard(db: Db, input: {
       issueIdentifier: escalation.oversightIssue.identifier,
       sourceIssueId: source.id,
       workflowRunId: escalation.workflowRunId,
+      resumeEligible: false,
       structuredOptions: TERMINAL_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
       prerequisiteNotice: "소스별 자동 언블록 앵커 상한이 소진되어 추가 자동 갱신 없이 운영자 방향 결정이 필요합니다.",
     });

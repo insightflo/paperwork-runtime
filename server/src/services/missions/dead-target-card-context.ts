@@ -22,10 +22,12 @@ import {
 import type { RecoveryCardStructuredOption } from "./terminal-recovery-card-options.js";
 import { resolveDeadTargetWorkflowRunContext } from "./dead-target-run-lookup.js";
 import { contextualizeEscalationFailure } from "./escalation-card-context.js";
+import { resumePreviewEligibleForRun } from "./resume-signals.js";
 
 export type DeadTargetCardContext = {
   workflowRunId: string | null;
   directRunBound: boolean;
+  resumeEligible: boolean;
   structuredOptions: RecoveryCardStructuredOption[];
   recommendedOptionId: string | null;
   recommendationReason: string | null;
@@ -139,7 +141,24 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   const combinedError = [stepError, input.reason, input.evidence].filter(Boolean).join("\n");
   const causeSentence = interpretFailureCause(combinedError);
   const failureClass = classifyNonRestartableFailure(combinedError);
-  const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: resolved?.hasFailedRun === true, failureContext: combinedError });
+  let resumeEligible = false;
+  if (source && resolved?.hasFailedRun === true) {
+    try {
+      resumeEligible = await resumePreviewEligibleForRun(db, {
+        companyId: input.companyId,
+        missionId: input.missionId,
+        workflowRunId: source.id,
+      });
+    } catch {
+      resumeEligible = false;
+    }
+  }
+  const optionPack = buildFailureContextCardOptions({
+    failureClass,
+    hasFailedRun: resolved?.hasFailedRun === true,
+    failureContext: combinedError,
+    resumeEligible,
+  });
   const targetUrl = extractTargetUrl(stepError) ?? extractTargetUrl(input.evidence) ?? extractTargetUrl(input.reason);
   const escalationCtx = !causeSentence && !failureClass
     ? contextualizeEscalationFailure({ reason: combinedError })
@@ -203,6 +222,7 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
         cardEvidence,
         cardNextAction,
         directRunBound,
+        resumeEligible,
         effectiveSourceIssueId,
       };
     }
@@ -218,6 +238,7 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     cardEvidence,
     cardNextAction,
     directRunBound,
+    resumeEligible,
     effectiveSourceIssueId,
   };
 }
