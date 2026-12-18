@@ -155,7 +155,7 @@ export async function recoverTerminalRun(
       .set({
         status: "running",
         completedAt: null,
-        startedAt: locked.startedAt ?? input.now,
+        startedAt: input.now,
         dispatchAuthorityVersion: resultingVersion,
       })
       .where(and(
