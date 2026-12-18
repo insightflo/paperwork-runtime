@@ -1,20 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  BudgetPolicySummary,
-  CostByAgent,
-  CostByAgentModel,
-  CostWindowSpendRow,
-  FinanceEvent,
-  QuotaWindow,
-} from "@paperwork/shared";
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronRight, Coins, DollarSign, Download, Lock, ReceiptText } from "lucide-react";
-import { budgetsApi } from "../api/budgets";
-import { costsApi } from "../api/costs";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Coins, DollarSign, Download, Lock, ReceiptText } from "lucide-react";
 import { BillerSpendCard } from "../components/BillerSpendCard";
 import { BudgetIncidentCard } from "../components/BudgetIncidentCard";
 import { BudgetPolicyCard } from "../components/BudgetPolicyCard";
 import { BudgetAlertBar } from "../components/costs/BudgetAlertBar";
+import { CockpitCard, FinanceSummaryCard, MetricTile, TelemetryCell } from "../components/costs/CostsCards";
+import {
+  buildActiveCsvExport,
+  buildUsageTabItems,
+  currentWeekRange,
+  MiniBar,
+  NO_COMPANY,
+  parseCostsTab,
+  TACTILE_CARD_CLASS,
+  type CostsMainTab,
+} from "../components/costs/costsShared";
+import { useCostsData } from "../components/costs/useCostsData";
 import { EmptyState } from "../components/EmptyState";
 import { FinanceBillerCard } from "../components/FinanceBillerCard";
 import { FinanceKindCard } from "../components/FinanceKindCard";
@@ -28,21 +29,10 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { useDateRange, PRESET_KEYS, PRESET_LABELS } from "../hooks/useDateRange";
-import { downloadCsv, type CsvCellValue } from "../lib/csvExport";
-import { queryKeys } from "../lib/queryKeys";
+import { downloadCsv } from "../lib/csvExport";
 import { billingTypeDisplayName, cn, formatCents, formatTokens, providerDisplayName } from "../lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-
-const NO_COMPANY = "__none__";
-const COST_TABS = ["overview", "budgets", "providers", "billers", "finance"] as const;
-type CostsMainTab = (typeof COST_TABS)[number];
-const VALID_COST_TABS = new Set<string>(COST_TABS);
-
-function parseCostsTab(search: string): CostsMainTab {
-  const raw = new URLSearchParams(search).get("tab")?.trim() ?? "";
-  return VALID_COST_TABS.has(raw) ? (raw as CostsMainTab) : "overview";
-}
 
 function replaceCostsTabInUrl(tab: CostsMainTab): void {
   if (typeof window === "undefined") return;
@@ -60,187 +50,9 @@ function replaceCostsTabInUrl(tab: CostsMainTab): void {
   }
 }
 
-function centsToUsdString(cents: number): string {
-  return (cents / 100).toFixed(2);
-}
-
-function currentWeekRange(): { from: string; to: string } {
-  const now = new Date();
-  const day = now.getDay();
-  const diffToMon = day === 0 ? -6 : 1 - day;
-  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon, 0, 0, 0, 0);
-  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6, 23, 59, 59, 999);
-  return { from: mon.toISOString(), to: sun.toISOString() };
-}
-
-function sumCentsBy<T extends { costCents: number }>(rows: readonly T[] | undefined, keyOf: (row: T) => string): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const row of rows ?? []) {
-    const key = keyOf(row);
-    map.set(key, (map.get(key) ?? 0) + row.costCents);
-  }
-  return map;
-}
-
-function groupRowsBy<T>(rows: readonly T[] | undefined, keyOf: (row: T) => string): Map<string, T[]> {
-  const map = new Map<string, T[]>();
-  for (const row of rows ?? []) {
-    const key = keyOf(row);
-    const group = map.get(key);
-    if (group) group.push(row);
-    else map.set(key, [row]);
-  }
-  return map;
-}
-
-type TokenCostRow = { inputTokens: number; cachedInputTokens: number; outputTokens: number; costCents: number };
-
-function UsageTabLabel({ name, rows }: { name: string; rows: readonly TokenCostRow[] }) {
-  const totalTokens = rows.reduce((sum, row) => sum + row.inputTokens + row.cachedInputTokens + row.outputTokens, 0);
-  const totalCost = rows.reduce((sum, row) => sum + row.costCents, 0);
-  return (
-    <span className="flex items-center gap-1.5">
-      <span>{providerDisplayName(name)}</span>
-      <span className="font-mono text-xs text-muted-foreground">{formatTokens(totalTokens)}</span>
-      <span className="text-xs text-muted-foreground">{formatCents(totalCost)}</span>
-    </span>
-  );
-}
-
-function buildUsageTabItems<T extends TokenCostRow>(allLabel: string, grouped: Map<string, T[]>) {
-  const keys = Array.from(grouped.keys());
-  const allTokens = keys.reduce(
-    (sum, k) => sum + (grouped.get(k)?.reduce((acc, r) => acc + r.inputTokens + r.cachedInputTokens + r.outputTokens, 0) ?? 0),
-    0,
-  );
-  const allCents = keys.reduce(
-    (sum, k) => sum + (grouped.get(k)?.reduce((acc, r) => acc + r.costCents, 0) ?? 0),
-    0,
-  );
-  return [
-    {
-      value: "all",
-      label: (
-        <span className="flex items-center gap-1.5">
-          <span>{allLabel}</span>
-          {keys.length > 0 ? (
-            <>
-              <span className="font-mono text-xs text-muted-foreground">{formatTokens(allTokens)}</span>
-              <span className="text-xs text-muted-foreground">{formatCents(allCents)}</span>
-            </>
-          ) : null}
-        </span>
-      ),
-    },
-    ...keys.map((key) => ({ value: key, label: <UsageTabLabel name={key} rows={grouped.get(key) ?? []} /> })),
-  ];
-}
-
-const TACTILE_CARD_CLASS = "tactile-card rounded-xl";
-
-function MetricTile({
-  label,
-  value,
-  subtitle,
-  icon: Icon,
-}: {
-  label: string;
-  value: string;
-  subtitle: string;
-  icon: ComponentType<{ className?: string }>;
-}) {
-  return (
-    <div className="rounded-xl border border-border bg-muted/50 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{label}</div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-foreground">{value}</div>
-          <div className="mt-1 text-xs leading-5 text-muted-foreground">{subtitle}</div>
-        </div>
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
-          <Icon className="size-4 text-muted-foreground" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** One cell of the 1-row cost telemetry strip. Any mini bar/sparkline sits in the header row (shrink-0, right) so it never overlaps value/subtext. */
-function TelemetryCell({ label, value, sub, dot, visual }: { label: string; value: string; sub: string; dot: string; visual?: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1 px-4 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-          <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />
-          <span className="truncate">{label}</span>
-        </span>
-        {visual && <span className="shrink-0">{visual}</span>}
-      </div>
-      <span className="truncate text-xl font-bold leading-tight tabular-nums text-foreground">{value}</span>
-      <span className="truncate text-[11px] tabular-nums text-muted-foreground">{sub}</span>
-    </div>
-  );
-}
-
-function MiniBar({ percent, tone = "bg-primary" }: { percent: number; tone?: string }) {
-  return (
-    <span className="block h-1.5 w-16 overflow-hidden rounded-full border border-border bg-muted">
-      <span className={cn("block h-full rounded-full transition-[width] duration-150", tone)} style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
-    </span>
-  );
-}
-
-/** Combo 1 tactile cockpit breakdown card using warm-paper semantic tokens. */
-function CockpitCard({ title, description, action, children }: { title: string; description: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section className={cn(TACTILE_CARD_CLASS, "flex min-w-0 flex-col overflow-hidden")}>
-      <header className="flex items-center justify-between gap-3 border-b border-border bg-muted/50 px-4 py-2.5">
-        <div className="min-w-0">
-          <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{title}</h2>
-          <p className="truncate text-[11px] text-muted-foreground">{description}</p>
-        </div>
-        {action}
-      </header>
-      <div className="divide-y divide-border">{children}</div>
-    </section>
-  );
-}
-
-function FinanceSummaryCard({
-  debitCents,
-  creditCents,
-  netCents,
-  estimatedDebitCents,
-  eventCount,
-}: {
-  debitCents: number;
-  creditCents: number;
-  netCents: number;
-  estimatedDebitCents: number;
-  eventCount: number;
-}) {
-  return (
-    <Card className={TACTILE_CARD_CLASS}>
-      <CardHeader className="px-5 pt-5 pb-2">
-        <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Finance ledger</CardTitle>
-        <CardDescription>
-          Account-level charges that do not map to a single inference request.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-3 px-5 pb-5 pt-2 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricTile label="Debits" value={formatCents(debitCents)} subtitle={`${eventCount} total event${eventCount === 1 ? "" : "s"} in range`} icon={ArrowUpRight} />
-        <MetricTile label="Credits" value={formatCents(creditCents)} subtitle="Refunds, offsets, and credit returns" icon={ArrowDownLeft} />
-        <MetricTile label="Net" value={formatCents(netCents)} subtitle="Debit minus credit for the selected period" icon={ReceiptText} />
-        <MetricTile label="Estimated" value={formatCents(estimatedDebitCents)} subtitle="Estimated debits that are not yet invoice-authoritative" icon={Coins} />
-      </CardContent>
-    </Card>
-  );
-}
-
 export function Costs() {
   const { selectedCompanyId, canAdmin = true, currentRole } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
-  const queryClient = useQueryClient();
 
   const [mainTab, setMainTab] = useState<CostsMainTab>(() =>
     typeof window !== "undefined" ? parseCostsTab(window.location.search) : "overview",
@@ -295,77 +107,15 @@ export function Costs() {
 
   const weekRange = useMemo(() => currentWeekRange(), [today]);
   const companyId = selectedCompanyId ?? NO_COMPANY;
-
-  const { data: budgetData, isLoading: budgetLoading, error: budgetError } = useQuery({
-    queryKey: queryKeys.budgets.overview(companyId),
-    queryFn: () => budgetsApi.overview(companyId),
-    enabled: !!selectedCompanyId && customReady,
-    refetchInterval: 30_000,
-    staleTime: 5_000,
-  });
-
-  const invalidateBudgetViews = () => {
-    if (!selectedCompanyId) return;
-    queryClient.invalidateQueries({ queryKey: queryKeys.budgets.overview(selectedCompanyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(selectedCompanyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.list(selectedCompanyId) });
-  };
-
-  const policyMutation = useMutation({
-    mutationFn: (input: {
-      scopeType: BudgetPolicySummary["scopeType"];
-      scopeId: string;
-      amount: number;
-      windowKind: BudgetPolicySummary["windowKind"];
-    }) =>
-      budgetsApi.upsertPolicy(companyId, {
-        scopeType: input.scopeType,
-        scopeId: input.scopeId,
-        amount: input.amount,
-        windowKind: input.windowKind,
-      }),
-    onSuccess: invalidateBudgetViews,
-  });
-
-  const incidentMutation = useMutation({
-    mutationFn: (input: { incidentId: string; action: "keep_paused" | "raise_budget_and_resume"; amount?: number }) =>
-      budgetsApi.resolveIncident(companyId, input.incidentId, input),
-    onSuccess: invalidateBudgetViews,
-  });
-
-  const { data: spendData, isLoading: spendLoading, error: spendError } = useQuery({
-    queryKey: queryKeys.costs(companyId, from || undefined, to || undefined),
-    queryFn: async () => {
-      const [summary, byAgent, byProject, byAgentModel] = await Promise.all([
-        costsApi.summary(companyId, from || undefined, to || undefined),
-        costsApi.byAgent(companyId, from || undefined, to || undefined),
-        costsApi.byProject(companyId, from || undefined, to || undefined),
-        costsApi.byAgentModel(companyId, from || undefined, to || undefined),
-      ]);
-      return { summary, byAgent, byProject, byAgentModel };
-    },
-    enabled: !!selectedCompanyId && customReady,
-  });
-
-  const { data: financeData, isLoading: financeLoading, error: financeError } = useQuery({
-    queryKey: [
-      queryKeys.financeSummary(companyId, from || undefined, to || undefined),
-      queryKeys.financeByBiller(companyId, from || undefined, to || undefined),
-      queryKeys.financeByKind(companyId, from || undefined, to || undefined),
-      queryKeys.financeEvents(companyId, from || undefined, to || undefined, 18),
-    ],
-    queryFn: async () => {
-      const [summary, byBiller, byKind, events] = await Promise.all([
-        costsApi.financeSummary(companyId, from || undefined, to || undefined),
-        costsApi.financeByBiller(companyId, from || undefined, to || undefined),
-        costsApi.financeByKind(companyId, from || undefined, to || undefined),
-        costsApi.financeEvents(companyId, from || undefined, to || undefined, 18),
-      ]);
-      return { summary, byBiller, byKind, events };
-    },
-    enabled: !!selectedCompanyId && customReady,
-  });
+  const {
+    budgetData, budgetLoading, budgetError, policyMutation, incidentMutation,
+    spendData, spendLoading, spendError, financeData, financeLoading, financeError,
+    agentModelRows, providerData, billerData, providerOutcomeData, quotaLoading,
+    byProvider, byBiller, providerRowsByBiller, weekSpendByProvider, weekSpendByBiller,
+    windowSpendByProvider, quotaWindowsByProvider, quotaErrorsByProvider, quotaSourcesByProvider,
+    deficitNotchByProvider, providers, billers,
+    modelTotals, topAgent, topFinanceEvents, budgetPolicies, activeBudgetIncidents, budgetPoliciesByScope,
+  } = useCostsData({ companyId, selectedCompanyId, customReady, from, to, weekRange, mainTab, preset });
 
   const [expandedAgents, setExpandedAgents] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -380,142 +130,6 @@ export function Costs() {
       return next;
     });
   }
-
-  const agentModelRows = useMemo(() => {
-    const map = new Map<string, CostByAgentModel[]>();
-    for (const row of spendData?.byAgentModel ?? []) {
-      const rows = map.get(row.agentId) ?? [];
-      rows.push(row);
-      map.set(row.agentId, rows);
-    }
-    for (const [agentId, rows] of map) {
-      map.set(agentId, rows.slice().sort((a, b) => b.costCents - a.costCents));
-    }
-    return map;
-  }, [spendData?.byAgentModel]);
-
-  const { data: providerData } = useQuery({
-    queryKey: queryKeys.usageByProvider(companyId, from || undefined, to || undefined),
-    queryFn: () => costsApi.byProvider(companyId, from || undefined, to || undefined),
-    enabled: !!selectedCompanyId && customReady && (mainTab === "providers" || mainTab === "billers"),
-    refetchInterval: 30_000,
-    staleTime: 10_000,
-  });
-
-  const { data: billerData } = useQuery({
-    queryKey: queryKeys.usageByBiller(companyId, from || undefined, to || undefined),
-    queryFn: () => costsApi.byBiller(companyId, from || undefined, to || undefined),
-    enabled: !!selectedCompanyId && customReady && mainTab === "billers",
-    refetchInterval: 30_000,
-    staleTime: 10_000,
-  });
-
-  const { data: weekData } = useQuery({
-    queryKey: queryKeys.usageByProvider(companyId, weekRange.from, weekRange.to),
-    queryFn: () => costsApi.byProvider(companyId, weekRange.from, weekRange.to),
-    enabled: !!selectedCompanyId && (mainTab === "providers" || mainTab === "billers"),
-    refetchInterval: 30_000,
-    staleTime: 10_000,
-  });
-
-  const { data: weekBillerData } = useQuery({
-    queryKey: queryKeys.usageByBiller(companyId, weekRange.from, weekRange.to),
-    queryFn: () => costsApi.byBiller(companyId, weekRange.from, weekRange.to),
-    enabled: !!selectedCompanyId && mainTab === "billers",
-    refetchInterval: 30_000,
-    staleTime: 10_000,
-  });
-
-  const { data: providerOutcomeData } = useQuery({
-    queryKey: queryKeys.providerModelOutcomes(companyId, from || undefined, to || undefined),
-    queryFn: () => costsApi.providerModelOutcomes(companyId, from || undefined, to || undefined),
-    enabled: !!selectedCompanyId && customReady && mainTab === "providers",
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-  });
-
-  const { data: windowData } = useQuery({
-    queryKey: queryKeys.usageWindowSpend(companyId),
-    queryFn: () => costsApi.windowSpend(companyId),
-    enabled: !!selectedCompanyId && mainTab === "providers",
-    refetchInterval: 30_000,
-    staleTime: 10_000,
-  });
-
-  const { data: quotaData, isLoading: quotaLoading } = useQuery({
-    queryKey: queryKeys.usageQuotaWindows(companyId),
-    queryFn: () => costsApi.quotaWindows(companyId),
-    enabled: !!selectedCompanyId && mainTab === "providers",
-    refetchInterval: 300_000,
-    staleTime: 60_000,
-  });
-
-  const byProvider = useMemo(() => groupRowsBy(providerData, (row) => row.provider), [providerData]);
-  const byBiller = useMemo(() => groupRowsBy(billerData, (row) => row.biller), [billerData]);
-  const providerRowsByBiller = useMemo(() => groupRowsBy(providerData, (row) => row.biller), [providerData]);
-
-  const weekSpendByProvider = useMemo(() => sumCentsBy(weekData, (row) => row.provider), [weekData]);
-  const weekSpendByBiller = useMemo(() => sumCentsBy(weekBillerData, (row) => row.biller), [weekBillerData]);
-
-  const windowSpendByProvider = useMemo(() => {
-    const map = new Map<string, CostWindowSpendRow[]>();
-    for (const row of windowData ?? []) {
-      const rows = map.get(row.provider) ?? [];
-      rows.push(row);
-      map.set(row.provider, rows);
-    }
-    return map;
-  }, [windowData]);
-
-  const quotaWindowsByProvider = useMemo(() => {
-    const map = new Map<string, QuotaWindow[]>();
-    for (const result of quotaData ?? []) {
-      if (result.ok && result.windows.length > 0) map.set(result.provider, result.windows);
-    }
-    return map;
-  }, [quotaData]);
-
-  const quotaErrorsByProvider = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const result of quotaData ?? []) {
-      if (!result.ok && result.error) map.set(result.provider, result.error);
-    }
-    return map;
-  }, [quotaData]);
-
-  const quotaSourcesByProvider = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const result of quotaData ?? []) {
-      if (typeof result.source === "string" && result.source.length > 0) map.set(result.provider, result.source);
-    }
-    return map;
-  }, [quotaData]);
-
-  const deficitNotchByProvider = useMemo(() => {
-    const map = new Map<string, boolean>();
-    if (preset !== "mtd") return map;
-    const budget = spendData?.summary.budgetCents ?? 0;
-    if (budget <= 0) return map;
-    const totalSpend = spendData?.summary.spendCents ?? 0;
-    const now = new Date();
-    const daysElapsed = now.getDate();
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    for (const [providerKey, rows] of byProvider) {
-      const providerCostCents = rows.reduce((sum, row) => sum + row.costCents, 0);
-      const providerShare = totalSpend > 0 ? providerCostCents / totalSpend : 0;
-      const providerBudget = budget * providerShare;
-      if (providerBudget <= 0) {
-        map.set(providerKey, false);
-        continue;
-      }
-      const burnRate = providerCostCents / Math.max(daysElapsed, 1);
-      map.set(providerKey, providerCostCents + burnRate * (daysInMonth - daysElapsed) > providerBudget);
-    }
-    return map;
-  }, [preset, spendData, byProvider]);
-
-  const providers = useMemo(() => Array.from(byProvider.keys()), [byProvider]);
-  const billers = useMemo(() => Array.from(byBiller.keys()), [byBiller]);
 
   const effectiveProvider =
     activeProvider === "all" || providers.includes(activeProvider) ? activeProvider : "all";
@@ -552,71 +166,20 @@ export function Costs() {
   const daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
   const projectedMonthCents = dailyCents * daysInMonth;
 
-  const modelTotals = useMemo(() => {
-    const map = new Map<string, { provider: string; model: string; costCents: number; tokens: number }>();
-    for (const row of spendData?.byAgentModel ?? []) {
-      const key = `${row.provider}\u0000${row.model}`;
-      const entry = map.get(key) ?? { provider: row.provider, model: row.model, costCents: 0, tokens: 0 };
-      entry.costCents += row.costCents;
-      entry.tokens += row.inputTokens + row.cachedInputTokens + row.outputTokens;
-      map.set(key, entry);
-    }
-    return Array.from(map.values()).sort((a, b) => b.costCents - a.costCents);
-  }, [spendData?.byAgentModel]);
-
-  const topAgent = useMemo(
-    () => (spendData?.byAgent ?? []).reduce<CostByAgent | null>((top, row) => (!top || row.costCents > top.costCents ? row : top), null),
-    [spendData?.byAgent],
+  const activeCsvExport = useMemo(
+    () =>
+      buildActiveCsvExport({
+        mainTab,
+        spendData,
+        budgetPolicies,
+        providerData,
+        effectiveProvider,
+        billerData,
+        effectiveBiller,
+        financeEvents: topFinanceEvents,
+      }),
+    [mainTab, spendData, budgetPolicies, providerData, effectiveProvider, billerData, effectiveBiller, topFinanceEvents],
   );
-
-  const topFinanceEvents = (financeData?.events ?? []) as FinanceEvent[];
-  const budgetPolicies = budgetData?.policies ?? [];
-  const activeBudgetIncidents = budgetData?.activeIncidents ?? [];
-  const budgetPoliciesByScope = useMemo(() => ({
-    company: budgetPolicies.filter((policy) => policy.scopeType === "company"),
-    agent: budgetPolicies.filter((policy) => policy.scopeType === "agent"),
-    project: budgetPolicies.filter((policy) => policy.scopeType === "project"),
-  }), [budgetPolicies]);
-
-  const activeCsvExport = useMemo((): { headers: string[]; rows: CsvCellValue[][] } => {
-    if (mainTab === "overview") {
-      const agents = spendData?.byAgent ?? [];
-      if (agents.length > 0) {
-        return {
-          headers: ["Agent", "Agent ID", "Status", "Cost (USD)", "Input Tokens", "Cached Input Tokens", "Output Tokens", "API Runs", "Subscription Runs"],
-          rows: agents.map((r) => [r.agentName ?? r.agentId, r.agentId, r.agentStatus ?? "", centsToUsdString(r.costCents), r.inputTokens, r.cachedInputTokens, r.outputTokens, r.apiRunCount, r.subscriptionRunCount]),
-        };
-      }
-      return {
-        headers: ["Work Context", "Cost (USD)", "Input Tokens", "Cached Input Tokens", "Output Tokens"],
-        rows: (spendData?.byProject ?? []).map((r) => [r.projectName ?? r.projectId ?? "Unattributed", centsToUsdString(r.costCents), r.inputTokens, r.cachedInputTokens, r.outputTokens]),
-      };
-    }
-    if (mainTab === "budgets") {
-      return {
-        headers: ["Scope Type", "Scope", "Window", "Limit (USD)", "Observed (USD)", "Utilization (%)", "Status"],
-        rows: budgetPolicies.map((p) => [p.scopeType, p.scopeName, p.windowKind, centsToUsdString(p.amount), centsToUsdString(p.observedAmount), Math.round(p.utilizationPercent), p.status]),
-      };
-    }
-    if (mainTab === "providers") {
-      const rows = (providerData ?? []).filter((r) => effectiveProvider === "all" || r.provider === effectiveProvider);
-      return {
-        headers: ["Provider", "Biller", "Model", "Billing Type", "Cost (USD)", "Input Tokens", "Cached Input Tokens", "Output Tokens"],
-        rows: rows.map((r) => [providerDisplayName(r.provider), providerDisplayName(r.biller), r.model, billingTypeDisplayName(r.billingType), centsToUsdString(r.costCents), r.inputTokens, r.cachedInputTokens, r.outputTokens]),
-      };
-    }
-    if (mainTab === "billers") {
-      const rows = (billerData ?? []).filter((r) => effectiveBiller === "all" || r.biller === effectiveBiller);
-      return {
-        headers: ["Biller", "Cost (USD)", "Input Tokens", "Cached Input Tokens", "Output Tokens", "API Runs", "Subscription Runs"],
-        rows: rows.map((r) => [providerDisplayName(r.biller), centsToUsdString(r.costCents), r.inputTokens, r.cachedInputTokens, r.outputTokens, r.apiRunCount, r.subscriptionRunCount]),
-      };
-    }
-    return {
-      headers: ["Occurred At", "Biller", "Event Kind", "Direction", "Amount (USD)", "Currency", "Description"],
-      rows: topFinanceEvents.map((e) => [e.occurredAt instanceof Date ? e.occurredAt.toISOString() : String(e.occurredAt), providerDisplayName(e.biller), e.eventKind, e.direction, centsToUsdString(e.amountCents), e.currency, e.description ?? ""]),
-    };
-  }, [mainTab, spendData, budgetPolicies, providerData, effectiveProvider, billerData, effectiveBiller, topFinanceEvents]);
 
   const handleExportCsv = useCallback(() => {
     if (activeCsvExport.rows.length === 0) return;
