@@ -236,7 +236,7 @@ export async function submitMissionOwnerDecision(input: {
       ? await recordOwnerHumanSubmission(humanAuthority!, effectiveSubmission)
       : null;
     const verifiedWorkflowRunId = human?.humanInputCardSpec.workflowRunId ?? null;
-    let resumeEligible: boolean | undefined;
+    let resumeEligible = false;
     if (verifiedWorkflowRunId) try {
       const startStepId = await deriveResumeStartStep(tx, verifiedWorkflowRunId);
       resumeEligible = startStepId !== null && (await assembleResumePreview(tx, {
