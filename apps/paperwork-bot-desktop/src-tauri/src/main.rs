@@ -6,11 +6,21 @@ mod workspace_state;
 mod tray_controller;
 
 use deep_link::PairingSessionGate;
-use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput};
+use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, CheckStatus, DoctorInput, DoctorReport};
 use paperwork_bot_runtime::endpoint_setup::{default_config_path, default_cred_path, execute_pair};
 use paperwork_bot_runtime::service_install::write_endpoint_config;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::{Path, PathBuf}};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DoctorTraySummary {
+    pub overall_ok: bool,
+    pub headline: String,
+    pub checks_count: usize,
+    pub failed_checks: Vec<String>,
+    pub raw_json: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayStatus { Active, Paused }
@@ -68,6 +78,25 @@ impl DesktopController {
         obj.insert("raw_output".to_string(), json!(raw_output));
         obj.insert("structured_checks".to_string(), json!(structured_checks));
         serde_json::to_string_pretty(&value).map_err(|error| format!("cannot encode doctor report: {error}"))
+    }
+
+    pub fn doctor_summary(config_path: &Path, cred_path: &Path) -> Result<DoctorTraySummary, String> {
+        let raw_json = Self::doctor_report_json(config_path, cred_path)?;
+        let report: DoctorReport = serde_json::from_str(&raw_json).map_err(|error| format!("doctor report JSON is invalid: {error}"))?;
+        let count = |status| report.checks.iter().filter(|check| check.status == status).count();
+        let (pass_count, warn_count) = (count(CheckStatus::Pass), count(CheckStatus::Warn));
+        let failed_checks = report.checks.iter()
+            .filter(|check| check.status == CheckStatus::Fail)
+            .map(|check| format!("{}: {}", check.label, check.detail))
+            .collect::<Vec<_>>();
+        let checks_count = report.checks.len();
+        let overall_ok = report.ready && failed_checks.is_empty();
+        let headline = if overall_ok {
+            format!("Doctor ready: {pass_count} passed, {warn_count} warnings, 0 failures across {checks_count} checks")
+        } else {
+            format!("Doctor not ready: {} of {checks_count} checks failed ({pass_count} passed, {warn_count} warnings)", failed_checks.len())
+        };
+        Ok(DoctorTraySummary { overall_ok, headline, checks_count, failed_checks, raw_json })
     }
 }
 
@@ -197,6 +226,32 @@ mod tests {
         let report = DesktopController::doctor_report_json(&config_path, &cred_path).unwrap();
         assert!(report.contains("\"ready\"") && report.contains("\"checks\"") && report.contains("\"structured_checks\""));
         assert!(report.contains("\"credential_file_present\": true") && !report.contains("raw_test_token_12345"));
+    }
+
+    #[test]
+    fn doctor_summary_is_structured_for_valid_config() {
+        let dir = unique_temp_dir("doctor-summary");
+        let (config_path, cred_path) = (dir.join("endpoint.json"), dir.join("credentials.json"));
+        let grant = format!("{}:ro", std::env::temp_dir().to_string_lossy());
+        write_endpoint_config(&config_path, "https://paperwork.example.com", "desktop-test", &[grant]).unwrap();
+        fs::write(&cred_path, "{\"token\":\"raw_test_token_12345\"}").unwrap();
+        let summary = DesktopController::doctor_summary(&config_path, &cred_path).unwrap();
+        assert!(summary.overall_ok && summary.failed_checks.is_empty());
+        assert_eq!(summary.checks_count, 5);
+        assert!(summary.headline.starts_with("Doctor ready:"));
+        assert!(summary.raw_json.contains("\"structured_checks\"") && summary.raw_json.contains("\"credential_file_present\": true"));
+        assert!(!summary.raw_json.contains("raw_test_token_12345"));
+    }
+
+    #[test]
+    fn doctor_summary_fails_closed_for_missing_or_corrupt_config() {
+        let dir = unique_temp_dir("doctor-summary-invalid");
+        let (config_path, cred_path) = (dir.join("endpoint.json"), dir.join("credentials.json"));
+        let missing = DesktopController::doctor_summary(&config_path, &cred_path).unwrap_err();
+        assert!(missing.contains("cannot read endpoint config"), "unexpected missing-config error: {missing}");
+        fs::write(&config_path, "{ not valid json").unwrap();
+        let corrupt = DesktopController::doctor_summary(&config_path, &cred_path).unwrap_err();
+        assert!(corrupt.contains("endpoint config is not valid JSON"), "unexpected corrupt-config error: {corrupt}");
     }
 
     #[test]

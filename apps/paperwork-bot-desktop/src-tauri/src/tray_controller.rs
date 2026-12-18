@@ -16,7 +16,7 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter,
 };
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub type SharedController = Arc<Mutex<DesktopController>>;
 pub type SharedKeepAwake = Arc<KeepAwakeGuard>;
@@ -26,6 +26,7 @@ const MENU_KEEP_AWAKE: &str = "keep_awake";
 const MENU_DOCTOR: &str = "doctor";
 const MENU_QUIT: &str = "quit";
 const KEEP_AWAKE_LABEL: &str = "화면 잠자기 방지 (Keep Awake)";
+const DOCTOR_LABEL: &str = "Doctor (Check Status)";
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis() as u64).unwrap_or(0)
@@ -55,7 +56,7 @@ impl TrayController {
     pub fn install(self: &Arc<Self>, app: &AppHandle) -> Result<(), Box<dyn Error>> {
         let pause = MenuItem::with_id(app, MENU_TOGGLE_PAUSE, "Active / Pause", true, None::<&str>)?;
         let keep_awake = CheckMenuItem::with_id(app, MENU_KEEP_AWAKE, KEEP_AWAKE_LABEL, true, false, None::<&str>)?;
-        let doctor = MenuItem::with_id(app, MENU_DOCTOR, "Doctor", true, None::<&str>)?;
+        let doctor = MenuItem::with_id(app, MENU_DOCTOR, DOCTOR_LABEL, true, None::<&str>)?;
         let quit = MenuItem::with_id(app, MENU_QUIT, "Quit", true, None::<&str>)?;
         let menu = Menu::with_items(app, &[&pause, &keep_awake, &doctor, &quit])?;
         *self.items() = Some(TrayItems { pause, keep_awake });
@@ -82,11 +83,26 @@ impl TrayController {
                 let _ = self.set_keep_awake(app, !self.keep_awake.is_enabled());
             }
             MENU_DOCTOR => {
-                let report = match (default_config_path(), default_cred_path()) {
-                    (Ok(config), Ok(cred)) => DesktopController::doctor_report_json(&config, &cred),
+                let summary = match (default_config_path(), default_cred_path()) {
+                    (Ok(config), Ok(cred)) => DesktopController::doctor_summary(&config, &cred),
                     _ => Err("cannot determine default endpoint paths".to_string()),
                 };
+                let (message, kind) = match &summary {
+                    Ok(summary) => {
+                        let failures = if summary.failed_checks.is_empty() {
+                            "No failed checks.".to_string()
+                        } else {
+                            format!("Failed checks:\n{}", summary.failed_checks.join("\n"))
+                        };
+                        let kind = if summary.overall_ok { MessageDialogKind::Info } else { MessageDialogKind::Warning };
+                        (format!("{}\n\n{failures}", summary.headline), kind)
+                    }
+                    Err(error) => (format!("Doctor could not complete.\n\n{error}"), MessageDialogKind::Error),
+                };
+                app.dialog().message(message).title("Paperwork Bot Doctor").kind(kind).show(|_| {});
+                let report = summary.as_ref().map(|summary| summary.raw_json.clone()).map_err(|error| error.clone());
                 let _ = app.emit("doctor-report", report);
+                let _ = app.emit("doctor-summary", summary);
             }
             MENU_QUIT => {
                 self.keep_awake.shutdown();

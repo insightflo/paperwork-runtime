@@ -163,6 +163,13 @@ pub struct ShellExecResult {
     pub timed_out: bool,
 }
 
+#[cfg(unix)]
+fn kill_process_group(pgid: u32) {
+    let pgid = format!("-{pgid}");
+    let _ = Command::new("kill").args(["-TERM", &pgid]).output();
+    std::thread::sleep(Duration::from_millis(50)); let _ = Command::new("kill").args(["-KILL", &pgid]).output();
+}
+
 /// Runs `command` via `sh -c` (Unix) / `cmd /C` (Windows) with `cwd` confined to an allowed
 /// `Rw` folder. Kills the child on `timeout_ms` (reporting `timed_out`) and truncates
 /// stdout/stderr to `max_output_bytes`.
@@ -197,10 +204,7 @@ pub fn run_local_shell(
         }
         if Instant::now() >= deadline {
             #[cfg(unix)]
-            {
-                let pgid = format!("-{}", child.id());
-                let _ = Command::new("kill").args(["-9", &pgid]).status();
-            }
+            kill_process_group(child.id());
             let _ = child.kill();
             timed_out = true;
             break child.wait().map_err(|e| format!("shell_wait_failed: {e}"))?;
