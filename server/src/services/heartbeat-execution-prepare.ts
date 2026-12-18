@@ -17,6 +17,7 @@ import {
 } from "@paperwork/adapter-utils/instructions";
 import { asBoolean, asString, asStringArray, parseObject } from "@paperwork/adapter-utils/server-utils";
 import { resolvePreparedAdapterGuardPolicy } from "./heartbeat-execution-guards.js";
+import { buildHeartbeatRunMeterLine } from "./heartbeat-run-meter.js";
 
 export const DEFAULT_HEARTBEAT_PROMPT_TEMPLATE =
   "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperwork work. Follow the Paperwork heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
@@ -204,7 +205,17 @@ export async function prepareHeartbeatAdapterExecution(
   const effectiveBootstrapPrompt = excluded.has("bootstrap_prompt") ? "" : renderedBootstrapPrompt;
   const effectiveVisionBrief = excluded.has("vision_delegation_brief") ? "" : visionBrief;
   const effectiveAgentMemoryBrief = excluded.has("agent_memory") ? "" : input.agentMemoryBrief;
-  const prompt = joinPromptSections([effectiveBootstrapPrompt, runtimeBrief, effectiveVisionBrief, effectiveAgentMemoryBrief, renderedHeartbeatPrompt]);
+  const effectiveRunMeterLine = excluded.has("run_meter")
+    ? ""
+    : buildHeartbeatRunMeterLine({ runtime, context, config, resumeSessionId });
+  const prompt = joinPromptSections([
+    effectiveBootstrapPrompt,
+    runtimeBrief,
+    effectiveVisionBrief,
+    effectiveAgentMemoryBrief,
+    effectiveRunMeterLine,
+    renderedHeartbeatPrompt,
+  ]);
   const promptMetrics: Record<string, number> = {
     promptChars: prompt.length,
     bootstrapPromptChars: effectiveBootstrapPrompt.length,
@@ -212,6 +223,7 @@ export async function prepareHeartbeatAdapterExecution(
     heartbeatPromptChars: renderedHeartbeatPrompt.length,
     ...(systemPrompt !== undefined ? { systemPromptChars: systemPrompt.length } : {}),
     ...(effectiveVisionBrief ? { visionDelegationPromptChars: effectiveVisionBrief.length } : {}),
+    ...(effectiveRunMeterLine ? { runMeterChars: effectiveRunMeterLine.length } : {}),
   };
 
   const guardPolicy = input.guardPolicy ?? resolvePreparedAdapterGuardPolicy({ adapterType, config });
