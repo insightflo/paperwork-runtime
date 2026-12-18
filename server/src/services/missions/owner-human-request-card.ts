@@ -182,6 +182,7 @@ export async function lockOwnerHumanCurrentCard(auth: OwnerHumanAuthority,
   const selected = storedInput ?? expected;
   if (card && !sameOwnerHumanValue(input, expected) && !sameOwnerHumanValue(input, selected)) return fail();
   if (card) assertCard(card, selected, lifetime.authorAgentId);
+  if (card?.status === "cancelled") throw conflict("owner_human_request_card_cancelled");
   return { current, input: selected, card: card ?? null };
 }
 

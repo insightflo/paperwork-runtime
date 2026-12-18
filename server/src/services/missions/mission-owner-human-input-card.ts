@@ -497,7 +497,7 @@ async function replayHistoricalDefaultHumanInputCard(db: Db, spec: MissionOwnerH
   const [card] = await db.select().from(operatorDecisions).where(and(
     eq(operatorDecisions.companyId, spec.companyId), eq(operatorDecisions.requestKey, historical.requestKey),
   )).limit(1);
-  if (!card) return null;
+  if (!card || card.status === "cancelled") return null;
   let stored: CreateOperatorDecisionInput;
   try {
     stored = validateAndHashOperatorDecisionCreate({
