@@ -235,7 +235,7 @@
     "ui/src/pages/EnterpriseBots.tsx": 3,
     "ui/src/pages/ExecutionWorkspaceDetail.tsx": 4,
     "ui/src/pages/HumanOperator.tsx": 15,
-    "ui/src/pages/Inbox.tsx": 19,
+    "ui/src/pages/Inbox.tsx": 7,
     "ui/src/pages/instance-general/DiskPressureThresholdsCard.tsx": 1,
     "ui/src/pages/instance-general/DiskStoragePanel.tsx": 5,
     "ui/src/pages/instance-general/RetentionTab.tsx": 4,
