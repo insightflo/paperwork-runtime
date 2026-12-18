@@ -134,12 +134,12 @@ fn shell_exec_is_confined_and_killed_on_timeout() {
     assert_eq!(err, "folder_read_only");
 
     let started = Instant::now();
-    let killed = run_local_shell(&grants, &rw, "sleep 5", 300, 1_024).unwrap();
+    let killed = run_local_shell(&grants, &rw, "sleep 5 & wait", 300, 1_024).unwrap();
     assert!(killed.timed_out, "child must be reported as timed out");
     assert_ne!(killed.exit_code, 0);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "timeout must kill the child promptly"
+        started.elapsed() < Duration::from_millis(1_500),
+        "timeout must kill the whole process group before grandchildren can hold pipes open"
     );
 
     let capped =
