@@ -15,6 +15,13 @@ import { createHeartbeatAgentStatusFinalize } from "./heartbeat-agent-status-fin
 import { createHeartbeatQueueClaim } from "./heartbeat-queue-claim.js";
 import { createHeartbeatCorrectionDelivery } from "./heartbeat-correction-delivery.js";
 import { createHeartbeatTerminalReleaseDrain } from "./heartbeat-terminal-release-drain.js";
+import {
+  createReleasePostTransactionQueues,
+  flushReleasePostTransactionFollowUps,
+  MISSING_EVIDENCE_REDISPATCH_BUDGET,
+  MISSING_EVIDENCE_REQUIRED_ACTION,
+} from "./heartbeat-release-post-tx-flush.js";
+import { createHeartbeatPublicSurface } from "./heartbeat-public-surface.js";
 import { createHeartbeatRuntimeSessionApi } from "./heartbeat-runtime-session-api.js";
 import { createHeartbeatShutdownInterrupt } from "./heartbeat-shutdown-interrupt.js";
 import { createHeartbeatExecutionLockReaper } from "./heartbeat-execution-lock-reaper.js";
@@ -24,7 +31,7 @@ export { resolveRuntimeSessionParamsForWorkspace } from "./heartbeat-workspace-s
 export type { ResolvedWorkspaceForRun } from "./heartbeat-workspace-session.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, is, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, is, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { withTxTimeout, type Db } from "@paperwork/db";
 import type { BillingType, HeartbeatRunStatus } from "@paperwork/shared";
@@ -35,7 +42,6 @@ import {
   activityLog,
   companies,
   costEvents,
-  heartbeatRunEvents,
   heartbeatRuns,
   workflowRuns,
   workflowTransitionEvents,
@@ -52,7 +58,7 @@ import {
   workflowDefinitions,
   workflowStepRuns,
 } from "@paperwork/db";
-import { conflict, notFound } from "../errors.js";
+import { conflict } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
 import { getRunLogStore } from "./run-log-store.js";
@@ -131,7 +137,6 @@ import { buildHeartbeatWorkspaceContext } from "./heartbeat-run-workspace-contex
 import { capHeartbeatRunResultJsonForStorage, summarizeHeartbeatRunResultJson } from "./heartbeat-run-summary.js";
 import {
   attentionHeartbeatRuns,
-  clampRunListLimit,
   countHeartbeatRuns,
   listHeartbeatRunSummaryPage,
   statsHeartbeatRuns,
@@ -218,12 +223,9 @@ import { missionPlanArtifactService } from "./mission-plan-artifacts.js";
 import { missionService } from "./missions.js";
 import { type PlanQaWakeupHandler, type PlanningIssueWakeupHandler } from "./mission-owner-plan-decisions.js";
 import { blockMissionPlanQaCompletionWithoutLedger, hasMissionPlanQaCompletionLedger } from "./missions/mission-plan-qa-completion-gate.js";
-import { insertMissingEvidenceOperatorCard } from "./missions/missing-evidence-card.js";
-import { isMissionTerminalOperatorDecisionRejection } from "./missions/operator-decision-mission-scope.js";
 import { buildMissionOwnerPlanningContext } from "./missions/mission-owner-planning-context.js";
 import { createPlanQaWakeupHandler, createPlanningIssueWakeupHandler } from "./missions/plan-qa-wakeup.js";
 import { buildMissingWorkProductRegistrationGateComment } from "./work-products/artifact-registration-instructions.js";
-import { handleDelegatedArtifactHandback } from "./delegated-artifact-handback.js";
 import {
   MISSION_OWNER_DECISION_OPTIONS,
   parseMissionOwnerActionMarker,
@@ -273,7 +275,6 @@ import {
   WORK_PRODUCT_REGISTRATION_RETRY_BUDGET,
   WORK_PRODUCT_REGISTRATION_RETRY_REQUIRED_ACTION,
   countPriorWorkProductRegistrationAutoBlocks,
-  flushWorkProductRegistrationRetries,
   type WorkProductRegistrationRetryEntry,
 } from "./heartbeat-wp-registration-retry.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
@@ -331,7 +332,7 @@ import { isC5PreInvocationRollback, QaRemediationAdmissionHold, readC5NotInvoked
   type QaRemediationSharedAdmissionRuntime }
   from "./workflow/control-flow/qa-remediation-admission-root.js";
 import type { QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
-import { lifecycleActiveClause, lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
+import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { createHeartbeatQueuedStaleRecovery } from "./heartbeat-queued-stale-recovery.js";
 import {
   countSessionFileMessages,
@@ -3812,34 +3813,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
       if (prior.kind === "held") return { kind: "release_unproven", reason: prior.reason };
     }
-    const postTransactionWorkflowIssueSyncIssueIds = new Set<string>();
-    const queuePostTransactionWorkflowIssueSync = (issueId: string | null | undefined) => {
-      if (issueId) postTransactionWorkflowIssueSyncIssueIds.add(issueId);
-    };
-    // [GAZ-315] mission_main_executor_unblock 은 raw tx.update(done) auto-complete 로 닫히면
-    //   assertCanCompleteOwnerActionWithHandback 가 우회된다. checkout 필드는 tx 내에서 정리하되
-    //   done 전환은 post-tx completeUnblockActionWithSourceHandback(issueService.update → guard) 에게
-    //   넘긴다. owner-recovery happy path 는 유지된다(report 기록 → guard 통과 → done).
-    const postTransactionUnblockCompletions: Array<{ issueId: string; companyId: string; agentId: string | null }> = [];
-    const queuePostTransactionUnblockCompletion = (entry: { issueId: string; companyId: string; agentId: string | null }) => {
-      postTransactionUnblockCompletions.push(entry);
-    };
-    const postTransactionDelegatedArtifactHandbacks: Array<{
-      childIssueId: string;
-      childWorkProductId: string;
-      sourceRunId: string;
-    }> = [];
-    // [slice-4 closeout evidence gate] post-tx bounded re-dispatch / exception card for runs that
-    //   succeeded without the completion evidence their issue contract requires. Budget-capped:
-    //   attempts 1..MISSING_EVIDENCE_REDISPATCH_BUDGET re-dispatch (when no live wake coverage),
-    //   beyond that a single operator_decisions exception card (requestKey missing-evidence:<issueId>).
-    const MISSING_EVIDENCE_REDISPATCH_BUDGET = 2;
-    const MISSING_EVIDENCE_REQUIRED_ACTION = "register the required work product via the official Workflow API and call workflow/complete";
-    const postTransactionMissingEvidenceRedispatches: Array<{
-      companyId: string; issueId: string; agentId: string; missionId: string | null;
-      attempt: number; requiredAction: string;
-    }> = [];
-    const postTransactionWorkProductRegistrationRetries: WorkProductRegistrationRetryEntry[] = [];
+    const releasePostTransactionQueues = createReleasePostTransactionQueues();
+    const {
+      postTransactionWorkflowIssueSyncIssueIds,
+      queuePostTransactionWorkflowIssueSync,
+      postTransactionUnblockCompletions,
+      queuePostTransactionUnblockCompletion,
+      postTransactionDelegatedArtifactHandbacks,
+      postTransactionMissingEvidenceRedispatches,
+      postTransactionWorkProductRegistrationRetries,
+    } = releasePostTransactionQueues;
     const transactionResult = await withTxTimeout(db, async (tx) => {
       // [recovery liveness hardening] recovery lane(skipLocked=true) 에서만 행 락 대기가 lane 을
       // 막지 않도록 bounded 한다: lock_timeout/statement_timeout + FOR UPDATE SKIP LOCKED 로
@@ -5012,132 +4995,20 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         : { kind: "release_unproven", reason: "exact_issue_release_or_manifest_unproven" };
     }
 
-    const transactionObject =
-      !!transactionResult && typeof transactionResult === "object" ? transactionResult : null;
-    const transactionRecord = transactionObject as Record<string, unknown> | null;
-    type PostTransactionRequestChangesOwnerAction =
-      Parameters<typeof ensureMissionOwnerActionForRequestChanges>[0];
-    const hasPostTransactionRequestChangesOwnerAction =
-      !!transactionObject && "postTransactionRequestChangesOwnerAction" in transactionObject;
-    const postTransactionRequestChangesOwnerAction = hasPostTransactionRequestChangesOwnerAction
-      ? transactionRecord?.postTransactionRequestChangesOwnerAction as PostTransactionRequestChangesOwnerAction
-      : null;
-    // [structured plan-decision authority] comment-driven postTransactionMissionOwnerPlanDecision
-    //   / recordMissionOwnerPlanDecisionAfterComment was intentionally removed (655e889). Do not
-    //   restore NL comment parsing as plan-decision control-plane authority.
-    const hasPromotedRunField = !!transactionObject && "promotedRun" in transactionObject;
-    let promotedRun = (
-      hasPromotedRunField || hasPostTransactionRequestChangesOwnerAction
-        ? transactionRecord?.promotedRun
-        : transactionResult
-    ) as typeof heartbeatRuns.$inferSelect | null | undefined;
-
-    if (postTransactionRequestChangesOwnerAction) {
-      await ensureMissionOwnerActionForRequestChanges(postTransactionRequestChangesOwnerAction);
-    }
-
-    if (postTransactionWorkflowIssueSyncIssueIds.size > 0) {
-      const { workflowService } = await import("./workflow/engine.js");
-      for (const issueId of postTransactionWorkflowIssueSyncIssueIds) {
-        await workflowService.syncRunStatusForIssue(db, issueId, "heartbeat_promotion");
-      }
-    }
-
-    // [GAZ-315] flush deferred unblock closeout through the guarded handback route. This writes the
-    //   validated report (+ native dispatch / Oversight handoff as applicable) and sets done via
-    //   issueService.update → assertCanCompleteOwnerActionWithHandback fires. Happy path preserved.
-    if (postTransactionUnblockCompletions.length > 0) {
-      const { completeUnblockActionWithSourceHandback } = await import("./missions/owner-action-completion.js");
-      for (const entry of postTransactionUnblockCompletions) {
-        await completeUnblockActionWithSourceHandback(db, {
-          unblockIssueId: entry.issueId,
-          companyId: entry.companyId,
-          actor: { agentId: entry.agentId },
-          workflowSyncSource: "heartbeat_promotion",
-        }).catch((err: unknown) => {
-          logger.warn({ err, issueId: entry.issueId }, "failed to close mission_main_executor_unblock via handback guard");
-        });
-      }
-    }
-
-    // [slice-4 closeout evidence gate] Bounded post-tx follow-up for successful runs that registered
-    //   none of the required completion evidence. Within budget: re-dispatch once via enqueueWakeup
-    //   when no live wake coverage exists for the issue. Beyond budget: raise ONE operator_decisions
-    //   exception card (idempotent requestKey); card failure must never break closeout.
-    if (postTransactionWorkProductRegistrationRetries.length > 0) {
-      await flushWorkProductRegistrationRetries(db, enqueueWakeup, postTransactionWorkProductRegistrationRetries);
-    }
-
-    if (postTransactionMissingEvidenceRedispatches.length > 0) {
-      const { hasLiveWakeCoverage } = await import("./missions/qa-rework-cap-oversight-wake.js");
-      for (const entry of postTransactionMissingEvidenceRedispatches) {
-        try {
-          if (entry.attempt > MISSING_EVIDENCE_REDISPATCH_BUDGET) {
-            const outcome = await insertMissingEvidenceOperatorCard(db, entry);
-            if (outcome === "replayed") {
-              logger.info({ issueId: entry.issueId }, "missing-evidence exception card already exists; skipped");
-            }
-          } else {
-            const covered = await hasLiveWakeCoverage(db, entry.companyId, entry.issueId);
-            if (!covered) {
-              await enqueueWakeup(entry.agentId, {
-                reason: "missing_evidence_redispatch",
-                triggerDetail: "closeout evidence missing after successful run",
-                contextSnapshot: {
-                  issueId: entry.issueId,
-                  ...(entry.missionId ? { missionId: entry.missionId } : {}),
-                  requiredAction: entry.requiredAction,
-                  attempt: entry.attempt,
-                },
-                source: "on_demand",
-                requestedByActorType: "system",
-                requestedByActorId: "heartbeat",
-                idempotencyKey: `missing-evidence-redispatch:${entry.issueId}:${entry.attempt}`,
-              });
-            }
-          }
-        } catch (err) {
-          if (!isMissionTerminalOperatorDecisionRejection(err)) {
-            logger.warn({ err, ...entry }, "missing-evidence closeout follow-up failed");
-          }
-        }
-      }
-    }
-
-    for (const delegatedHandback of postTransactionDelegatedArtifactHandbacks) {
-      await handleDelegatedArtifactHandback({
-        db,
-        heartbeat: { wakeup: enqueueWakeup },
-        childIssueId: delegatedHandback.childIssueId,
-        childWorkProductId: delegatedHandback.childWorkProductId,
-        sourceRunId: delegatedHandback.sourceRunId,
-        requestedByActorType: "system",
-        requestedByActorId: "heartbeat",
-      }).catch((err: unknown) => {
-        logger.warn(
-          {
-            err,
-            childIssueId: delegatedHandback.childIssueId,
-            childWorkProductId: delegatedHandback.childWorkProductId,
-          },
-          "failed to hand back delegated artifact to parent workflow issue",
-        );
-      });
-    }
-
-    if (transactionObject && "correctionCandidate" in transactionObject) {
-      return deliverStoredQaCorrectionWake(
-        (transactionRecord!.correctionCandidate as { wakeupRequestId: string }).wakeupRequestId,
-        options.skipLocked === true ? "recovery_skip_locked" : "public_callback",
-        options.resumeQueue !== false,
-      );
-    }
-    if (transactionObject && "operatorDeferredAgentId" in transactionObject) {
-      if (options.resumeQueue !== false) await startNextQueuedRunForAgent(String(transactionRecord!.operatorDeferredAgentId)); return; }
-    if (!promotedRun) return;
-    publishQueuedRun(promotedRun);
-
-    if (options.resumeQueue !== false) await startNextQueuedRunForAgent(promotedRun.agentId);
+    return flushReleasePostTransactionFollowUps({
+      db,
+      logger,
+      enqueueWakeup,
+      startNextQueuedRunForAgent,
+      publishQueuedRun,
+      deliverStoredQaCorrectionWake,
+      ensureMissionOwnerActionForRequestChanges,
+    }, {
+      transactionResult,
+      queues: releasePostTransactionQueues,
+      skipLocked: options.skipLocked,
+      resumeQueue: options.resumeQueue,
+    });
   }
 
   const { runTerminalReleaseContinuation } = createHeartbeatTerminalReleaseDrain({
@@ -5178,25 +5049,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     await cancelBudgetScope(scope);
   }
 
-  return {
-    list: async (companyId: string, agentId?: string, limit?: number) => {
-      const effectiveLimit = clampRunListLimit(limit);
-      const rows = await db
-        .select(heartbeatRunListColumns)
-        .from(heartbeatRuns)
-        .where(
-          agentId
-            ? and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.agentId, agentId))
-            : eq(heartbeatRuns.companyId, companyId),
-        )
-        .orderBy(desc(heartbeatRuns.createdAt))
-        .limit(effectiveLimit);
+  const publicSurface = createHeartbeatPublicSurface({
+    db,
+    getRun,
+    runLogStore,
+    getCurrentUserRedactionOptions,
+    enqueueWakeup,
+  });
 
-      return rows.map((row) => ({
-        ...row,
-        resultJson: summarizeHeartbeatRunResultJson(row.resultJson),
-      }));
-    },
+  return {
+    list: publicSurface.list,
 
     listSummaryPage: (input: { companyId: string; agentId?: string; limit?: number; cursor?: { createdAt: Date; id: string } | null }) =>
       listHeartbeatRunSummaryPage(db, input),
@@ -5218,50 +5080,11 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
     resetRuntimeSession: runtimeSessionApi.resetRuntimeSession,
 
-    listEvents: (runId: string, afterSeq = 0, limit = 200) =>
-      db
-        .select()
-        .from(heartbeatRunEvents)
-        .where(and(eq(heartbeatRunEvents.runId, runId), gt(heartbeatRunEvents.seq, afterSeq)))
-        .orderBy(asc(heartbeatRunEvents.seq))
-        .limit(Math.max(1, Math.min(limit, 1000))),
+    listEvents: publicSurface.listEvents,
 
-    readLog: async (runId: string, opts?: { offset?: number; limitBytes?: number }) => {
-      const run = await getRun(runId);
-      if (!run) throw notFound("Heartbeat run not found");
-      if (!run.logStore || !run.logRef) throw notFound("Run log not found");
+    readLog: publicSurface.readLog,
 
-      const result = await runLogStore.read(
-        {
-          store: run.logStore as "local_file",
-          logRef: run.logRef,
-        },
-        opts,
-      );
-
-      return {
-        runId,
-        store: run.logStore,
-        logRef: run.logRef,
-        ...result,
-        content: redactCurrentUserText(result.content, await getCurrentUserRedactionOptions()),
-      };
-    },
-
-    invoke: async (
-      agentId: string,
-      source: "timer" | "assignment" | "on_demand" | "automation" | "scheduler" = "on_demand",
-      contextSnapshot: Record<string, unknown> = {},
-      triggerDetail: string = "manual",
-      actor?: { actorType?: "user" | "agent" | "system"; actorId?: string | null },
-    ) =>
-      enqueueWakeup(agentId, {
-        source,
-        triggerDetail,
-        contextSnapshot,
-        requestedByActorType: actor?.actorType,
-        requestedByActorId: actor?.actorId ?? null,
-      }),
+    invoke: publicSurface.invoke,
 
     wakeup: enqueueWakeup,
 
@@ -5318,59 +5141,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     resumeQaCorrectionWake: (wakeupRequestId: string) =>
       deliverStoredQaCorrectionWake(wakeupRequestId, "public_callback", true),
 
-    tickTimers: async (now = new Date()) => {
-      const allAgents = await db.select().from(agents);
-      let checked = 0;
-      let enqueued = 0;
-      let skipped = 0;
-
-      for (const agent of allAgents) {
-        if (agent.status === "paused" || agent.status === "terminated" || agent.status === "pending_approval") continue;
-        const policy = parseHeartbeatPolicy(agent);
-        if (!policy.enabled || policy.intervalSec <= 0) continue;
-
-        checked += 1;
-        const baseline = new Date(agent.lastHeartbeatAt ?? agent.createdAt).getTime();
-        const elapsedMs = now.getTime() - baseline;
-        if (elapsedMs < policy.intervalSec * 1000) continue;
-
-        // [수정시 영향] 이 에이전트가 이미 in-flight run 을 가지고 있으면
-        // timer wake 를 skip 한다. run 이 finalize 되지 않아 lastHeartbeatAt 가
-        // 갱신되지 않더라도, active run 이 존재하면 매 tick 새 wake 를 만들지
-        // 않는다(매 tick 재발사 + queued run 적체 방지).
-        const activeRun = await db
-          .select({ id: heartbeatRuns.id })
-          .from(heartbeatRuns)
-          .where(
-            and(
-              eq(heartbeatRuns.agentId, agent.id),
-              await lifecycleInFlightClause(db),
-            ),
-          )
-          .limit(1);
-        if (activeRun.length > 0) {
-          skipped += 1;
-          continue;
-        }
-
-        const run = await enqueueWakeup(agent.id, {
-          source: "timer",
-          triggerDetail: "system",
-          reason: "heartbeat_timer",
-          requestedByActorType: "system",
-          requestedByActorId: "heartbeat_scheduler",
-          contextSnapshot: {
-            source: "scheduler",
-            reason: "interval_elapsed",
-            now: now.toISOString(),
-          },
-        });
-        if (run) enqueued += 1;
-        else skipped += 1;
-      }
-
-      return { checked, enqueued, skipped };
-    },
+    tickTimers: publicSurface.tickTimers,
 
     finalizeLinkedRunsForIssueStatus,
     backfillTerminalRunEvidence,
@@ -5380,16 +5151,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
     cancelBudgetScopeWork,
 
-    getActiveRunForAgent: async (agentId: string) => {
-      const activeClause = await lifecycleActiveClause(db);
-      const [run] = await db
-        .select()
-        .from(heartbeatRuns)
-        .where(and(eq(heartbeatRuns.agentId, agentId), activeClause))
-        .orderBy(desc(heartbeatRuns.startedAt))
-        .limit(1);
-      return run ?? null;
-    },
+    getActiveRunForAgent: publicSurface.getActiveRunForAgent,
   };
 }
 import { isPgUniqueViolation } from "./pg-error.js";
@@ -5400,7 +5162,6 @@ import { truncateDisplayId, getAdapterSessionCodec, buildMissionSessionSecretNam
 import { enrichWakeContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { normalizeLedgerBillingType, resolveLedgerBiller, normalizeBilledCostCents, missionRuntimeCostCents, resolveLedgerScopeForRun } from "./heartbeat-cost-ledger-context.js";
 import { ensureManagedProjectWorkspace, formatRuntimeWorkspaceWarningLog, REPO_ONLY_CWD_SENTINEL } from "./heartbeat-managed-workspace.js";
-import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
 import { applyPaperclipApiContext } from "./heartbeat-api-address.js";
 import { parseIssueAssigneeAdapterOverrides } from "./heartbeat-assignee-adapter-overrides.js";
 import {
@@ -5414,7 +5175,6 @@ import {
   TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE,
 } from "./heartbeat-retry-context.js";
 import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
-import { heartbeatRunListColumns } from "./heartbeat-bounded-reads.js";
 import { bindHeartbeatC5OwnerRuntime } from "./heartbeat-c5-runtime-context.js";
 import { activeHeartbeatExecutionFrames, activeHeartbeatExecutionFramesByDb, type ActiveHeartbeatExecutionFrame } from "./heartbeat-execution-frames.js";
 import { isPrestartUnprovenWorkflowCancel, releasePrestartUnprovenCancelIssue, shouldAutoBlockFailedOwnerRun } from "./heartbeat-prestart-cancel-release.js";
