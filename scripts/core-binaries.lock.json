@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "version": "v0.1.0",
+  "releaseRepo": "insightflo/paperwork-core-releases",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "asset": "paperwork-core-aarch64-apple-darwin.tar.gz",
+      "sha256": "4c5d08a64714bfc44900ab36d43644034ba4913278b80003e12074463898b592"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "asset": "paperwork-core-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "813a98e34629dd3e00995812c3260fbd0e260c7f044433487419464b37948488"
+    }
+  }
+}

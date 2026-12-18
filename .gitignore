@@ -89,6 +89,7 @@ server/seed-*.mjs
 packages/db/seed-*.mjs
 
 # Project-specific runtime dirs
+.paperwork-core/
 .paperclip/
 .paperclip-worktrees/
 .paperclip-local/
