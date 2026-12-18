@@ -176,6 +176,8 @@ export async function applyOwnerCapOverrideRetry(db: Db, input: { companyId: str
       if (accepted.kind !== "cap_override_applied" && accepted.kind !== "cap_override_already_applied") {
         throw new Error("cap-override-queue-refused");
       }
+      const runStartedAtRes = await tx.update(r).set({ startedAt: forwardAppliedAt }).where(and(eq(r.id, run.id), eq(r.companyId, companyId), eq(r.status, "running"), cas(r.startedAt, run.startedAt), isNull(r.completedAt))).returning({ id: r.id });
+      if (runStartedAtRes.length === 0) throw new Error("cap-override-cas-lost-run-started-at");
       return accepted;
     });
   } catch {

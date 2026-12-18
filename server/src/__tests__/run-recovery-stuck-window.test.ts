@@ -24,9 +24,16 @@ import {
   type BoundaryRunWorld,
 } from "./helpers/run-terminal-boundary-integration-fixtures.js";
 import { callIssueLessRetry } from "./helpers/run-reopen-guard-fixture.js";
+import {
+  capOwnerAction,
+  seedCapExhaustedRun,
+  testWake,
+} from "./helpers/cap-override-fixtures.js";
 import { finalizeRunTerminal } from "../services/workflow/run-terminal-boundary.js";
 import { recoverTerminalRun } from "../services/workflow/run-recovery-authority.js";
 import { reconcileStuckWorkflowRuns } from "../services/workflow/reconciler.js";
+import { scheduleWorkflowStepRetry } from "../services/workflow/step-retry-scheduler.js";
+import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
@@ -174,6 +181,58 @@ describeEP("terminal recovery resets the stuck-reconciler window", () => {
     expect(run?.status).toBe("running");
     expect(run?.startedAt?.getTime()).toBeGreaterThanOrEqual(retryStartedBefore.getTime());
     expect(run?.startedAt?.getTime()).toBeGreaterThan(seeded.originalStartedAt.getTime());
+  });
+
+  it("generic step retry refreshes an old failed run's startedAt and survives the stuck pass", async () => {
+    const seeded = await seedOldRunningRun("tool-retry");
+    await finalizeSeededRun(seeded, "tool-retry");
+    const failedStep = await stepOf(seeded.stepRunId);
+    if (!failedStep) throw new Error("missing finalized step");
+    const retryStartedBefore = new Date();
+
+    const scheduled = await scheduleWorkflowStepRetry(db, {
+      companyId: seeded.world.companyId,
+      workflowRunId: seeded.world.runId,
+      stepRunId: seeded.stepRunId,
+      retryNumber: 1,
+      maxRetries: 2,
+      delaySeconds: 0,
+      observedStatus: "failed",
+      observedRetryCount: failedStep.retryCount,
+      observedCompletedAt: failedStep.completedAt,
+      observedLastDispatchRequestId: failedStep.lastDispatchRequestId,
+      observedMetadataSnapshot: (failedStep.metadata ?? {}) as Record<string, unknown>,
+      errorSummary: failedStep.lastDispatchErrorSummary,
+      observedExecutionGeneration: failedStep.executionGeneration,
+    });
+
+    expect(scheduled.result).toBe("scheduled");
+    const run = await runOf(seeded.world.runId);
+    expect(run?.status).toBe("running");
+    expect(run?.startedAt?.getTime()).toBeGreaterThanOrEqual(retryStartedBefore.getTime());
+    expect(run?.startedAt?.getTime()).toBeGreaterThan(seeded.originalStartedAt.getTime());
+    expect((await reconcileStuckWorkflowRuns(db, 60)).filter((row) => row.runId === seeded.world.runId)).toHaveLength(0);
+  });
+
+  it("cap-override revival refreshes an old failed run's startedAt and survives the stuck pass", async () => {
+    const seededCap = await seedCapExhaustedRun(db);
+    const beforeRun = await runOf(seededCap.workflowRunId);
+    const revivalStartedBefore = new Date();
+
+    const outcome = await dispatchSourceIssueNativeResume(db, {
+      companyId: seededCap.companyId,
+      issueId: seededCap.producerIssueId,
+      allowBlockedIssue: true,
+      ownerAction: capOwnerAction(seededCap),
+      wakeFn: testWake(db),
+    });
+
+    expect(outcome.kind).toBe("cap_override_applied");
+    const run = await runOf(seededCap.workflowRunId);
+    expect(run?.status).toBe("running");
+    expect(run?.startedAt?.getTime()).toBeGreaterThanOrEqual(revivalStartedBefore.getTime());
+    expect(run?.startedAt?.getTime()).toBeGreaterThan(beforeRun?.startedAt?.getTime() ?? 0);
+    expect((await reconcileStuckWorkflowRuns(db, 60)).filter((row) => row.runId === seededCap.workflowRunId)).toHaveLength(0);
   });
 
   it("still settles a genuinely stuck running run older than 60 minutes", async () => {
