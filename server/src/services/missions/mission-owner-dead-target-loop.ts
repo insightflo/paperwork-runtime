@@ -280,6 +280,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
       issueIdentifier: anchor.identifier,
       sourceIssueId: cardContext.effectiveSourceIssueId,
       workflowRunId: cardContext.workflowRunId,
+      resumeEligible: cardContext.resumeEligible,
       structuredOptions: cardContext.structuredOptions,
       recommendedOptionId: cardContext.recommendedOptionId,
       recommendationReason: cardContext.recommendationReason,
