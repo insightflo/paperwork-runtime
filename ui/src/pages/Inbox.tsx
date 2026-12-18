@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "@/lib/router";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { approvalsApi } from "../api/approvals";
@@ -14,9 +14,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
-import { PriorityIcon } from "../components/PriorityIcon";
-import { StatusBadge } from "../components/StatusBadge";
-import { ApprovalPayloadRenderer, approvalLabel } from "../components/ApprovalPayload";
+import { approvalLabel } from "../components/ApprovalPayload";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import { timeAgo } from "../lib/timeAgo";
 import { cn } from "../lib/utils";
@@ -24,11 +22,10 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tabs } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Archive, Check, Inbox as InboxIcon, RotateCcw } from "lucide-react";
+import { Inbox as InboxIcon, RotateCcw } from "lucide-react";
 import { PageTabBar } from "../components/PageTabBar";
-import type { Approval, HeartbeatRun, Issue, JoinRequest } from "@paperwork/shared";
+import type { HeartbeatRun, Issue, JoinRequest } from "@paperwork/shared";
 import {
-  ACTIONABLE_APPROVAL_STATUSES,
   getApprovalsForTab,
   getInboxWorkItems,
   getRecentTouchedIssues,
@@ -45,296 +42,26 @@ import { HumanReviewPacket } from "../components/HumanReviewPacket";
 import { InboxQuickSearch, matchesInboxSearch } from "../components/inbox/InboxQuickSearch";
 import { InboxBulkBar, InboxSelectCheckbox, runBoundedSettled } from "../components/inbox/InboxBulkBar";
 import { selectInboxRange, useInboxTriageShortcuts, type InboxFilterSlot } from "../components/inbox/triage-shortcuts";
+import { InboxAlertRow } from "../components/inbox/InboxDetailPrimitives";
 import {
-  clampText,
-  DetailFrom,
-  EvidenceSnippet,
-  InboxAlertRow,
-  MAX_DESCRIPTION_CHARS,
-  MetaGrid,
-} from "../components/inbox/InboxDetailPrimitives";
+  archivedApprovalKey,
+  isDecidableApproval,
+  summarizeItem,
+  triageKey,
+  updateIdSet,
+  type InboxCategoryFilter,
+  type SectionKey,
+  type TelemetryFilter,
+  type TriageItem,
+  type TriageSummary,
+} from "../lib/inboxTriage";
+import { Kbd, STRIP_CLASS, TACTILE_SURFACE, TOOLBAR_CLASS, TriageListRow } from "../components/inbox/InboxTriageList";
+import { DetailPane, InboxDetailBody } from "../components/inbox/InboxDetailBody";
 import {
   attentionItemToRun,
   isFailedRunAttentionItem,
   useInboxHeartbeatData,
 } from "../hooks/useInboxHeartbeatData";
-
-type InboxCategoryFilter = "everything" | "issues_i_touched" | "join_requests" | "approvals" | "failed_runs" | "alerts";
-/** Telemetry-strip filter keys; "none" shows everything. */
-type TelemetryFilter = "none" | "approvals" | "failed" | "joins" | "alerts" | "live";
-type SectionKey = "work_items" | "join_requests" | "alerts";
-
-type TriageItem = InboxWorkItem;
-type TriageKind = TriageItem["kind"];
-
-/** Stable list/detail identity per work item. */
-function triageKey(item: TriageItem): string {
-  if (item.kind === "issue") return `issue:${item.issue.id}`;
-  if (item.kind === "approval") return `approval:${item.approval.id}`;
-  return `run:${item.run.id}`;
-}
-
-/**
- * Archive (dismiss) key for an approval. Scoped to its current status so a
- * locally archived request that later changes state reappears in the triage
- * list instead of staying hidden.
- */
-function archivedApprovalKey(approval: Approval): string {
-  return `approval:${approval.id}:${approval.status}`;
-}
-
-/** Approvals that can be decided right from the inbox (same rule as the old row). */
-function isDecidableApproval(approval: Approval): boolean {
-  return approval.type !== "budget_override_required" && ACTIONABLE_APPROVAL_STATUSES.has(approval.status);
-}
-
-/** Full failure text for the detail pane (error first, stderr as fallback). */
-function runFailureDetail(run: HeartbeatRun): string {
-  return run.error?.trim() || run.stderrExcerpt?.trim() || "Run exited with an error.";
-}
-
-const DIFF_KEYS = ["diff", "patch", "unifiedDiff"];
-const EVIDENCE_KEYS = ["evidence", "rationale", "justification", "reason"];
-
-/** Pull a diff/evidence text out of an approval payload, diffs first. */
-function approvalSnippet(payload: Record<string, unknown>): { text: string; isDiff: boolean } | null {
-  const find = (keys: string[]): string | null => {
-    for (const key of keys) {
-      const value = payload[key];
-      if (typeof value === "string" && value.trim()) return value;
-    }
-    return null;
-  };
-  const diff = find(DIFF_KEYS);
-  if (diff) return { text: diff, isDiff: true };
-  const evidence = find(EVIDENCE_KEYS);
-  return evidence ? { text: evidence, isDiff: false } : null;
-}
-
-const PILL = "shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-3.5 tracking-[0.1em]";
-
-const CATEGORY: Record<TriageKind, { label: string; className: string }> = {
-  issue: {
-    label: "Issue",
-    className: "border border-blue-500/25 bg-blue-500/10 text-blue-700 dark:border-[var(--pw-cobalt)]/30 dark:bg-[var(--pw-cobalt)]/12 dark:text-[#93c5fd]",
-  },
-  approval: {
-    label: "Approval",
-    className: "border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#fcd34d]",
-  },
-  failed_run: {
-    label: "Failed run",
-    className: "border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:border-[#f87171]/35 dark:bg-[#f87171]/12 dark:text-[#fca5a5]",
-  },
-};
-
-const TACTILE_SURFACE =
-  "tactile-card rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-card";
-const STRIP_CLASS =
-  "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-card";
-const TOOLBAR_CLASS =
-  "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 px-2 dark:border-white/[0.08] dark:bg-none dark:bg-card";
-
-const KBD =
-  "rounded-md border border-slate-200/90 bg-white px-1.5 font-mono text-[10px] leading-4 text-slate-600 shadow-[inset_0_-1px_0_rgba(15,23,42,0.06)] dark:border-white/[0.1] dark:bg-background dark:text-[#8b97ad]";
-
-function Kbd({ children }: { children: string }) {
-  return <kbd className={KBD}>{children}</kbd>;
-}
-
-interface TriageSummary {
-  title: string;
-  agent: string;
-  time: string;
-  unread: boolean;
-  detailTo: string;
-}
-
-function summarizeItem(item: TriageItem, lang: ReturnType<typeof useCompanyLanguage>, agentName: (id: string | null) => string | null, issueById: Map<string, Issue>): TriageSummary {
-  if (item.kind === "issue") {
-    const issue = item.issue;
-    return {
-      title: issue.title,
-      agent: agentName(issue.assigneeAgentId) ?? "Unassigned",
-      time: issue.lastExternalCommentAt ? `commented ${timeAgo(issue.lastExternalCommentAt)}` : `updated ${timeAgo(issue.updatedAt)}`,
-      unread: !!issue.isUnreadForMe,
-      detailTo: `/issues/${issue.identifier ?? issue.id}`,
-    };
-  }
-  if (item.kind === "approval") {
-    const approval = item.approval;
-    return {
-      title: approvalLabel(approval.type, approval.payload, lang),
-      agent: agentName(approval.requestedByAgentId) ?? (approval.requestedByUserId ? "Board member" : approval.requestedByPluginId ? "Plugin" : "System"),
-      time: `updated ${timeAgo(approval.updatedAt)}`,
-      unread: ACTIONABLE_APPROVAL_STATUSES.has(approval.status),
-      detailTo: `/approvals/${approval.id}`,
-    };
-  }
-  const run = item.run;
-  const issueId = readIssueIdFromRun(run);
-  const issue = issueId ? issueById.get(issueId) ?? null : null;
-  return {
-    title: issue ? `${issue.identifier ?? issue.id.slice(0, 8)} · ${issue.title}` : "Failed run",
-    agent: agentName(run.agentId) ?? "Unknown agent",
-    time: `failed ${timeAgo(run.createdAt)}`,
-    unread: true,
-    detailTo: `/agents/${run.agentId}/runs/${run.id}`,
-  };
-}
-
-function updateIdSet(setter: Dispatch<SetStateAction<Set<string>>>, ids: readonly string[], add: boolean) {
-  if (ids.length === 0) return;
-  setter((prev) => {
-    const next = new Set(prev);
-    for (const id of ids) {
-      if (add) next.add(id);
-      else next.delete(id);
-    }
-    return next;
-  });
-}
-
-/** Compact scannable master-list row with Combo 1 status pulses and touch-safe quick actions. */
-function TriageListRow({
-  item, summary, selected, checked, live, onSelect, onToggleCheck,
-  onApprove, approveDisabled, approveTitle,
-  onRetry, retryDisabled, retrying, retryTitle, retryLabel,
-  onArchive, archiveDisabled, archiveTitle,
-}: {
-  item: TriageItem; summary: TriageSummary; selected: boolean; checked?: boolean; live: boolean;
-  onSelect: () => void; onToggleCheck?: (shiftKey: boolean) => void;
-  onApprove?: () => void; approveDisabled?: boolean; approveTitle?: string;
-  onRetry?: () => void; retryDisabled?: boolean; retrying?: boolean; retryTitle?: string; retryLabel?: string;
-  onArchive?: () => void; archiveDisabled?: boolean; archiveTitle?: string;
-}) {
-  const retryable = item.kind === "failed_run" && !!onRetry;
-  const category = CATEGORY[item.kind];
-  const indicatorClass = live
-    ? "bg-emerald-700 animate-pulse dark:bg-emerald-300"
-    : item.kind === "failed_run"
-      ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.7)] animate-pulse dark:bg-destructive"
-      : item.kind === "approval" && summary.unread
-        ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.65)] animate-pulse dark:bg-amber-400"
-        : summary.unread
-          ? "bg-blue-500 shadow-[0_0_6px_rgba(96,165,250,0.65)] dark:bg-[var(--pw-cobalt)]"
-          : "bg-transparent";
-  const rowActionBtn =
-    "inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center rounded-md border opacity-100 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-7 sm:min-w-7 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100";
-  return (
-    <li
-      className={cn(
-        "group relative flex items-stretch border-b border-border/70 transition-colors last:border-b-0",
-        selected
-          ? "bg-primary/10 shadow-[inset_2px_0_0_var(--pw-cobalt)]"
-          : checked
-            ? "bg-accent/40"
-            : "hover:bg-accent/40",
-      )}
-    >
-      {onToggleCheck && (
-        <div className="flex shrink-0 items-center pl-2.5">
-          <InboxSelectCheckbox checked={!!checked} ariaLabel={`Select ${summary.title}`} onToggle={onToggleCheck} />
-        </div>
-      )}
-      <button
-        type="button"
-        onClick={onSelect}
-        data-triage-key={triageKey(item)}
-        aria-current={selected ? "true" : undefined}
-        className="grid min-w-0 flex-1 cursor-pointer grid-cols-[0.625rem_minmax(0,1fr)] items-start gap-x-2.5 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <span className={cn("mt-[6px] h-2 w-2 rounded-full", indicatorClass)} aria-hidden="true" />
-        <span className="block min-w-0">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn(PILL, category.className)}>{category.label}</span>
-            <span className={cn("min-w-0 truncate text-xs", summary.unread ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
-              {summary.title}
-            </span>
-          </span>
-          <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
-            {live && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-700/35 bg-emerald-700/10 px-1.5 py-px text-[10px] font-semibold text-emerald-700 dark:border-emerald-300/35 dark:bg-emerald-300/12 dark:text-emerald-300">
-                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-700 animate-pulse dark:bg-emerald-300" />
-                Live
-              </span>
-            )}
-            <span className="min-w-0 truncate font-medium text-foreground/80">{summary.agent}</span>
-            <span className="shrink-0 opacity-50">·</span>
-            <span className="shrink-0">{summary.time}</span>
-          </span>
-        </span>
-      </button>
-      <div className="flex shrink-0 items-center gap-1 pr-2">
-        {onApprove && (
-          <button
-            type="button"
-            data-testid="inbox-row-approve"
-            aria-label={`Approve ${summary.title}`}
-            disabled={approveDisabled}
-            title={approveTitle}
-            onClick={(event) => { event.stopPropagation(); if (!approveDisabled) onApprove(); }}
-            className={cn(rowActionBtn, "border-primary/40 bg-background/90 text-primary hover:bg-primary/10")}
-          >
-            <Check className="size-3.5" aria-hidden="true" />
-          </button>
-        )}
-        {retryable && (
-          <button
-            type="button"
-            data-testid="inbox-row-retry"
-            onClick={(event) => { event.stopPropagation(); if (!retryDisabled && !retrying) onRetry!(); }}
-            disabled={retryDisabled}
-            title={retryTitle}
-            className="inline-flex min-h-9 items-center gap-1 rounded-md border border-destructive/40 bg-background/90 px-2 py-1 text-[10px] font-semibold text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-7 sm:px-1.5 sm:py-0.5"
-          >
-            <RotateCcw className="size-3" aria-hidden="true" />
-            {retrying ? "Retrying…" : retryLabel ?? "Retry"}
-          </button>
-        )}
-        {onArchive && (
-          <button
-            type="button"
-            data-testid="inbox-row-archive"
-            aria-label={item.kind === "issue" ? `Archive ${summary.title}` : `Dismiss ${summary.title}`}
-            disabled={archiveDisabled}
-            title={archiveTitle}
-            onClick={(event) => { event.stopPropagation(); if (!archiveDisabled) onArchive(); }}
-            className={cn(rowActionBtn, "border-border bg-background/90 text-muted-foreground hover:bg-accent hover:text-foreground")}
-          >
-            <Archive className="size-3.5" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function DetailTop({ item }: { item: TriageItem }) {
-  const category = CATEGORY[item.kind];
-  const ref = item.kind === "issue" ? item.issue.identifier ?? item.issue.id.slice(0, 8) : item.kind === "approval" ? item.approval.id.slice(0, 8) : item.run.id.slice(0, 8);
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <span className={cn(PILL, category.className)}>{category.label}</span>
-      <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{ref}</span>
-    </div>
-  );
-}
-
-/** Right pane: vertical flex column, scrolling body, action bar pinned at the bottom. */
-function DetailPane({ shown, onBack, actionBar, children }: { shown: boolean; onBack: () => void; actionBar: ReactNode; children: ReactNode }) {
-  return (
-    <section aria-label="Inbox detail" data-testid="inbox-detail" className={cn(TACTILE_SURFACE, "min-w-0 flex-col overflow-hidden lg:flex lg:h-[calc(100dvh-5.75rem)]", shown ? "flex" : "hidden")}>
-      <div className="rounded-t-[12px] border-b border-slate-200/80 bg-slate-50/95 px-3 py-1.5 dark:border-white/[0.06] dark:bg-[#090c12]/95 lg:hidden">
-        <Button type="button" variant="ghost" size="xs" onClick={onBack}>← Back to list</Button>
-      </div>
-      <div className="min-w-0 flex-1 p-5 lg:overflow-y-auto">{children}</div>
-      <div className="sticky bottom-0 flex flex-none flex-wrap items-center gap-2 rounded-b-[12px] border-t border-slate-200/80 bg-slate-50/95 px-4 py-2.5 backdrop-blur dark:border-white/[0.06] dark:bg-[#090c12]/95">
-        {actionBar}
-      </div>
-    </section>
-  );
-}
 
 export function Inbox() {
   const lang = useCompanyLanguage();
@@ -872,141 +599,6 @@ export function Inbox() {
     return nodes;
   })();
 
-  const renderDetailBody = () => {
-    const item = selectedItem;
-    if (!item) {
-      return (
-        <div className="flex h-full min-h-40 flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-slate-300/90 px-4 py-8 text-center dark:border-white/[0.12]">
-          <p className="text-sm font-medium">Nothing to preview</p>
-          <p className="text-xs text-muted-foreground">Pick an item from the list to see its full context here.</p>
-        </div>
-      );
-    }
-    const summary = summaries.get(selectedKey!)!;
-
-    if (item.kind === "approval") {
-      const approval = item.approval;
-      // Legacy rows can carry payload: null (or a non-object) despite the
-      // non-null shared type; normalize so the detail preview never throws.
-      const payload: Record<string, unknown> =
-        approval.payload != null && typeof approval.payload === "object" ? approval.payload : {};
-      const snippet = approvalSnippet(payload);
-      return (
-        <div className="flex min-w-0 flex-col gap-3">
-          <DetailTop item={item} />
-          <h2 className="text-[15px] font-bold leading-snug [overflow-wrap:anywhere]">{summary.title}</h2>
-          <DetailFrom dotClass="bg-primary">
-            <b className="font-semibold text-foreground">{summary.agent}</b>
-            <span>·</span>
-            <span>{summary.time}</span>
-            <span>·</span>
-            <StatusBadge status={approval.status} />
-          </DetailFrom>
-          <MetaGrid
-            rows={[
-              ["Request", approvalLabel(approval.type, null, lang)],
-              ["Status", <StatusBadge key="s" status={approval.status} />],
-              ["Decided", approval.decidedAt ? timeAgo(approval.decidedAt) : "Awaiting decision"],
-            ]}
-          />
-          <div className="min-w-0 overflow-x-auto">
-            <ApprovalPayloadRenderer type={approval.type} payload={payload} />
-          </div>
-          {snippet && (
-            <EvidenceSnippet text={snippet.text} label={snippet.isDiff ? "Context · evidence diff" : "Context · evidence"} />
-          )}
-          {approval.decisionNote && (
-            <div>
-              <h4 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">Decision note</h4>
-              <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{approval.decisionNote}</p>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (item.kind === "failed_run") {
-      const run = item.run;
-      const issueId = readIssueIdFromRun(run);
-      const issue = issueId ? issueById.get(issueId) ?? null : null;
-      return (
-        <div className="flex min-w-0 flex-col gap-3">
-          <DetailTop item={item} />
-          <h2 className="text-[15px] font-bold leading-snug [overflow-wrap:anywhere]">
-            {issue ? (
-              <>
-                <span className="mr-1.5 font-mono text-xs font-normal text-muted-foreground">{issue.identifier ?? issue.id.slice(0, 8)}</span>
-                {issue.title}
-              </>
-            ) : (
-              <>Failed run{summary.agent !== "Unknown agent" ? ` — ${summary.agent}` : ""}</>
-            )}
-          </h2>
-          <DetailFrom dotClass="bg-red-500 dark:bg-red-400">
-            <b className="font-semibold text-foreground">{summary.agent}</b>
-            <span>·</span>
-            <span>{summary.time}</span>
-            <span>·</span>
-            <StatusBadge status={run.status} />
-          </DetailFrom>
-          {issue && (
-            <MetaGrid
-              rows={[
-                ["Work item", <Link key="i" className="underline underline-offset-2 hover:text-foreground" to={`/issues/${issue.identifier ?? issue.id}`}>{issue.title}</Link>],
-                ["Status", <StatusBadge key="s" status={issue.status} />],
-              ]}
-            />
-          )}
-          <EvidenceSnippet text={runFailureDetail(run)} label="Failure detail" />
-          {issue?.description && (
-            <div>
-              <h4 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">Work item description</h4>
-              <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{clampText(issue.description, MAX_DESCRIPTION_CHARS)}</p>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    const issue = item.issue;
-    const isUnread = !!issue.isUnreadForMe && !fadingOutIssues.has(issue.id);
-    const live = liveIssueIds.has(issue.id);
-    const description = issue.description?.trim();
-    return (
-      <div className="flex min-w-0 flex-col gap-3">
-        <DetailTop item={item} />
-        <h2 className="text-[15px] font-bold leading-snug [overflow-wrap:anywhere]">{issue.title}</h2>
-        <DetailFrom dotClass={isUnread ? "bg-primary" : "bg-transparent"}>
-          <b className="font-semibold text-foreground">{summary.agent}</b>
-          <span>·</span>
-          <span>updated {timeAgo(issue.updatedAt)}</span>
-          {issue.lastExternalCommentAt && (
-            <>
-              <span>·</span>
-              <span>commented {timeAgo(issue.lastExternalCommentAt)}</span>
-            </>
-          )}
-        </DetailFrom>
-        <MetaGrid
-          rows={[
-            ["Status", <StatusBadge key="s" status={issue.status} />],
-            ["Priority", <span key="p" className="inline-flex items-center gap-1.5"><PriorityIcon priority={issue.priority} />{issue.priority}</span>],
-            ["Project", issue.project?.name ?? "—"],
-            ["Run", live ? <span key="l" className="font-medium text-blue-600 dark:text-blue-400">Agent running</span> : "No active run"],
-          ]}
-        />
-        <div>
-          <h4 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">Description</h4>
-          {description ? (
-            <p className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{clampText(description, MAX_DESCRIPTION_CHARS)}</p>
-          ) : (
-            <p className="text-sm text-muted-foreground">No description.</p>
-          )}
-        </div>
-      </div>
-    );
-  };
-
   const tabLabel = tab === "recent" ? "Recent" : tab === "unread" ? "Unread" : "All";
   const alertCount = (showAggregateAgentError ? 1 : 0) + (showBudgetAlert ? 1 : 0);
   const toggleTelemetryFilter = (key: TelemetryFilter) => {
@@ -1242,7 +834,14 @@ export function Inbox() {
               </div>
 
               <DetailPane shown={mobileDetail} onBack={() => setPickedKey(null)} actionBar={detailActionBar}>
-                {renderDetailBody()}
+                <InboxDetailBody
+                  item={selectedItem}
+                  summary={selectedKey ? summaries.get(selectedKey) ?? null : null}
+                  lang={lang}
+                  issueById={issueById}
+                  fadingOutIssues={fadingOutIssues}
+                  liveIssueIds={liveIssueIds}
+                />
               </DetailPane>
             </div>
           </div>
