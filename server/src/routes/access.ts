@@ -3,9 +3,6 @@ import {
   randomBytes,
   timingSafeEqual
 } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { Router } from "express";
 import type { Request } from "express";
 import { z } from "zod";
@@ -19,17 +16,11 @@ import {
 } from "@paperwork/db";
 import {
   acceptInviteSchema,
-  createCliAuthChallengeSchema,
   claimJoinRequestApiKeySchema,
   createCompanyInviteSchema,
   listJoinRequestsQuerySchema,
-  resolveCliAuthChallengeSchema,
   updateMemberPermissionsSchema,
   updateUserCompanyAccessSchema,
-  createPermissionGroupSchema,
-  updatePermissionGroupSchema,
-  updatePermissionGroupMembersSchema,
-  updatePermissionGroupGrantsSchema,
 } from "@paperwork/shared";
 import {
   addCompanyMemberSchema,
@@ -62,14 +53,16 @@ import {
   inspectBoardClaimChallenge
 } from "../board-claim.js";
 
-import { requestBaseUrl, toInviteSummaryResponse, buildInviteOnboardingManifest, type JoinDiagnostic } from "./access-onboarding-manifest.js";
+import { toInviteSummaryResponse, buildInviteOnboardingManifest, type JoinDiagnostic } from "./access-onboarding-manifest.js";
 import { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
 export { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
 import { accessAdminUserRoutes } from "./access-admin-users.js";
+import { accessSkillsRoutes } from "./access-skills.js";
+import { accessCliAuthRoutes } from "./access-cli-auth.js";
+import { accessPermissionGroupRoutes } from "./access-permission-groups.js";
 import { acceptHumanCompanyInvite } from "../services/access-auto-join.js";
 import {
   assertActorCanGrantPermissions,
-  assertActorCanModifyGroupMembers,
   assertCanManagePermissionGrantTarget,
   assertUsersManagePermissionsNotRequested,
   grantsFromDefaultsPayload,
@@ -118,118 +111,6 @@ function tokenHashesMatch(left: string, right: string) {
   );
 }
 
-function buildCliAuthApprovalPath(challengeId: string, token: string) {
-  return `/cli-auth/${challengeId}?token=${encodeURIComponent(token)}`;
-}
-
-function readSkillMarkdown(skillName: string): string | null {
-  const normalized = skillName.trim().toLowerCase();
-  if (
-    normalized !== "paperclip" &&
-    normalized !== "paperclip-create-agent" &&
-    normalized !== "paperclip-create-plugin" &&
-    normalized !== "para-memory-files"
-  )
-    return null;
-  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(moduleDir, "../../skills", normalized, "SKILL.md"), // published: dist/routes/ -> <pkg>/skills/
-    path.resolve(process.cwd(), "skills", normalized, "SKILL.md"), // cwd (e.g. monorepo root)
-    path.resolve(moduleDir, "../../../skills", normalized, "SKILL.md") // dev: src/routes/ -> repo root/skills/
-  ];
-  for (const skillPath of candidates) {
-    try {
-      return fs.readFileSync(skillPath, "utf8");
-    } catch {
-      // Continue to next candidate.
-    }
-  }
-  return null;
-}
-
-/** Resolve the Paperclip repo skills directory (built-in / managed skills). */
-function resolvePaperclipSkillsDir(): string | null {
-  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(moduleDir, "../../skills"),         // published
-    path.resolve(process.cwd(), "skills"),           // cwd (monorepo root)
-    path.resolve(moduleDir, "../../../skills"),       // dev
-  ];
-  for (const candidate of candidates) {
-    try {
-      if (fs.statSync(candidate).isDirectory()) return candidate;
-    } catch { /* skip */ }
-  }
-  return null;
-}
-
-/** Parse YAML frontmatter from a SKILL.md file to extract the description. */
-function parseSkillFrontmatter(markdown: string): { description: string } {
-  const match = markdown.match(/^---\n([\s\S]*?)\n---/);
-  if (!match) return { description: "" };
-  const yaml = match[1];
-  // Extract description — handles both single-line and multi-line YAML values
-  const descMatch = yaml.match(
-    /^description:\s*(?:>\s*\n((?:\s{2,}[^\n]*\n?)+)|[|]\s*\n((?:\s{2,}[^\n]*\n?)+)|["']?(.*?)["']?\s*$)/m
-  );
-  if (!descMatch) return { description: "" };
-  const raw = descMatch[1] ?? descMatch[2] ?? descMatch[3] ?? "";
-  return {
-    description: raw
-      .split("\n")
-      .map((l: string) => l.trim())
-      .filter(Boolean)
-      .join(" ")
-      .trim(),
-  };
-}
-
-interface AvailableSkill {
-  name: string;
-  description: string;
-  isPaperclipManaged: boolean;
-}
-
-/** Discover all available Claude Code skills from ~/.claude/skills/. */
-function listAvailableSkills(): AvailableSkill[] {
-  const homeDir = process.env.HOME || process.env.USERPROFILE || "";
-  const claudeSkillsDir = path.join(homeDir, ".claude", "skills");
-  const paperclipSkillsDir = resolvePaperclipSkillsDir();
-
-  // Build set of Paperclip-managed skill names
-  const paperclipSkillNames = new Set<string>();
-  if (paperclipSkillsDir) {
-    try {
-      for (const entry of fs.readdirSync(paperclipSkillsDir, { withFileTypes: true })) {
-        if (entry.isDirectory()) paperclipSkillNames.add(entry.name);
-      }
-    } catch { /* skip */ }
-  }
-
-  const skills: AvailableSkill[] = [];
-
-  try {
-    const entries = fs.readdirSync(claudeSkillsDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      if (entry.name.startsWith(".")) continue;
-      const skillMdPath = path.join(claudeSkillsDir, entry.name, "SKILL.md");
-      let description = "";
-      try {
-        const md = fs.readFileSync(skillMdPath, "utf8");
-        description = parseSkillFrontmatter(md).description;
-      } catch { /* no SKILL.md or unreadable */ }
-      skills.push({
-        name: entry.name,
-        description,
-        isPaperclipManaged: paperclipSkillNames.has(entry.name),
-      });
-    }
-  } catch { /* ~/.claude/skills/ doesn't exist */ }
-
-  skills.sort((a, b) => a.name.localeCompare(b.name));
-  return skills;
-}
 
 function toJoinRequestResponse(row: typeof joinRequests.$inferSelect) {
   const { claimSecretHash: _claimSecretHash, ...safe } = row;
@@ -464,168 +345,7 @@ export function accessRoutes(
     throw conflict("Board claim challenge is no longer available");
   });
 
-  router.post(
-    "/cli-auth/challenges",
-    validate(createCliAuthChallengeSchema),
-    async (req, res) => {
-      const created = await boardAuth.createCliAuthChallenge(req.body);
-      const approvalPath = buildCliAuthApprovalPath(
-        created.challenge.id,
-        created.challengeSecret,
-      );
-      const baseUrl = requestBaseUrl(req);
-      res.status(201).json({
-        id: created.challenge.id,
-        token: created.challengeSecret,
-        boardApiToken: created.pendingBoardToken,
-        approvalPath,
-        approvalUrl: baseUrl ? `${baseUrl}${approvalPath}` : null,
-        pollPath: `/cli-auth/challenges/${created.challenge.id}`,
-        expiresAt: created.challenge.expiresAt.toISOString(),
-        suggestedPollIntervalMs: 1000,
-      });
-    },
-  );
-
-  router.get("/cli-auth/challenges/:id", async (req, res) => {
-    const id = (req.params.id as string).trim();
-    const token =
-      typeof req.query.token === "string" ? req.query.token.trim() : "";
-    if (!id || !token) throw notFound("CLI auth challenge not found");
-    const challenge = await boardAuth.describeCliAuthChallenge(id, token);
-    if (!challenge) throw notFound("CLI auth challenge not found");
-
-    const isSignedInBoardUser =
-      req.actor.type === "board" &&
-      (req.actor.source === "session" || isLocalImplicit(req)) &&
-      Boolean(req.actor.userId);
-    const canApprove =
-      isSignedInBoardUser &&
-      (challenge.requestedAccess !== "instance_admin_required" ||
-        isLocalImplicit(req) ||
-        Boolean(req.actor.isInstanceAdmin));
-
-    res.json({
-      ...challenge,
-      requiresSignIn: !isSignedInBoardUser,
-      canApprove,
-      currentUserId: req.actor.type === "board" ? req.actor.userId ?? null : null,
-    });
-  });
-
-  router.post(
-    "/cli-auth/challenges/:id/approve",
-    validate(resolveCliAuthChallengeSchema),
-    async (req, res) => {
-      const id = (req.params.id as string).trim();
-      if (
-        req.actor.type !== "board" ||
-        (!req.actor.userId && !isLocalImplicit(req))
-      ) {
-        throw unauthorized("Sign in before approving CLI access");
-      }
-      if (req.body.reviewAcknowledged !== true) {
-        throw badRequest("Review the command, client, requested access, target company, and impact before approval");
-      }
-
-      const userId = req.actor.userId ?? "local-board";
-      const approved = await boardAuth.approveCliAuthChallenge(
-        id,
-        req.body.token,
-        userId,
-      );
-
-      if (approved.status === "approved") {
-        const companyIds = await boardAuth.resolveBoardActivityCompanyIds({
-          userId,
-          requestedCompanyId: approved.challenge.requestedCompanyId,
-          boardApiKeyId: approved.challenge.boardApiKeyId,
-        });
-        for (const companyId of companyIds) {
-          await logActivity(db, {
-            companyId,
-            actorType: "user",
-            actorId: userId,
-            action: "board_api_key.created",
-            entityType: "user",
-            entityId: userId,
-            details: {
-              boardApiKeyId: approved.challenge.boardApiKeyId,
-              requestedAccess: approved.challenge.requestedAccess,
-              requestedCompanyId: approved.challenge.requestedCompanyId,
-              challengeId: approved.challenge.id,
-            },
-          });
-        }
-      }
-
-      res.json({
-        approved: approved.status === "approved",
-        status: approved.status,
-        userId,
-        keyId: approved.challenge.boardApiKeyId ?? null,
-        expiresAt: approved.challenge.expiresAt.toISOString(),
-      });
-    },
-  );
-
-  router.post(
-    "/cli-auth/challenges/:id/cancel",
-    validate(resolveCliAuthChallengeSchema),
-    async (req, res) => {
-      const id = (req.params.id as string).trim();
-      const cancelled = await boardAuth.cancelCliAuthChallenge(id, req.body.token);
-      res.json({
-        status: cancelled.status,
-        cancelled: cancelled.status === "cancelled",
-      });
-    },
-  );
-
-  router.get("/cli-auth/me", async (req, res) => {
-    if (req.actor.type !== "board" || !req.actor.userId) {
-      throw unauthorized("Board authentication required");
-    }
-    const accessSnapshot = await boardAuth.resolveBoardAccess(req.actor.userId);
-    res.json({
-      user: accessSnapshot.user,
-      userId: req.actor.userId,
-      isInstanceAdmin: accessSnapshot.isInstanceAdmin,
-      companyIds: accessSnapshot.companyIds,
-      source: req.actor.source ?? "none",
-      keyId: req.actor.source === "board_key" ? req.actor.keyId ?? null : null,
-    });
-  });
-
-  router.post("/cli-auth/revoke-current", async (req, res) => {
-    if (req.actor.type !== "board" || req.actor.source !== "board_key") {
-      throw badRequest("Current board API key context is required");
-    }
-    const key = await boardAuth.assertCurrentBoardKey(
-      req.actor.keyId,
-      req.actor.userId,
-    );
-    await boardAuth.revokeBoardApiKey(key.id);
-    const companyIds = await boardAuth.resolveBoardActivityCompanyIds({
-      userId: key.userId,
-      boardApiKeyId: key.id,
-    });
-    for (const companyId of companyIds) {
-      await logActivity(db, {
-        companyId,
-        actorType: "user",
-        actorId: key.userId,
-        action: "board_api_key.revoked",
-        entityType: "user",
-        entityId: key.userId,
-        details: {
-          boardApiKeyId: key.id,
-          revokedVia: "cli_auth_logout",
-        },
-      });
-    }
-    res.json({ revoked: true, keyId: key.id });
-  });
+  router.use(accessCliAuthRoutes({ db, boardAuth }));
 
   async function assertCompanyPermission(
     req: Request,
@@ -730,32 +450,7 @@ export function accessRoutes(
     return { token, created, normalizedAgentMessage };
   }
 
-  router.get("/skills/available", (_req, res) => {
-    res.json({ skills: listAvailableSkills() });
-  });
-
-  router.get("/skills/index", (_req, res) => {
-    res.json({
-      skills: [
-        { name: "paperclip", path: "/api/skills/paperclip" },
-        {
-          name: "para-memory-files",
-          path: "/api/skills/para-memory-files"
-        },
-        {
-          name: "paperclip-create-agent",
-          path: "/api/skills/paperclip-create-agent"
-        }
-      ]
-    });
-  });
-
-  router.get("/skills/:skillName", (req, res) => {
-    const skillName = (req.params.skillName as string).trim().toLowerCase();
-    const markdown = readSkillMarkdown(skillName);
-    if (!markdown) throw notFound("Skill not found");
-    res.type("text/markdown").send(markdown);
-  });
+  router.use(accessSkillsRoutes());
 
   router.get("/companies/:companyId/invites", async (req, res) => {
     const companyId = req.params.companyId as string;
@@ -1695,156 +1390,7 @@ export function accessRoutes(
     }
   );
 
-  // --- Permission groups (Phase 2). Every route is gated by users:manage_permissions.
-  // Service calls are scoped by companyId, so a cross-company groupId resolves to 404. ---
-
-  router.get("/companies/:companyId/permission-groups", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    await assertCompanyPermission(req, companyId, "users:manage_permissions");
-    res.json(await access.listGroups(companyId));
-  });
-
-  router.post(
-    "/companies/:companyId/permission-groups",
-    validate(createPermissionGroupSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      await assertCompanyPermission(req, companyId, "users:manage_permissions");
-      const created = await access.createGroup(companyId, {
-        name: req.body.name,
-        description: req.body.description,
-        status: req.body.status,
-      });
-      await logActivity(db, {
-        companyId,
-        actorType: "user",
-        actorId: req.actor.userId ?? "board",
-        action: "permission_group.created",
-        entityType: "permission_group",
-        entityId: created.id,
-        details: { name: created.name },
-      });
-      res.status(201).json(created);
-    },
-  );
-
-  router.get("/companies/:companyId/permission-groups/:groupId", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const groupId = req.params.groupId as string;
-    await assertCompanyPermission(req, companyId, "users:manage_permissions");
-    const group = await access.getGroup(companyId, groupId);
-    if (!group) throw notFound("Permission group not found");
-    const [members, grants] = await Promise.all([
-      access.listGroupMembers(companyId, groupId),
-      access.listPrincipalGrants(companyId, "group", groupId),
-    ]);
-    res.json({ ...group, members, grants });
-  });
-
-  router.patch(
-    "/companies/:companyId/permission-groups/:groupId",
-    validate(updatePermissionGroupSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const groupId = req.params.groupId as string;
-      await assertCompanyPermission(req, companyId, "users:manage_permissions");
-      const updated = await access.updateGroup(companyId, groupId, {
-        name: req.body.name,
-        description: req.body.description,
-        status: req.body.status,
-      });
-      if (!updated) throw notFound("Permission group not found");
-      await logActivity(db, {
-        companyId,
-        actorType: "user",
-        actorId: req.actor.userId ?? "board",
-        action: "permission_group.updated",
-        entityType: "permission_group",
-        entityId: groupId,
-        details: { name: updated.name },
-      });
-      res.json(updated);
-    },
-  );
-
-  router.delete("/companies/:companyId/permission-groups/:groupId", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const groupId = req.params.groupId as string;
-    await assertCompanyPermission(req, companyId, "users:manage_permissions");
-    const removed = await access.deleteGroup(companyId, groupId);
-    if (!removed) throw notFound("Permission group not found");
-    await logActivity(db, {
-      companyId,
-      actorType: "user",
-      actorId: req.actor.userId ?? "board",
-      action: "permission_group.deleted",
-      entityType: "permission_group",
-      entityId: groupId,
-    });
-    res.status(204).end();
-  });
-
-  router.put(
-    "/companies/:companyId/permission-groups/:groupId/members",
-    validate(updatePermissionGroupMembersSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const groupId = req.params.groupId as string;
-      await assertCompanyPermission(req, companyId, "users:manage_permissions");
-      await assertActorCanModifyGroupMembers({
-        db,
-        access,
-        companyId,
-        actor: req.actor,
-        groupId,
-        addUserIds: req.body.addUserIds ?? [],
-        removeUserIds: req.body.removeUserIds ?? [],
-      });
-      if (!(await access.getGroup(companyId, groupId))) throw notFound("Permission group not found");
-      await access.updateGroupMembers(companyId, groupId, {
-        addUserIds: req.body.addUserIds,
-        removeUserIds: req.body.removeUserIds,
-      });
-      await logActivity(db, {
-        companyId,
-        actorType: "user",
-        actorId: req.actor.userId ?? "board",
-        action: "permission_group.members_updated",
-        entityType: "permission_group",
-        entityId: groupId,
-        details: {
-          added: (req.body.addUserIds ?? []).length,
-          removed: (req.body.removeUserIds ?? []).length,
-        },
-      });
-      res.json(await access.listGroupMembers(companyId, groupId));
-    },
-  );
-
-  router.patch(
-    "/companies/:companyId/permission-groups/:groupId/permissions",
-    validate(updatePermissionGroupGrantsSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const groupId = req.params.groupId as string;
-      await assertCompanyPermission(req, companyId, "users:manage_permissions");
-      if (!(await access.getGroup(companyId, groupId))) throw notFound("Permission group not found");
-      const grants = req.body.grants ?? [];
-      assertUsersManagePermissionsNotRequested(grants.map((grant: { permissionKey: string }) => grant.permissionKey));
-      await assertActorCanGrantPermissions(access, companyId, req.actor, grants);
-      await access.setPrincipalGrants(companyId, "group", groupId, req.body.grants ?? [], req.actor.userId ?? null);
-      await logActivity(db, {
-        companyId,
-        actorType: "user",
-        actorId: req.actor.userId ?? "board",
-        action: "permission_group.grants_updated",
-        entityType: "permission_group",
-        entityId: groupId,
-        details: { count: (req.body.grants ?? []).length },
-      });
-      res.json(await access.listPrincipalGrants(companyId, "group", groupId));
-    },
-  );
+  router.use(accessPermissionGroupRoutes({ db, access, assertCompanyPermission }));
 
   return router;
 }
