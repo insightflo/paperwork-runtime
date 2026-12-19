@@ -1,4 +1,5 @@
 import { createRequestChangesOwnerAction } from "./heartbeat-request-changes-owner-action.js";
+import { deferOperationsMissionIssueToMainExecutor } from "./heartbeat-ops-liaison-defer.js";
 import fs from "node:fs/promises";
 import { prioritizeProjectWorkspaceCandidatesForRun } from "./heartbeat-workspace-priority.js";
 import { describeSessionResetReason, shouldResetTaskSessionForWake } from "./heartbeat-session-reset.js";
@@ -220,7 +221,6 @@ import {
 import { buildMaintenanceDecisionContext } from "./maintenance/decision-context.js";
 import { logMaintenanceDecisionEvaluated } from "./maintenance/decision-audit.js";
 import { missionPlanArtifactService } from "./mission-plan-artifacts.js";
-import { missionService } from "./missions.js";
 import { type PlanQaWakeupHandler, type PlanningIssueWakeupHandler } from "./mission-owner-plan-decisions.js";
 import { blockMissionPlanQaCompletionWithoutLedger, hasMissionPlanQaCompletionLedger } from "./missions/mission-plan-qa-completion-gate.js";
 import { buildMissionOwnerPlanningContext } from "./missions/mission-owner-planning-context.js";
@@ -593,78 +593,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
   const ensureMissionOwnerActionForRequestChanges = createRequestChangesOwnerAction({ db, enqueueWakeup });
 
-  async function deferOperationsMissionIssueToMainExecutor(input: {
-    agent: typeof agents.$inferSelect;
-    issueId: string;
-    missionId: string;
-  }) {
-    if (!isHermesOperationsLiaisonAgent(input.agent)) return null;
-
-    const issue = await db
-      .select()
-      .from(issues)
-      .where(and(
-        eq(issues.id, input.issueId),
-        eq(issues.companyId, input.agent.companyId),
-        eq(issues.missionId, input.missionId),
-      ))
-      .then((rows) => rows[0] ?? null);
-    if (!issue) return null;
-
-    const mission = await db
-      .select()
-      .from(missions)
-      .where(and(eq(missions.id, input.missionId), eq(missions.companyId, input.agent.companyId)))
-      .then((rows) => rows[0] ?? null);
-    if (!mission?.ownerAgentId) return null;
-
-    const now = new Date();
-    const sourceLabel = issue.identifier ?? issue.id;
-    const roleEvidence = [
-      `Hermes Ops boundary: ${input.agent.name} is chief_of_staff_liaison; it may monitor and report, but must not directly execute mission issue ${sourceLabel}.`,
-      "Required routing: signal the mission main executor. The main executor decides recovery, re-dispatch, replan, escalation, or no action.",
-    ];
-
-    let ownerAction = issue;
-    if (isMissionOwnerControlIssue(issue)) {
-      if (issue.assigneeAgentId !== mission.ownerAgentId) {
-        ownerAction = await db
-          .update(issues)
-          .set({
-            assigneeAgentId: mission.ownerAgentId,
-            updatedAt: now,
-          })
-          .where(eq(issues.id, issue.id))
-          .returning()
-          .then((rows) => rows[0] ?? issue);
-      }
-    } else {
-      ownerAction = await missionService(db).ensureMainExecutorUnblockIssue(mission, issue, {
-        renewAfterNoActionWaiting: true,
-        governanceEvidence: roleEvidence,
-      });
-    }
-
-    await db.insert(activityLog).values({
-      companyId: input.agent.companyId,
-      actorType: "system",
-      actorId: "heartbeat",
-      action: "mission.ops_issue_deferred_to_main_executor",
-      entityType: "issue",
-      entityId: issue.id,
-      agentId: input.agent.id,
-      details: {
-        missionId: mission.id,
-        sourceIssueId: issue.id,
-        sourceIssueIdentifier: sourceLabel,
-        ownerAgentId: mission.ownerAgentId,
-        ownerActionIssueId: ownerAction.id,
-        operationsAgentRole: "chief_of_staff_liaison",
-      },
-    });
-
-    return { mission, issue, ownerAction };
-  }
 
 
 
@@ -5031,7 +4959,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       startNextQueuedRunForAgent,
       recordQueueTransitionEvent,
       resolveSessionBeforeForWakeup,
-      deferOperationsMissionIssueToMainExecutor,
+      deferOperationsMissionIssueToMainExecutor: (input) => deferOperationsMissionIssueToMainExecutor(db, input),
       connectCorrectionDelivery,
     };
     return enqueueHeartbeatWakeup(enqueueWakeupDeps, agentId, opts);
@@ -5155,7 +5083,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
   };
 }
 import { isPgUniqueViolation } from "./pg-error.js";
-import { isHermesOperationsLiaisonAgent, isMissionOwnerControlIssue, resolveMissionOwnerTaskContext } from "./heartbeat-mission-owner-context.js";
+import { resolveMissionOwnerTaskContext } from "./heartbeat-mission-owner-context.js";
 export { type MissionOwnerTaskContext } from "./heartbeat-mission-owner-context.js";
 import { canApplyMissingWorkProductRegistrationGate, resolveStepRunRequiresWorkProduct } from "./heartbeat-output-validation.js";
 import { truncateDisplayId, getAdapterSessionCodec, buildMissionSessionSecretName, isRecoverableMissionSessionSecretReadError, normalizeSessionParams, resolveMissionSessionAuthorityDecision, resolveNextSessionState, parseSessionCompactionPolicy, type MissionSessionAuthorityDecision } from "./heartbeat-session-state.js";
