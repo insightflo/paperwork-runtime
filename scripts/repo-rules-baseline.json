@@ -204,7 +204,7 @@
     "ui/src/components/VoiceRealtimeConfigCard.tsx": 3,
     "ui/src/components/WakeupCoalesceBadge.tsx": 1,
     "ui/src/components/WikiMetricsBar.tsx": 4,
-    "ui/src/components/WorkflowDagPanel.tsx": 23,
+    "ui/src/components/WorkflowDagPanel.tsx": 8,
     "ui/src/components/workflows/LiveWorkflowHarnessBar.tsx": 1,
     "ui/src/components/workflows/WorkflowDagControls.tsx": 6,
     "ui/src/components/workflows/WorkflowDispatchRouteBadge.tsx": 1,
