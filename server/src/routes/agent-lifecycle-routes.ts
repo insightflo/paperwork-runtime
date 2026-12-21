@@ -13,6 +13,8 @@ import {
 } from "../services/index.js";
 import { collectAgentConfigHygieneWarnings, type ConfigHygieneWarning } from "../services/config-hygiene-warnings.js";
 import { assertBoard, assertCompanyAdminAccess, getActorInfo } from "./authz.js";
+import { logger } from "../middleware/logger.js";
+import { syncDevinCliHealthForCompany } from "../services/devin-cli-health-monitor.js";
 
 type AgentLifecycleRouteDependencies = {
   db: Db;
@@ -153,6 +155,13 @@ export function registerAgentLifecycleRoutes(router: Router, deps: AgentLifecycl
       entityId: agent.id,
       details: summarizeAgentUpdateDetails(patchData),
     });
+
+    if (agent.adapterType === "devin_local") {
+      const command = asRecord(agent.adapterConfig)?.command;
+      void syncDevinCliHealthForCompany(db, agent.companyId, {
+        command: typeof command === "string" ? command : undefined,
+      }).catch((err) => logger.warn({ err, agentId: agent.id }, "devin cli health sync failed"));
+    }
 
     emitConfigHygieneWarnings(res, { agentId: agent.id, companyId: agent.companyId }, collectAgentConfigHygieneWarnings({
       role: agent.role,

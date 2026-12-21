@@ -21,6 +21,7 @@ import { unprocessable } from "../errors.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { findServerAdapter, listAdapterModels, listAdapterModelEfforts } from "../adapters/index.js";
 import { logger } from "../middleware/logger.js";
+import { probeDevinCliHealth } from "../services/devin-cli-health-monitor.js";
 
 type AgentAdapterConfigRouteDependencies = {
   db: Db;
@@ -104,6 +105,13 @@ export function registerAgentAdapterConfigRoutes(router: Router, deps: AgentAdap
       logger.warn({ companyId, type, model, err: message }, "adapter model-efforts discovery failed");
       res.status(502).json({ error: message });
     }
+  });
+
+  router.get("/companies/:companyId/adapters/devin_local/health", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    await assertCanReadConfigurations(req, companyId);
+    const command = typeof req.query.command === "string" ? req.query.command : undefined;
+    res.json(await probeDevinCliHealth({ command }));
   });
 
   router.post(
