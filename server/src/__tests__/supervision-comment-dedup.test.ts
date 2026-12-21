@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildMissionSupervisionDedupMarker,
+  buildMissionSupervisionMarkers,
   extractFindingCode,
+  normalizeMissionSupervisionFinding,
   SAFE_SUPPRESSIBLE_FINDING_CODES,
 } from "../services/missions/mission-finding-suppressions.js";
-import {
-  buildMissionSupervisionDedupMarker,
-  normalizeMissionSupervisionFinding,
-} from "../services/missions/supervision-post-loop-phases.js";
 
 const missionId = "11111111-1111-4111-8111-111111111111";
 const issueA = "22222222-2222-4222-8222-222222222222";
@@ -41,8 +40,21 @@ describe("mission supervision comment dedup", () => {
     const nextHourMarker = buildMissionSupervisionDedupMarker(missionId, nextHourSweep);
 
     expect(nextHourMarker).toBe(firstMarker);
-    expect(firstMarker).toMatch(/^mission-owner-supervision:[^:]+:[0-9a-f]{16}$/);
+    expect(firstMarker).toMatch(/^mission-owner-supervision-dedup:[^:]+:[0-9a-f]{16}$/);
     expect(countPostedComments([firstMarker, nextHourMarker])).toBe(1);
+  });
+
+  it("keeps the legacy hourly display marker while deduping on the hour-less normalized marker", () => {
+    const findings = [`owner_action_grace_default_retry: ${issueA} age=5min — auto-defaulting retry_source_issue`];
+    const first = buildMissionSupervisionMarkers(missionId, new Date("2026-12-21T10:05:00.000Z"), findings);
+    const later = buildMissionSupervisionMarkers(missionId, new Date("2026-12-21T11:05:00.000Z"),
+      [`owner_action_grace_default_retry: ${issueA} age=65min — auto-defaulting retry_source_issue`]);
+
+    expect(first.displayMarker).toMatch(new RegExp(`^mission-owner-supervision:${missionId}:2026-12-21T10:[0-9a-f]{16}$`));
+    expect(later.displayMarker).not.toBe(first.displayMarker);
+    expect(later.dedupMarker).toBe(first.dedupMarker);
+    expect(`<!-- ${first.displayMarker} -->`.includes(first.dedupMarker)).toBe(false);
+    expect(countPostedComments([first.dedupMarker, later.dedupMarker])).toBe(1);
   });
 
   it("normalizes retry counters while preserving static issue, step, and workflow identifiers", () => {

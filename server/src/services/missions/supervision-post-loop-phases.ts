@@ -62,7 +62,7 @@ import {
 } from "./terminal-mission-human-operator-alert.js";
 import { isIssueLessToolWorkflowStep } from "./tool-step-failure.js";
 import { issueLessToolRecoveryOwnsFailure, probeActiveMechanicalQaRework } from "./tool-step-recovery-authority.js";
-import { filterSuppressedMissionFindings as filterFindings } from "./mission-finding-suppressions.js";
+import { buildMissionSupervisionMarkers, filterSuppressedMissionFindings as filterFindings } from "./mission-finding-suppressions.js";
 
 /** 앞 단계(runMissionPreLoopPhases)가 만들어 넘기는 값. 필드가 바뀌면 양쪽이 함께 컴파일 오류로 드러난다. */
 type PreLoopPhaseResult = Awaited<ReturnType<typeof runMissionPreLoopPhases>>;
@@ -110,20 +110,6 @@ function buildTerminalWorkflowFailedRunSnapshot(
     ? `stepgen:${createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 16)}`
     : null;
   return [{ id: workflowRunId, status: "failed", errorCode: "workflow_run_failed", failedAt: workflowCompletedAt, failureGeneration }];
-}
-
-const VOLATILE_FINDING_VALUE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
-  [/\bprior\s+not_applied=\d+x?\b/gi, "prior not_applied=<count>"],
-  [/\bnot_applied=\d+x?\b/gi, "not_applied=<count>"],
-  [/\bage=\d+(?:ms|sec|s|min|m|hr|h|d)\b/gi, "age=<duration>"],
-  [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/g, "<timestamp>"],
-];
-export function normalizeMissionSupervisionFinding(finding: string): string {
-  return VOLATILE_FINDING_VALUE_PATTERNS.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), finding);
-}
-export function buildMissionSupervisionDedupMarker(missionId: string, visibleFindings: string[]): string {
-  const normalized = [...new Set(visibleFindings.map(normalizeMissionSupervisionFinding))].sort().join("\n");
-  return `mission-owner-supervision:${missionId}:${createHash("sha256").update(normalized).digest("hex").slice(0, 16)}`;
 }
 
 export async function runMissionPostLoopPhases({
@@ -702,8 +688,8 @@ export async function runMissionPostLoopPhases({
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }
 
-    const markerText = buildMissionSupervisionDedupMarker(mission.id, visibleFindings);
-    if (oversightBodies.includes(markerText)) {
+    const { dedupMarker, displayMarker } = buildMissionSupervisionMarkers(mission.id, now, visibleFindings);
+    if (oversightBodies.includes(dedupMarker)) {
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }
 
@@ -711,7 +697,7 @@ export async function runMissionPostLoopPhases({
       oversightIssue.id,
       [
         "### Mission owner supervision diagnosis\nThis is a progress observation, not proof that a recommended action ran. Next action: review the findings, then check structured decisions and run records before requesting recovery.",
-        `<!-- ${markerText} -->`,
+        `<!-- ${displayMarker} -->\n<!-- ${dedupMarker} -->`,
         `- Mission: ${mission.title}`,
         `- Observed at: ${now.toISOString()}`,
         "- Mode: decision alignment observation; this is not a hard block or RPA gate.",
