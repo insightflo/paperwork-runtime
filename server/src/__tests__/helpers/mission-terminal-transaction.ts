@@ -12,8 +12,11 @@ export type QueryTrace = { connection: number; query: string };
 export async function startTerminalTransactionDatabase() {
   const temp = await startEmbeddedPostgresTestDatabase("mission-terminal-transaction-");
   let db = createDb(temp.connectionString);
-  // Only the newly created isolated cluster's role is changed; production settings are untouched.
-  await db.$client.unsafe("alter role paperclip set lock_timeout = '700ms'");
+  // IN DATABASE scopes lock_timeout to this test file's cloned database only, so it never leaks
+  // to other test files sharing the embedded Postgres instance across Vitest workers.
+  await db.$client.unsafe(
+    "do $$ begin execute format('alter role paperclip in database %I set lock_timeout = %L', current_database(), '700ms'); end $$",
+  );
   await db.$client.end({ timeout: 5 });
   db = createDb(temp.connectionString);
   await db.$client.unsafe(`
