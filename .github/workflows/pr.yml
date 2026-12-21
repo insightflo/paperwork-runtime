@@ -22,8 +22,8 @@ env:
   NODE_OPTIONS: "--max-old-space-size=4096"
 
 concurrency:
-  group: pr-${{ github.event.pull_request.number || github.ref }}-${{ ((github.event_name == 'pull_request' && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full')) && format('full-{0}-{1}', github.event.pull_request.head.sha || github.sha, github.event.pull_request.base.sha || 'dispatch') || 'fast' }}
-  cancel-in-progress: true
+  group: pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
 
 jobs:
   # policy 는 브랜치 보호의 필수 상태 체크다. 이름·id 를 바꾸지 않는다.
