@@ -37,9 +37,8 @@ function hasStandaloneStatusCode(text: string, statusCode: string): boolean {
   return new RegExp(`(?<![0-9a-z])${statusCode}(?![0-9a-z])`).test(text);
 }
 
-function hasAnyPhrase(text: string, phrases: readonly string[]): boolean {
-  return phrases.some((phrase) => text.includes(phrase));
-}
+const hasAnyPhrase = (text: string, phrases: readonly string[]): boolean =>
+  phrases.some((phrase) => text.includes(phrase));
 
 const PERMANENT_PROVIDER_STATUS_CODES = ["400", "401", "403", "404", "409", "422"] as const;
 const PERMANENT_PROVIDER_PHRASES = [
@@ -95,20 +94,34 @@ export function classifyTypedTransientProviderError(
   return null;
 }
 
+const PROVIDER_RESET_AT_RE = /\bresets?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|UTC|[+-]\d{2}:?\d{2})?)?/i;
+
+/** 명시적 provider quota reset 시각(외부 provider 기계 오류 계약)을 UTC ms로 읽는다. timezone 없는 값은 UTC로 해석한다. */
+export function parseProviderRateLimitResetAtMs(errorText: string | null | undefined, nowMs = Date.now()): number | null {
+  if (typeof errorText !== "string") return null;
+  const match = PROVIDER_RESET_AT_RE.exec(errorText.slice(0, SCAN_TEXT_MAX));
+  if (!match) return null;
+  const [year, month, day] = match[1]!.split("-").map(Number);
+  const [hour, minute, second] = [Number(match[2] ?? 0), Number(match[3] ?? 0), Number(match[4] ?? 0)];
+  const utcBaseMs = Date.UTC(year, month - 1, day, hour, minute, second);
+  const utcBase = new Date(utcBaseMs);
+  if (utcBase.getUTCFullYear() !== year || utcBase.getUTCMonth() !== month - 1 || utcBase.getUTCDate() !== day || utcBase.getUTCHours() !== hour || utcBase.getUTCMinutes() !== minute || utcBase.getUTCSeconds() !== second) return null;
+  const zone = (match[5] ?? "Z").toUpperCase();
+  const zoneMinutes = zone === "Z" || zone === "UTC" ? 0 : (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * (zone.startsWith("+") ? 1 : -1);
+  const resetAtMs = utcBaseMs - zoneMinutes * 60_000;
+  return resetAtMs > nowMs ? resetAtMs : null;
+}
+
 function resolveRetryAfterMs(
-  retryAfterMs?: number | null,
-  errorMeta?: Record<string, unknown> | null,
+  retryAfterMs?: number | null, errorMeta?: Record<string, unknown> | null, errorText?: string | null, nowMs = Date.now(),
 ): number | null {
   const metaMs = errorMeta?.retryAfterMs;
   const metaSec = errorMeta?.retryAfterSec;
-  const candidate =
-    typeof retryAfterMs === "number"
-      ? retryAfterMs
-      : typeof metaMs === "number"
-        ? metaMs
-        : typeof metaSec === "number"
-          ? metaSec * 1000
-          : null;
+  const explicit = typeof retryAfterMs === "number" ? retryAfterMs
+    : typeof metaMs === "number" ? metaMs
+      : typeof metaSec === "number" ? metaSec * 1000 : null;
+  const resetAtMs = parseProviderRateLimitResetAtMs(errorText, nowMs);
+  const candidate = explicit ?? (resetAtMs !== null ? resetAtMs - nowMs : null);
   return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 ? candidate : null;
 }
 
@@ -167,14 +180,10 @@ export function resolveOverloadFailureHandling(input: {
   if (attempt > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS) {
     return { isOverload: true, retryQueued: false, cooldownSec: 0, attempt, errorClass, escalateToHuman: true };
   }
-  const retryAfterMs = resolveRetryAfterMs(input.retryAfterMs, input.errorMeta);
+  const retryAfterMs = resolveRetryAfterMs(input.retryAfterMs, input.errorMeta, input.errorText);
   return {
-    isOverload: true,
-    retryQueued: true,
-    cooldownSec: computeOverloadCooldownSec(attempt, { retryAfterMs }),
-    attempt,
-    errorClass,
-    escalateToHuman: false,
+    isOverload: true, retryQueued: true, cooldownSec: computeOverloadCooldownSec(attempt, { retryAfterMs }),
+    attempt, errorClass, escalateToHuman: false,
   };
 }
 

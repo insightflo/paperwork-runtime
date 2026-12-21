@@ -12,13 +12,9 @@
 // [수정시 주의] 마커/claim 키는 (company, owner-action, 결정종류, 대상) 조합으로만 구성 — 특정
 //   이슈 하드코딩 금지. 살아있는 대상 재시도·owner 수동 결정 자유·감시 주기는 이 모듈이 바꾸지 않는다.
 import { and, eq, inArray, sql } from "drizzle-orm";
-import {
-  issues,
-  workflowTransitionEvents,
-  type Db,
-} from "@paperwork/db";
+import { issues, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
-import { resolveDeadTargetCardContext } from "./dead-target-card-context.js";
+import { ensureProviderQuotaOutageCard, resolveDeadTargetCardContext } from "./dead-target-card-context.js";
 import {
   hasNewerActiveMissionWorkflowRun,
   isDeadTargetSupersededByActiveRun,
@@ -35,14 +31,9 @@ export const OWNER_DEAD_TARGET_ESCALATION_EVENT = "mission_owner_dead_target_esc
 export const OWNER_DEAD_TARGET_ESCALATION_LAYER = "mission_owner_recovery";
 /** 같은 (owner-action, 결정종류, 대상) 조합이 이 횟수만큼 거부되면 재적용을 억제하고 사람 에스컬레이션으로 전환한다. */
 export const DEAD_TARGET_RETRY_BREAKER_THRESHOLD = 3;
-
 export type OwnerDecisionNotAppliedReasonCode =
-  | "source_unresolvable"
-  | "source_missing"
-  | "source_other_mission"
-  | "source_hidden"
-  | "source_terminal"
-  | "source_not_retryable" | "tool_target_missing";
+  | "source_unresolvable" | "source_missing" | "source_other_mission" | "source_hidden"
+  | "source_terminal" | "source_not_retryable" | "tool_target_missing";
 
 function notAppliedCorrelationId(ownerActionIssueId: string, decision: string, sourceIssueId: string, decisionEventId: string): string {
   return `not-applied:${ownerActionIssueId}:${decision}:${sourceIssueId}:${decisionEventId}`;
@@ -190,9 +181,16 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     anchorId: anchor.id,
     sourceIssueId: cardSourceIssueId,
     workflowRunId: input.workflowRunId ?? null,
+    now: input.now,
     reason: input.reason,
     evidence: input.evidence,
   });
+  if (cardContext.providerQuotaCircuit) {
+    return ensureProviderQuotaOutageCard(db, {
+      companyId: input.companyId, missionId: input.missionId, ownerActionIssueId: input.ownerActionIssueId,
+      ownerAgentId, circuit: cardContext.providerQuotaCircuit,
+    });
+  }
   if (!hasEnoughActionableOptions(cardContext.structuredOptions)) {
     const existing = await findDeadTargetClaimCard(db, input.companyId, baseClaimKey);
     if (existing?.cardId && existing.cardStatus === "pending") {
