@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, instanceSettings, type Db } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
@@ -25,7 +25,7 @@ function controlRow(p: PauseControl) {
     workflowExecutionGeneration: identity?.workflow?.executionGeneration ?? null };
 }
 
-type SeedMode = "invalidated" | "delivered" | "pending";
+type SeedMode = "invalidated" | "delivered" | "pending" | "pending-missing-ancestor";
 async function seedArchivedPauseReceipt(mode: SeedMode) {
   const delivered = mode === "delivered", invalidated = mode === "invalidated";
   const companyId = randomUUID(), agentId = randomUUID(), parentRunId = randomUUID();
@@ -34,8 +34,13 @@ async function seedArchivedPauseReceipt(mode: SeedMode) {
   await db.insert(companies).values({ id: companyId, name: "Archive compat", issuePrefix: randomUUID() });
   await db.insert(agents).values({ id: agentId, companyId, name: "Archive worker", status: "idle",
     adapterType: "process", adapterConfig: {} });
-  await db.insert(heartbeatRuns).values({ id: parentRunId, companyId, agentId,
-    invocationSource: "on_demand", status: "cancelled", finishedAt: new Date() });
+  const missingAncestor = mode === "pending-missing-ancestor";
+  await db.transaction(async tx => {
+    if (missingAncestor) await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+    await tx.insert(heartbeatRuns).values({ id: parentRunId, companyId, agentId,
+      invocationSource: "on_demand", status: "cancelled", finishedAt: new Date(),
+      ...(missingAncestor ? { workflowStepRunId: randomUUID(), retryOfRunId: randomUUID() } : {}) });
+  });
   if (delivered) {
     await db.insert(agentWakeupRequests).values({ id: childWakeId, companyId, agentId,
       source: "automation", triggerDetail: "system", requestKind: "agent_pause_resume",
@@ -63,20 +68,24 @@ async function seedArchivedPauseReceipt(mode: SeedMode) {
     invalidated: invalidated ? { cause: "mission_terminal", at: new Date().toISOString() } : null });
   for (const p of [head, scope, receipt]) await db.insert(agentWakeupRequests).values(controlRow(p));
   if (delivered) await db.delete(heartbeatRuns).where(eq(heartbeatRuns.id, childRunId));
-  await db.delete(heartbeatRuns).where(eq(heartbeatRuns.id, parentRunId));
+  if (!missingAncestor) await db.delete(heartbeatRuns).where(eq(heartbeatRuns.id, parentRunId));
   return { companyId, agentId, headId, scopeId, receiptId };
 }
 
-it("allows pause when an invalidated-only receipt run was archived", async () => {
+it("allows pause and resume when an invalidated-only receipt run was archived", async () => {
   const seed = await seedArchivedPauseReceipt("invalidated");
   const agent = await heartbeatService(db).pauseAgent(seed.agentId);
   expect(agent?.status).toBe("paused");
+  const resumed = await heartbeatService(db).resumeAgent(seed.agentId);
+  expect(resumed?.status).toBe("idle");
 }, 30_000);
 
-it("allows pause when a delivered-only receipt and both runs were archived", async () => {
+it("allows pause and resume when a delivered-only receipt and both runs were archived", async () => {
   const seed = await seedArchivedPauseReceipt("delivered");
   const agent = await heartbeatService(db).pauseAgent(seed.agentId);
   expect(agent?.status).toBe("paused");
+  const resumed = await heartbeatService(db).resumeAgent(seed.agentId);
+  expect(resumed?.status).toBe("idle");
   const rows = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, seed.agentId));
   const controls = rows.filter(row => row.source === PAUSE_CONTROL_COLUMNS.source)
     .map(row => pauseControlSchema.parse(row.payload));
@@ -90,4 +99,9 @@ it("allows pause when a delivered-only receipt and both runs were archived", asy
 it("keeps fail-closed 409 when a pending receipt run is missing", async () => {
   const seed = await seedArchivedPauseReceipt("pending");
   await expect(heartbeatService(db).pauseAgent(seed.agentId)).rejects.toMatchObject({ status: 409 });
+}, 30_000);
+
+it("keeps fail-closed 409 on resume when a pending receipt's retry ancestor is missing", async () => {
+  const seed = await seedArchivedPauseReceipt("pending-missing-ancestor");
+  await expect(heartbeatService(db).resumeAgent(seed.agentId)).rejects.toMatchObject({ status: 409 });
 }, 30_000);

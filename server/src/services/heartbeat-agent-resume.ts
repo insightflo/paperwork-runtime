@@ -22,10 +22,14 @@ async function records(db: Db, agentId: string) {
  * Technical parents retain their original quality owner; current counters grant no approval.
  */
 async function qualityActions(db: Db, companyId: string, agentId: string, controls: PauseControl[]) {
-  const ids = controls.flatMap(p => p.kind === "receipt"
-    ? [p.identity.heartbeatRunId, ...(p.delivery?.heartbeatRunId ? [p.delivery.heartbeatRunId] : [])] : []);
+  const runIds = (p: PauseControl) => p.kind === "receipt"
+    ? [p.identity.heartbeatRunId, ...(p.delivery?.heartbeatRunId ? [p.delivery.heartbeatRunId] : [])] : [];
+  const ids = controls.flatMap(runIds);
+  const required = new Set(controls.flatMap(p => p.kind === "receipt" && p.delivery === null
+    && p.invalidated === null ? runIds(p) : []));
   const found = new Map<string, typeof heartbeatRuns.$inferSelect>();
   for (const original of ids) {
+    const must = required.has(original);
     let id: string | null = original;
     const chain = new Set<string>();
     while (id) {
@@ -33,7 +37,8 @@ async function qualityActions(db: Db, companyId: string, agentId: string, contro
       chain.add(id);
       if (found.has(id)) break;
       const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id));
-      if (!run || run.companyId !== companyId || run.agentId !== agentId) return changed();
+      if (!run) { if (!must) break; return changed(); }
+      if (run.companyId !== companyId || run.agentId !== agentId) return changed();
       found.set(id, run); id = run.workflowStepRunId ? run.retryOfRunId : null;
     }
   }
