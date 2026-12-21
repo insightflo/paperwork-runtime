@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, notInArray, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, notInArray, or, sql } from "drizzle-orm";
 import {
   heartbeatRuns,
+  issues,
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
@@ -111,6 +112,65 @@ export async function resolveNativeWorkflowRunLastActivityAt(db: Db, input: {
   return latest;
 }
 
+/** Same 15-minute freshness window as OWNER_EXECUTION_STALE_AFTER_MS in dead-target-owner-liveness. */
+const ASSIGNEE_BUSY_FRESH_WINDOW_MS = 15 * 60 * 1000;
+const NON_TERMINAL_STEP_RUN_STATUSES = ["pending", "running", "queued"];
+
+/**
+ * [STALE-BACKSTOP-BUSY-GUARD-1] Structured capacity-wait probe for the stale backstop. A queued
+ * heartbeat does not refresh activity timestamps, so a step waiting for a maxConcurrentRuns slot
+ * looks stale. Returns true when (1) any heartbeat linked to a non-terminal step run (by
+ * workflowStepRunId, issueId column, or contextSnapshot issueId) is still queued/running, or
+ * (2) an agent bound to those steps (issue assignee or step-linked heartbeat agent) has a fresh
+ * running heartbeat elsewhere. An idle agent or a running row without updates for 15 minutes is
+ * not busy, so true stalls still escalate.
+ */
+async function isStaleRunWaitingOnBusyExecution(db: Db, input: {
+  readonly companyId: string;
+  readonly runId: string;
+  readonly now: Date;
+}): Promise<boolean> {
+  const openSteps = await db
+    .select({ id: workflowStepRuns.id, issueId: workflowStepRuns.issueId, assigneeAgentId: issues.assigneeAgentId })
+    .from(workflowStepRuns)
+    .leftJoin(issues, and(eq(issues.id, workflowStepRuns.issueId), eq(issues.companyId, input.companyId)))
+    .where(and(
+      eq(workflowStepRuns.workflowRunId, input.runId),
+      inArray(workflowStepRuns.status, NON_TERMINAL_STEP_RUN_STATUSES),
+    ));
+  if (openSteps.length === 0) return false;
+  const issueIds = Array.from(new Set(openSteps.flatMap((step) => (step.issueId ? [step.issueId] : []))));
+  const linkedRuns = await db
+    .selectDistinct({ agentId: heartbeatRuns.agentId, status: heartbeatRuns.status })
+    .from(heartbeatRuns)
+    .where(and(
+      eq(heartbeatRuns.companyId, input.companyId),
+      or(
+        inArray(heartbeatRuns.workflowStepRunId, openSteps.map((step) => step.id)),
+        ...(issueIds.length > 0
+          ? [inArray(heartbeatRuns.issueId, issueIds), inArray(sql`(${heartbeatRuns.contextSnapshot} ->> 'issueId')`, issueIds)]
+          : []),
+      ),
+    ));
+  if (linkedRuns.some((run) => run.status === "queued" || run.status === "running")) return true;
+  const agentIds = Array.from(new Set([
+    ...openSteps.flatMap((step) => (step.assigneeAgentId ? [step.assigneeAgentId] : [])),
+    ...linkedRuns.map((run) => run.agentId),
+  ]));
+  if (agentIds.length === 0) return false;
+  const [busyRun] = await db
+    .select({ id: heartbeatRuns.id })
+    .from(heartbeatRuns)
+    .where(and(
+      eq(heartbeatRuns.companyId, input.companyId),
+      inArray(heartbeatRuns.agentId, agentIds),
+      eq(heartbeatRuns.status, "running"),
+      gte(heartbeatRuns.updatedAt, new Date(input.now.getTime() - ASSIGNEE_BUSY_FRESH_WINDOW_MS)),
+    ))
+    .limit(1);
+  return Boolean(busyRun);
+}
+
 export async function ensureStaleNativeRunBackstop(db: Db, input: {
   readonly companyId: string;
   readonly missionId: string;
@@ -137,6 +197,7 @@ export async function ensureStaleNativeRunBackstop(db: Db, input: {
   const liveStep = await db.select({ id: workflowStepRuns.id }).from(workflowStepRuns)
     .where(and(eq(workflowStepRuns.workflowRunId, input.runId), await liveStepRunClause(db))).limit(1);
   if (liveStep.length > 0) return;
+  if (await isStaleRunWaitingOnBusyExecution(db, { companyId: input.companyId, runId: input.runId, now })) return;
   const staleSince = (latestActivityAt ?? input.lastObservedAt).toISOString();
   const perStep = input.stepRows.filter((row) => row.stepRun.workflowRunId === input.runId)
     .map((row) => `${row.stepRun.stepId}:${row.stepRun.status}`).join(",") || "none";
