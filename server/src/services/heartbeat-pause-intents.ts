@@ -15,6 +15,7 @@ type Heartbeat = typeof heartbeatRuns.$inferSelect;
 type Scope = Extract<PauseControl, { kind: "scope" }>;
 type Head = Extract<PauseControl, { kind: "head" }>;
 const reject = (): never => { throw conflict("heartbeat_pause_scope_unproven_or_changed"); };
+const terminalReceipt = (p: PauseReceipt) => p.delivery !== null && p.invalidated !== null;
 function transaction(tx: Db) { if (!is(tx, PgTransaction)) reject(); }
 const marker = (agentId: string) => and(eq(agentWakeupRequests.agentId, agentId), or(
   eq(agentWakeupRequests.source, PAUSE_CONTROL_COLUMNS.source),
@@ -129,9 +130,10 @@ export async function lockCurrentScope(tx: Db, agentId: string, expectedScopeId?
     originals.add(receipt.identity.heartbeatRunId);
     if (![receipt.originScopeId, receipt.ownerScopeId, ...(receipt.resumeScopeId ? [receipt.resumeScopeId] : [])]
       .every(id => byScope.get(id)?.receiptIds.includes(receipt.id))) return reject();
+    const terminal = terminalReceipt(receipt);
     const [original] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, receipt.identity.heartbeatRunId));
-    if (!original) return reject();
-    await identityFor(tx, original, agent, receipt.identity);
+    if (!original && !terminal) return reject();
+    if (original) await identityFor(tx, original, agent, receipt.identity);
     if (receipt.delivery) {
       const [wake] = await tx.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, receipt.delivery.wakeupRequestId));
       if (!wake || wake.companyId !== agent.companyId || wake.agentId !== agentId
@@ -141,18 +143,20 @@ export async function lockCurrentScope(tx: Db, agentId: string, expectedScopeId?
         || wake.workflowExecutionGeneration !== (receipt.identity.workflow?.executionGeneration ?? null)) return reject();
       if (receipt.identity.workflow) {
         const proof = readWorkflowAttemptProof(wake), originalAttempt = receipt.identity.workflow;
-        if (proof.parentHeartbeatRunId !== original.id || proof.executionGeneration !== originalAttempt.executionGeneration
+        if (proof.parentHeartbeatRunId !== receipt.identity.heartbeatRunId || proof.executionGeneration !== originalAttempt.executionGeneration
           || proof.retryCount !== originalAttempt.retryCount || proof.iterationIndex !== originalAttempt.iterationIndex) return reject();
       }
       if (receipt.delivery.heartbeatRunId) {
-        const [child] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, receipt.delivery.heartbeatRunId));
-        if (!child || child.wakeupRequestId !== wake.id || wake.runId !== child.id
-          || child.retryOfRunId !== original.id || child.companyId !== agent.companyId || child.agentId !== agentId
-          || child.issueId !== original.issueId
+        const childId = receipt.delivery.heartbeatRunId;
+        const [child] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, childId));
+        if (wake.runId !== childId || (!child && !terminal)) return reject();
+        if (child && (child.wakeupRequestId !== wake.id || child.retryOfRunId !== receipt.identity.heartbeatRunId
+          || child.companyId !== agent.companyId || child.agentId !== agentId
+          || child.issueId !== receipt.identity.issueId
           || !((child.workflowStepRunId === (receipt.identity.workflow?.stepRunId ?? null)
             && child.workflowExecutionGeneration === (receipt.identity.workflow?.executionGeneration ?? null))
             || (child.startedAt === null && child.workflowStepRunId === null
-              && child.workflowExecutionGeneration === null))) return reject();
+              && child.workflowExecutionGeneration === null)))) return reject();
       } else if (wake.runId !== null) return reject();
     }
   }
@@ -175,8 +179,15 @@ export async function lockPauseFacts(tx: Db, supplied: PauseScopeInput): Promise
   const preview = (await tx.select().from(agentWakeupRequests).where(marker(input.agentId))).map(readPauseControl);
   const ids = [...new Set([...input.heartbeatRunIds, ...preview.flatMap(p => p.kind === "receipt"
     ? [p.identity.heartbeatRunId, ...(p.delivery?.heartbeatRunId ? [p.delivery.heartbeatRunId] : [])] : [])])].sort();
+  const requiredIds = new Set(input.heartbeatRunIds);
+  for (const p of preview) if (p.kind === "receipt" && !terminalReceipt(p)) {
+    requiredIds.add(p.identity.heartbeatRunId);
+    if (p.delivery?.heartbeatRunId) requiredIds.add(p.delivery.heartbeatRunId);
+  }
   const heartbeats = ids.length ? await tx.select().from(heartbeatRuns).where(inArray(heartbeatRuns.id, ids)) : [];
-  if (heartbeats.length !== ids.length || heartbeats.some(h => h.companyId !== input.companyId || h.agentId !== input.agentId)) return reject();
+  const foundIds = new Set(heartbeats.map(h => h.id));
+  if (![...requiredIds].every(id => foundIds.has(id))
+    || heartbeats.some(h => h.companyId !== input.companyId || h.agentId !== input.agentId)) return reject();
   const wakeIds = [...new Set(heartbeats.flatMap(h => h.wakeupRequestId ? [h.wakeupRequestId] : []))];
   const wakes = wakeIds.length ? await tx.select().from(agentWakeupRequests).where(inArray(agentWakeupRequests.id, wakeIds)) : [];
   const runIds = [...new Set(wakes.flatMap(w => w.workflowRunId ? [w.workflowRunId] : []))];
@@ -198,7 +209,7 @@ export async function lockPauseFacts(tx: Db, supplied: PauseScopeInput): Promise
   const same = (a: Heartbeat, b: Heartbeat) => a.companyId === b.companyId && a.agentId === b.agentId
     && a.issueId === b.issueId && a.wakeupRequestId === b.wakeupRequestId
     && a.workflowStepRunId === b.workflowStepRunId && a.workflowExecutionGeneration === b.workflowExecutionGeneration;
-  if (reread.length !== ids.length || reread.some(h => !heartbeats.some(old => old.id === h.id && same(old, h)))) return reject();
+  if (reread.length !== heartbeats.length || reread.some(h => !heartbeats.some(old => old.id === h.id && same(old, h)))) return reject();
   const lockedWakes = wakeIds.length ? await tx.select().from(agentWakeupRequests).where(inArray(agentWakeupRequests.id, wakeIds)) : [];
   if (lockedWakes.length !== wakes.length || lockedWakes.some(w => !wakes.some(old => old.id === w.id
     && old.companyId === w.companyId && old.agentId === w.agentId && old.issueId === w.issueId
