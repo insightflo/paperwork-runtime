@@ -5,7 +5,7 @@ import {
   shouldTripProviderCircuit,
   type ProviderErrorClass,
 } from "./heartbeat-provider-backoff.js";
-import { resolveOverloadFailureHandling } from "./heartbeat-overload-backoff.js";
+import { parseProviderRateLimitResetAtMs, resolveOverloadFailureHandling } from "./heartbeat-overload-backoff.js";
 import { evaluateProviderPacing, type ProviderPacingDecision } from "./heartbeat-provider-pacing.js";
 
 export const PAPERWORK_PROVIDER_MAX_INFLIGHT_ENV = "PAPERWORK_PROVIDER_MAX_INFLIGHT";
@@ -13,13 +13,7 @@ const RATE_LIMIT_WINDOW_MS = 2 * 60_000;
 const MAX_RATE_LIMIT_EVENTS = 64;
 const MAX_RETRY_AFTER_COOLDOWN_MS = 60_000;
 const MAX_FLEET_INFLIGHT_CAP = 100;
-const PERMANENT_AUTH_ERROR_CODES = new Set([
-  "claude_auth_required",
-  "codex_auth_required",
-  "auth_failed",
-  "provider_auth_required",
-  "unauthorized",
-]);
+const PERMANENT_AUTH_ERROR_CODES = new Set(["claude_auth_required", "codex_auth_required", "auth_failed", "provider_auth_required", "unauthorized"]);
 
 /** Per-provider-key live backoff snapshot derived from `heartbeat-provider-backoff`. */
 export interface ProviderBackoffSnapshot {
@@ -32,6 +26,8 @@ export interface ProviderBackoffSnapshot {
 
 export type ProviderPacingKey = { adapterType?: string | null; provider?: string | null; model?: string | null };
 export type ProviderPacingTarget = { agentId: string; configuredSlots: number; key: ProviderPacingKey };
+export type ProviderQuotaCircuitKey = ProviderPacingKey | string;
+export type ProviderQuotaCircuitSnapshot = { providerKey: string; resetAtMs: number; retryAfterMs: number; reason: string | null };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const normalizePart = (v: unknown): string | null => (typeof v === "string" && v.trim().length > 0 ? v.trim() : null);
@@ -40,6 +36,40 @@ const finitePositive = (v: unknown): number | null => (typeof v === "number" && 
 export function providerPacingKeyToString(key: ProviderPacingKey): string {
   return JSON.stringify([normalizePart(key.adapterType), normalizePart(key.provider), normalizePart(key.model)]);
 }
+
+const quotaCircuitKeyString = (key: ProviderQuotaCircuitKey): string =>
+  typeof key === "string" ? key.trim() : providerPacingKeyToString(key);
+
+type AdapterFailureResult = { errorCode?: string | null; errorMessage?: string | null; errorMeta?: Record<string, unknown> | null; exitCode?: number | null; resultJson?: Record<string, unknown> | null };
+const stringValues = (source: Record<string, unknown> | null | undefined, keys: readonly string[]): string[] =>
+  keys.map((key) => source?.[key]).filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+const boundedJsonText = (value: unknown): string | null => {
+  if (!isRecord(value)) return null;
+  try { return JSON.stringify(value).slice(0, 4_000); } catch { return null; }
+};
+const adapterFailureText = (result: AdapterFailureResult): string => [
+  result.errorMessage,
+  ...stringValues(result.errorMeta, ["stderr", "stdout", "message", "body"]),
+  ...stringValues(result.resultJson, ["stderr", "stdout", "error", "message", "body"]),
+  boundedJsonText(result.resultJson),
+].filter((value): value is string => Boolean(value)).join("\n");
+const pacingKeyParts = (providerKey: string): Array<string | null> | null => {
+  try {
+    const parsed = JSON.parse(providerKey) as unknown;
+    return Array.isArray(parsed) ? parsed.slice(0, 3).map(normalizePart) : null;
+  } catch { return null; }
+};
+const quotaKeyPrefixMatches = (candidateKey: string, queryKey: string): boolean => {
+  const candidate = pacingKeyParts(candidateKey); const query = pacingKeyParts(queryKey);
+  if (!candidate || !query) return false;
+  const [candidateAdapter, candidateProvider, candidateModel] = candidate;
+  const [queryAdapter, queryProvider, queryModel] = query;
+  const mismatch = (queryAdapter && candidateAdapter !== queryAdapter)
+    || (queryProvider && candidateProvider !== queryProvider)
+    || (queryModel && candidateModel !== queryModel);
+  const sameProviderModel = Boolean(queryProvider && queryModel && candidateProvider === queryProvider && candidateModel === queryModel);
+  return sameProviderModel || (!mismatch && Boolean(queryProvider || (queryAdapter && queryModel)));
+};
 
 export function resolveProviderMaxInflight(
   envRaw: string | undefined = process.env[PAPERWORK_PROVIDER_MAX_INFLIGHT_ENV],
@@ -72,7 +102,25 @@ export function createProviderPacingTracker() {
   const rateLimitEvents = new Map<string, number[]>();
   const cooldownUntilByKey = new Map<string, number>();
   const backoffStateByKey = new Map<string, ProviderBackoffSnapshot>();
+  const quotaCircuitByKey = new Map<string, { resetAtMs: number; reason: string | null; trippedAtMs: number }>();
   const inFlightRuns = new Map<string, { providerKey: string; agentId: string }>();
+
+  function tripQuotaCircuit(providerKey: string, resetAtMs: number, reason?: string | null): void {
+    if (!Number.isFinite(resetAtMs) || resetAtMs <= 0) return;
+    const existing = quotaCircuitByKey.get(providerKey);
+    if (existing && existing.resetAtMs > resetAtMs) return;
+    quotaCircuitByKey.set(providerKey, { resetAtMs, reason: reason ?? null, trippedAtMs: Date.now() });
+  }
+
+  function readQuotaCircuit(providerKey: string, nowMs: number): ProviderQuotaCircuitSnapshot | null {
+    const circuit = quotaCircuitByKey.get(providerKey);
+    if (!circuit) return null;
+    if (circuit.resetAtMs <= nowMs) {
+      quotaCircuitByKey.delete(providerKey);
+      return null;
+    }
+    return { providerKey, resetAtMs: circuit.resetAtMs, retryAfterMs: circuit.resetAtMs - nowMs, reason: circuit.reason };
+  }
 
   function pruneKey(providerKey: string, nowMs: number): number[] {
     const cooldown = cooldownUntilByKey.get(providerKey);
@@ -97,6 +145,16 @@ export function createProviderPacingTracker() {
   return {
     evaluate(target: ProviderPacingTarget, nowMs = Date.now()): ProviderPacingDecision {
       const providerKey = providerPacingKeyToString(target.key);
+      const quotaCircuit = readQuotaCircuit(providerKey, nowMs);
+      if (quotaCircuit) {
+        return {
+          provider: providerKey,
+          effectiveSlots: 0,
+          canDispatchNow: false,
+          reason: "cooldown_active",
+          retryAfterMs: quotaCircuit.retryAfterMs,
+        };
+      }
       const events = pruneKey(providerKey, nowMs);
       const cooldownUntilMs = cooldownUntilByKey.get(providerKey) ?? null;
       const agentDecision = evaluateProviderPacing({
@@ -128,11 +186,45 @@ export function createProviderPacingTracker() {
       const providerKey = providerPacingKeyToString(key);
       cooldownUntilByKey.delete(providerKey);
       backoffStateByKey.delete(providerKey);
+      quotaCircuitByKey.delete(providerKey);
+    },
+
+    tripQuotaCircuitUntil(key: ProviderQuotaCircuitKey, resetAtMs: number, reason?: string | null): void {
+      tripQuotaCircuit(quotaCircuitKeyString(key), resetAtMs, reason);
+    },
+
+    getQuotaCircuit(key: ProviderQuotaCircuitKey, nowMs = Date.now()): ProviderQuotaCircuitSnapshot | null {
+      const queryKey = quotaCircuitKeyString(key);
+      const exact = readQuotaCircuit(queryKey, nowMs);
+      if (exact) return exact;
+      for (const providerKey of [...quotaCircuitByKey.keys()]) {
+        if (!quotaKeyPrefixMatches(providerKey, queryKey)) continue;
+        const circuit = readQuotaCircuit(providerKey, nowMs);
+        if (circuit) return circuit;
+      }
+      return null;
+    },
+
+    /** Operator override: clears the quota circuit and any short retry-after cooldown so dispatch can resume immediately. */
+    clearProviderCircuit(key: ProviderQuotaCircuitKey): void {
+      const providerKey = quotaCircuitKeyString(key);
+      quotaCircuitByKey.delete(providerKey);
+      cooldownUntilByKey.delete(providerKey);
+    },
+
+    findQuotaCircuitForError(errorText: string | null | undefined, nowMs = Date.now()): ProviderQuotaCircuitSnapshot | null {
+      const resetAtMs = parseProviderRateLimitResetAtMs(errorText, nowMs);
+      if (resetAtMs === null) return null;
+      for (const providerKey of [...quotaCircuitByKey.keys()]) {
+        const circuit = readQuotaCircuit(providerKey, nowMs);
+        if (circuit && Math.abs(circuit.resetAtMs - resetAtMs) < 1_000) return circuit;
+      }
+      return null;
     },
 
     recordAdapterFailure(
       key: ProviderPacingKey,
-      result: { errorCode?: string | null; errorMessage?: string | null; errorMeta?: Record<string, unknown> | null; exitCode?: number | null },
+      result: AdapterFailureResult,
       nowMs = Date.now(),
     ): void {
       // HARNESS-S1b: classify and record the per-key backoff snapshot BEFORE the overload
@@ -167,6 +259,10 @@ export function createProviderPacingTracker() {
         const cooldownMs = Math.min(MAX_RETRY_AFTER_COOLDOWN_MS, backoff.delayMs);
         cooldownUntilByKey.set(providerKey, Math.max(cooldownUntilByKey.get(providerKey) ?? 0, nowMs + cooldownMs));
       }
+      const resetAtMs = parseProviderRateLimitResetAtMs(adapterFailureText(result), nowMs);
+      if (resetAtMs !== null) {
+        tripQuotaCircuit(providerKey, resetAtMs, result.errorCode ?? "provider_rate_limited");
+      }
       const handling = resolveOverloadFailureHandling({
         errorText: result.errorMessage,
         errorCode: result.errorCode,
@@ -190,7 +286,7 @@ export function createProviderPacingTracker() {
       if (snapshot === undefined) return null;
       return nowMs - snapshot.updatedAtMs > RATE_LIMIT_WINDOW_MS ? null : snapshot;
     },
-    clear(): void { rateLimitEvents.clear(); cooldownUntilByKey.clear(); inFlightRuns.clear(); backoffStateByKey.clear(); },
+    clear(): void { rateLimitEvents.clear(); cooldownUntilByKey.clear(); inFlightRuns.clear(); backoffStateByKey.clear(); quotaCircuitByKey.clear(); },
   };
 }
 
