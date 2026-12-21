@@ -53,6 +53,8 @@ export const queryKeys = {
       ["agents", companyId, "adapter-provider-models", adapterType, provider] as const,
     adapterModelEfforts: (companyId: string, adapterType: string, model: string) =>
       ["agents", companyId, "adapter-model-efforts", adapterType, model] as const,
+    devinCliHealth: (companyId: string, command?: string) =>
+      ["agents", companyId, "devin-cli-health", command ?? ""] as const,
   },
   issues: {
     list: (companyId: string, filters?: Record<string, string | boolean | undefined>) =>

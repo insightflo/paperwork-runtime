@@ -27,6 +27,19 @@ export interface AdapterModel {
   label: string;
 }
 
+export interface DevinCliHealthResponse {
+  installed: boolean;
+  version: string | null;
+  supportsHeadlessPrompt: boolean;
+  supportsWorkspaceTrustFlag: boolean;
+  supportsInProcessModel: boolean;
+  supportsSessionResume: boolean;
+  readyForPaperwork: boolean;
+  missingFlags: string[];
+  command: string;
+  checkedAt: string;
+}
+
 export interface ClaudeLoginResult {
   exitCode: number | null;
   signal: string | null;
@@ -164,6 +177,12 @@ export const agentsApi = {
   adapterModelEfforts: (companyId: string, type: string, model: string) =>
     api.get<string[]>(
       `/companies/${encodeURIComponent(companyId)}/adapters/${encodeURIComponent(type)}/model-efforts?model=${encodeURIComponent(model)}`,
+    ),
+  devinCliHealth: (companyId: string, command?: string) =>
+    api.get<DevinCliHealthResponse>(
+      `/companies/${encodeURIComponent(companyId)}/adapters/devin_local/health${
+        command ? `?command=${encodeURIComponent(command)}` : ""
+      }`,
     ),
   testEnvironment: (
     companyId: string,
