@@ -279,21 +279,12 @@ export async function submitMissionOwnerDecision(input: {
     );
   }
   if (human?.humanInserted && human.humanPayload) publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
-  if (
-    submission.decision === "recover_artifact"
-    && submission.recoveryTarget?.kind !== "tool_step"
-    && sourceIssueOriginKind === "workflow_execution"
-  ) {
-    await completeUnblockActionWithSourceHandback(input.db, {
-      unblockIssueId: issue.id,
-      companyId: issue.companyId,
-      actor: { agentId: input.actor.agentId },
-      workflowSyncSource: "mission_owner_recovery",
-    });
+  if (submission.decision === "recover_artifact" && submission.recoveryTarget?.kind !== "tool_step"
+    && sourceIssueOriginKind === "workflow_execution") {
+    await completeUnblockActionWithSourceHandback(input.db, { unblockIssueId: issue.id, companyId: issue.companyId,
+      actor: { agentId: input.actor.agentId }, workflowSyncSource: "mission_owner_recovery" });
   }
-  const qualitySummary = submissionQuality
-    ? { status: submissionQuality.status, warnings: submissionQuality.warnings, guidance: submissionQuality.guidance }
-    : undefined;
-  return human ? { ...recorded, lifetimeId: human.lifetimeId,
-    humanRequest: human.humanRequest, operatorDecisionId, ...(qualitySummary ? { submissionQuality: qualitySummary } : {}) } : recorded;
+  const qualitySummary = submissionQuality ? { status: submissionQuality.status, warnings: submissionQuality.warnings, guidance: submissionQuality.guidance } : undefined;
+  return human ? { ...recorded, lifetimeId: human.lifetimeId, humanRequest: human.humanRequest, operatorDecisionId,
+    ...(qualitySummary ? { submissionQuality: qualitySummary } : {}) } : recorded;
 }

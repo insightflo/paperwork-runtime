@@ -9,29 +9,87 @@ import { cancelDescendantWorkflowRunWithChildFence, cancelWorkflowRunWithChildFe
 import { syncStepRunsFromIssueState } from "./workflow-issue-state-sync.js";
 import { closeStaleToolFailureOwnerActions } from "./tool-failure-owner-action-closeout.js";
 import { emitWorkflowRunObservability } from "../../lib/observability/emitters.js";
+import { logger } from "../../middleware/logger.js";
+
+type CancelledWorkflowIssueRunRefs = {
+  id: string;
+  checkoutRunId: string | null;
+  executionRunId: string | null;
+};
 
 export async function cancelOutstandingWorkflowIssues(
   db: Db,
   runId: string,
   companyId: string,
-): Promise<void> {
+  options?: { skipFinalize?: boolean },
+): Promise<CancelledWorkflowIssueRunRefs[]> {
   const now = new Date();
-  await db
-    .update(issues)
-    .set({
-      status: "cancelled",
-      cancelledAt: now,
-      updatedAt: now,
-      checkoutRunId: null,
-      executionRunId: null,
-      executionLockedAt: null,
-    })
-    .where(and(
-      eq(issues.companyId, companyId),
-      eq(issues.originKind, "workflow_execution"),
-      eq(issues.originRunId, runId),
-      sql`${issues.status} not in ('done', 'cancelled')`,
-    ));
+  const transact = async <T>(fn: (tx: Db) => Promise<T>): Promise<T> =>
+    typeof db.transaction === "function" ? db.transaction((tx) => fn(tx as unknown as Db)) : fn(db);
+  const cancelledIssues = await transact(async (tx) => {
+    const candidateQuery = tx
+      .select({
+        id: issues.id,
+        status: issues.status,
+        checkoutRunId: issues.checkoutRunId,
+        executionRunId: issues.executionRunId,
+      })
+      .from(issues)
+      .where(and(
+        eq(issues.companyId, companyId),
+        eq(issues.originKind, "workflow_execution"),
+        eq(issues.originRunId, runId),
+        sql`${issues.status} not in ('done', 'cancelled')`,
+      ));
+    const candidates = typeof candidateQuery.for === "function"
+      ? await candidateQuery.for("update")
+      : await candidateQuery;
+    const cancelledIssues = candidates
+      .filter((row) => row.status !== "done" && row.status !== "cancelled")
+      .map(({ id, checkoutRunId, executionRunId }) => ({ id, checkoutRunId, executionRunId }));
+    if (cancelledIssues.length === 0) return [];
+    await tx
+      .update(issues)
+      .set({
+        status: "cancelled",
+        cancelledAt: now,
+        updatedAt: now,
+        checkoutRunId: null,
+        executionRunId: null,
+        executionLockedAt: null,
+      })
+      .where(inArray(issues.id, cancelledIssues.map((row) => row.id)));
+    return cancelledIssues;
+  });
+  if (!options?.skipFinalize) await finalizeCancelledWorkflowIssueRuns(db, companyId, cancelledIssues);
+  return cancelledIssues;
+}
+
+async function finalizeCancelledWorkflowIssueRuns(
+  db: Db,
+  companyId: string,
+  cancelledIssues: CancelledWorkflowIssueRunRefs[],
+): Promise<void> {
+  if (cancelledIssues.length === 0) return;
+  const heartbeat = await import("../heartbeat.js")
+    .then(({ heartbeatService }) => heartbeatService(db))
+    .catch((error) => {
+      logger.warn({ err: error }, "failed to load heartbeat service for cancelled workflow issue finalization");
+      return null;
+    });
+  if (!heartbeat) return;
+  for (const issue of cancelledIssues) {
+    try {
+      await heartbeat.finalizeLinkedRunsForIssueStatus({
+        issueId: issue.id,
+        companyId,
+        status: "cancelled",
+        linkedRunIds: [issue.checkoutRunId, issue.executionRunId],
+      });
+    } catch (error) {
+      logger.warn({ err: error, issueId: issue.id }, "failed to finalize linked runs for cancelled workflow issue");
+    }
+  }
 }
 
 const WORKFLOW_RUN_TERMINAL_STATUSES = new Set(["completed", "cancelled", "aborted", "failed", "timed-out"]);
@@ -116,7 +174,8 @@ async function cleanupCancelledWorkflowRun(
   db: Db,
   run: { id: string; companyId: string; missionId: string | null },
 ): Promise<void> {
-  await cancelOutstandingWorkflowIssues(db, run.id, run.companyId);
+  const cancelledIssues = await cancelOutstandingWorkflowIssues(db, run.id, run.companyId, { skipFinalize: true });
+  await finalizeCancelledWorkflowIssueRuns(db, run.companyId, cancelledIssues);
   await syncCancelledWorkflowRunState({
     db,
     run,

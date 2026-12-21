@@ -864,6 +864,22 @@ export function workflowRoutes(db: Db) {
     await assertCompanyWriteAccess(access, req, existing.companyId);
     const issue = await svc.update(issueId, { status: "done", workflowSyncSource: "workflows_route" });
     if (!issue) throw notFound("Issue not found");
+    if (existing.status !== "done") {
+      try {
+        const { heartbeatService } = await import("../services/heartbeat.js");
+        const heartbeat = heartbeatService(db);
+        if (typeof heartbeat?.finalizeLinkedRunsForIssueStatus === "function") {
+          await heartbeat.finalizeLinkedRunsForIssueStatus({
+            issueId: issue.id,
+            companyId: issue.companyId,
+            status: "done",
+            linkedRunIds: [existing.checkoutRunId, existing.executionRunId].filter((value): value is string => Boolean(value)),
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, issueId: issue.id }, "failed to finalize linked heartbeat runs after workflow manual-complete");
+      }
+    }
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId: existing.companyId,
