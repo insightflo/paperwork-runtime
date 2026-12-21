@@ -32,6 +32,7 @@ import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
 import { heartbeatService, instanceSettingsService, reconcilePersistedAgentStatusOnStartup, reconcilePersistedRuntimeServicesOnStartup, workflowService } from "./services/index.js";
 import { scheduleStaggeredCheckpointBootResume } from "./services/workflow/checkpoint-boot-resume.js";
 import { createHeartbeatScheduler } from "./services/heartbeat-scheduler.js";
+import { sweepDevinCliHealthAcrossCompanies } from "./services/devin-cli-health-monitor.js";
 import { runExceptionHuddleTimeoutSweep } from "./services/missions/exception-huddle-timeout-db.js";
 import { closeSharedPaperworkEngineClient, runOrderedShutdownSteps } from "./services/paperwork-engine-runtime.js";
 import { flushObservabilityOnShutdown } from "./lib/observability/index.js";
@@ -70,6 +71,7 @@ type ServerShutdownContext = {
   shutdownFlushTimeoutMs: number;
   backupInterval: ReturnType<typeof setInterval> | null;
   backupFlight: Promise<void> | null;
+  devinCliHealthInterval: ReturnType<typeof setInterval> | null;
   server: ReturnType<typeof createServer> | null;
   liveEvents: ReturnType<typeof setupLiveEventsWebSocketServer> | null;
   removeSignalHandlers(): void;
@@ -98,6 +100,7 @@ function createServerShutdownContext(): ServerShutdownContext {
     shutdownFlushTimeoutMs: 0,
     backupInterval: null,
     backupFlight: null,
+    devinCliHealthInterval: null,
     server: null,
     liveEvents: null,
     removeSignalHandlers: () => {},
@@ -212,6 +215,8 @@ export async function startServer(): Promise<StartedServer> {
         clearInterval(context.backupInterval);
         context.backupInterval = null;
       }
+      if (context.devinCliHealthInterval) clearInterval(context.devinCliHealthInterval);
+      context.devinCliHealthInterval = null;
     },
     stopAppStarts: () => context.appShutdown?.stopStarts(),
     run: (signal) => performServerShutdown(context, signal),
@@ -820,6 +825,16 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       sweepTimedOutExceptionHuddles: (now) => runExceptionHuddleTimeoutSweep(db, { now }),
     });
     context.heartbeatScheduler.start();
+    void sweepDevinCliHealthAcrossCompanies(db).catch((err) => logger.warn({ err }, "startup devin cli health sweep failed"));
+    let devinCliHealthSweepInFlight = false;
+    context.devinCliHealthInterval = setInterval(() => {
+      if (devinCliHealthSweepInFlight || runtimeExecutionLifecycle.shutdownState()) return;
+      devinCliHealthSweepInFlight = true;
+      void sweepDevinCliHealthAcrossCompanies(db)
+        .catch((err) => logger.warn({ err }, "periodic devin cli health sweep failed"))
+        .finally(() => { devinCliHealthSweepInFlight = false; });
+    }, 10 * 60 * 1000);
+    context.devinCliHealthInterval.unref();
   }
   
   return {
