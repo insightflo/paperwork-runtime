@@ -106,7 +106,7 @@ export function AgentConfigurePage({
       <DevinCliHealthSection
         companyId={companyId ?? agent.companyId}
         adapterType={agent.adapterType}
-        command={typeof agent.adapterConfig.command === "string" ? agent.adapterConfig.command : undefined}
+        command={typeof agent.adapterConfig?.command === "string" ? agent.adapterConfig.command : undefined}
       />
       <div>
         <h3 className="text-sm font-medium mb-3">API Keys</h3>
