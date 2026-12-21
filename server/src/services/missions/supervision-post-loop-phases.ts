@@ -112,6 +112,20 @@ function buildTerminalWorkflowFailedRunSnapshot(
   return [{ id: workflowRunId, status: "failed", errorCode: "workflow_run_failed", failedAt: workflowCompletedAt, failureGeneration }];
 }
 
+const VOLATILE_FINDING_VALUE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [/\bprior\s+not_applied=\d+x?\b/gi, "prior not_applied=<count>"],
+  [/\bnot_applied=\d+x?\b/gi, "not_applied=<count>"],
+  [/\bage=\d+(?:ms|sec|s|min|m|hr|h|d)\b/gi, "age=<duration>"],
+  [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/g, "<timestamp>"],
+];
+export function normalizeMissionSupervisionFinding(finding: string): string {
+  return VOLATILE_FINDING_VALUE_PATTERNS.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), finding);
+}
+export function buildMissionSupervisionDedupMarker(missionId: string, visibleFindings: string[]): string {
+  const normalized = [...new Set(visibleFindings.map(normalizeMissionSupervisionFinding))].sort().join("\n");
+  return `mission-owner-supervision:${missionId}:${createHash("sha256").update(normalized).digest("hex").slice(0, 16)}`;
+}
+
 export async function runMissionPostLoopPhases({
   db,
   deps,
@@ -688,8 +702,7 @@ export async function runMissionPostLoopPhases({
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }
 
-    const findingsSignature = createHash("sha256").update(visibleFindings.slice().sort().join("\n")).digest("hex").slice(0, 16);
-    const markerText = `mission-owner-supervision:${mission.id}:${now.toISOString().slice(0, 13)}:${findingsSignature}`;
+    const markerText = buildMissionSupervisionDedupMarker(mission.id, visibleFindings);
     if (oversightBodies.includes(markerText)) {
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }

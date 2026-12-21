@@ -14,6 +14,11 @@ export const SAFE_SUPPRESSIBLE_FINDING_CODES = new Set<string>([
   "idle_thread_reminder",
   "stale_execution_unit",
   "workflow_run_terminal_closeout_wake_requested",
+  "plan_gate_not_ready",
+  "plan_decision_not_materialized",
+  "owner_action_grace_default_dead_target",
+  "owner_action_grace_default_waiting",
+  "owner_action_grace_default_retry",
 ]);
 
 const SAFE_CODES = Array.from(SAFE_SUPPRESSIBLE_FINDING_CODES);
