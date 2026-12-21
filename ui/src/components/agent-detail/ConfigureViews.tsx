@@ -10,6 +10,7 @@ import { ApiError } from "../../api/client";
 import { useToast } from "../../context/ToastContext";
 import { queryKeys } from "../../lib/queryKeys";
 import { AgentConfigForm } from "../AgentConfigForm";
+import { DevinCliHealthSection } from "./DevinCliHealthSection";
 import { formatCents, formatDate, relativeTime, formatTokens } from "../../lib/utils";
 import { cn } from "../../lib/utils";
 import { Button } from "@/components/ui/button";
@@ -101,6 +102,11 @@ export function AgentConfigurePage({
         companyId={companyId}
         hidePromptTemplate
         hideInstructionsFile
+      />
+      <DevinCliHealthSection
+        companyId={companyId ?? agent.companyId}
+        adapterType={agent.adapterType}
+        command={typeof agent.adapterConfig?.command === "string" ? agent.adapterConfig.command : undefined}
       />
       <div>
         <h3 className="text-sm font-medium mb-3">API Keys</h3>
