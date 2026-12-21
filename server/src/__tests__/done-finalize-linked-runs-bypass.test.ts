@@ -183,7 +183,7 @@ describeDb("terminal issue linked-run finalization bypasses", () => {
     expect(runs.every((run) => run.status === "cancelled")).toBe(true);
   });
 
-  it("recover_artifact handback finalizes the owner unblock issue run", async () => {
+  it("recover_artifact handback keeps the active owner unblock run running", async () => {
     const { companyId, agentId } = await seedBase(db);
     const sourceAgentId = randomUUID();
     await db.insert(agents).values({ id: sourceAgentId, companyId, name: "Source worker", status: "active" });
@@ -284,14 +284,13 @@ describeDb("terminal issue linked-run finalization bypasses", () => {
       data: { decision: "recover_artifact", sourceIssueRef: source.id },
     });
 
-    expect(finalizeCalls).toContainEqual(expect.objectContaining({
+    expect(finalizeCalls).not.toContainEqual(expect.objectContaining({
       issueId: unblock.id,
       companyId,
       status: "done",
-      linkedRunIds: expect.arrayContaining([ownerRunId]),
     }));
-    const [ownerRun] = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns)
+    const [ownerRun] = await db.select({ status: heartbeatRuns.status, errorCode: heartbeatRuns.errorCode }).from(heartbeatRuns)
       .where(eq(heartbeatRuns.id, ownerRunId));
-    expect(ownerRun?.status).toBe("succeeded");
+    expect(ownerRun).toEqual({ status: "running", errorCode: null });
   });
 });

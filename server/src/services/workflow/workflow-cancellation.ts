@@ -24,8 +24,10 @@ export async function cancelOutstandingWorkflowIssues(
   options?: { skipFinalize?: boolean },
 ): Promise<CancelledWorkflowIssueRunRefs[]> {
   const now = new Date();
-  const cancelledIssues = await db.transaction(async (tx) => {
-    const candidates = await tx
+  const transact = async <T>(fn: (tx: Db) => Promise<T>): Promise<T> =>
+    typeof db.transaction === "function" ? db.transaction((tx) => fn(tx as unknown as Db)) : fn(db);
+  const cancelledIssues = await transact(async (tx) => {
+    const candidateQuery = tx
       .select({
         id: issues.id,
         status: issues.status,
@@ -38,8 +40,10 @@ export async function cancelOutstandingWorkflowIssues(
         eq(issues.originKind, "workflow_execution"),
         eq(issues.originRunId, runId),
         sql`${issues.status} not in ('done', 'cancelled')`,
-      ))
-      .for("update");
+      ));
+    const candidates = typeof candidateQuery.for === "function"
+      ? await candidateQuery.for("update")
+      : await candidateQuery;
     const cancelledIssues = candidates
       .filter((row) => row.status !== "done" && row.status !== "cancelled")
       .map(({ id, checkoutRunId, executionRunId }) => ({ id, checkoutRunId, executionRunId }));
