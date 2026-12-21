@@ -1,5 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
+import { createHash } from "node:crypto";
 import {
   missionFindingSuppressions, missions,
   type MissionFindingSuppression, type MissionFindingSuppressionActorType,
@@ -14,6 +15,11 @@ export const SAFE_SUPPRESSIBLE_FINDING_CODES = new Set<string>([
   "idle_thread_reminder",
   "stale_execution_unit",
   "workflow_run_terminal_closeout_wake_requested",
+  "plan_gate_not_ready",
+  "plan_decision_not_materialized",
+  "owner_action_grace_default_dead_target",
+  "owner_action_grace_default_waiting",
+  "owner_action_grace_default_retry",
 ]);
 
 const SAFE_CODES = Array.from(SAFE_SUPPRESSIBLE_FINDING_CODES);
@@ -23,6 +29,28 @@ const MAX_FINDING_KEY_CHARS = 256;
 const MAX_REASON_CHARS = 1000;
 const MAX_TTL_HOURS = 720;
 const LIST_LIMIT = 200;
+
+const VOLATILE_FINDING_VALUE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [/\bprior\s+not_applied=\d+x?\b/gi, "prior not_applied=<count>"],
+  [/\bnot_applied=\d+x?\b/gi, "not_applied=<count>"],
+  [/\bage=\d+(?:ms|sec|s|min|m|hr|h|d)\b/gi, "age=<duration>"],
+  [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/g, "<timestamp>"],
+];
+const sha16 = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 16);
+export function normalizeMissionSupervisionFinding(finding: string): string {
+  return VOLATILE_FINDING_VALUE_PATTERNS.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), finding);
+}
+// Display-only oversight comment markers. The dedup marker ignores volatile counters and the hour so an unchanged
+// finding set is commented once; the display marker keeps the legacy hourly shape for readers of existing bodies.
+export function buildMissionSupervisionDedupMarker(missionId: string, visibleFindings: string[]): string {
+  return `mission-owner-supervision-dedup:${missionId}:${sha16([...new Set(visibleFindings.map(normalizeMissionSupervisionFinding))].sort().join("\n"))}`;
+}
+export function buildMissionSupervisionMarkers(missionId: string, now: Date, visibleFindings: string[]) {
+  return {
+    dedupMarker: buildMissionSupervisionDedupMarker(missionId, visibleFindings),
+    displayMarker: `mission-owner-supervision:${missionId}:${now.toISOString().slice(0, 13)}:${sha16(visibleFindings.slice().sort().join("\n"))}`,
+  };
+}
 
 export interface MissionFindingSuppressionActor {
   actorType: MissionFindingSuppressionActorType;

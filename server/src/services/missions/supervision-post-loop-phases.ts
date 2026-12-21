@@ -62,7 +62,7 @@ import {
 } from "./terminal-mission-human-operator-alert.js";
 import { isIssueLessToolWorkflowStep } from "./tool-step-failure.js";
 import { issueLessToolRecoveryOwnsFailure, probeActiveMechanicalQaRework } from "./tool-step-recovery-authority.js";
-import { filterSuppressedMissionFindings as filterFindings } from "./mission-finding-suppressions.js";
+import { buildMissionSupervisionMarkers, filterSuppressedMissionFindings as filterFindings } from "./mission-finding-suppressions.js";
 
 /** 앞 단계(runMissionPreLoopPhases)가 만들어 넘기는 값. 필드가 바뀌면 양쪽이 함께 컴파일 오류로 드러난다. */
 type PreLoopPhaseResult = Awaited<ReturnType<typeof runMissionPreLoopPhases>>;
@@ -688,9 +688,8 @@ export async function runMissionPostLoopPhases({
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }
 
-    const findingsSignature = createHash("sha256").update(visibleFindings.slice().sort().join("\n")).digest("hex").slice(0, 16);
-    const markerText = `mission-owner-supervision:${mission.id}:${now.toISOString().slice(0, 13)}:${findingsSignature}`;
-    if (oversightBodies.includes(markerText)) {
+    const { dedupMarker, displayMarker } = buildMissionSupervisionMarkers(mission.id, now, visibleFindings);
+    if (oversightBodies.includes(dedupMarker)) {
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }
 
@@ -698,7 +697,7 @@ export async function runMissionPostLoopPhases({
       oversightIssue.id,
       [
         "### Mission owner supervision diagnosis\nThis is a progress observation, not proof that a recommended action ran. Next action: review the findings, then check structured decisions and run records before requesting recovery.",
-        `<!-- ${markerText} -->`,
+        `<!-- ${displayMarker} -->\n<!-- ${dedupMarker} -->`,
         `- Mission: ${mission.title}`,
         `- Observed at: ${now.toISOString()}`,
         "- Mode: decision alignment observation; this is not a hard block or RPA gate.",
