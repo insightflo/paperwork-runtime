@@ -1,6 +1,6 @@
 // Structured owner-recovery submission. Authorization/checkout, durable request facts and
 // human-card materialization commit together under the mission lock.
-import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { issues, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { badRequest, conflict, HttpError, unprocessable } from "../../errors.js";
@@ -279,21 +279,19 @@ export async function submitMissionOwnerDecision(input: {
     );
   }
   if (human?.humanInserted && human.humanPayload) publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
-  if (
-    submission.decision === "recover_artifact"
-    && submission.recoveryTarget?.kind !== "tool_step"
-    && sourceIssueOriginKind === "workflow_execution"
-  ) {
-    await completeUnblockActionWithSourceHandback(input.db, {
-      unblockIssueId: issue.id,
-      companyId: issue.companyId,
-      actor: { agentId: input.actor.agentId },
-      workflowSyncSource: "mission_owner_recovery",
-    });
+  if (submission.decision === "recover_artifact" && submission.recoveryTarget?.kind !== "tool_step"
+    && sourceIssueOriginKind === "workflow_execution") {
+    const [beforeHandback] = await input.db.select({ status: issues.status, checkoutRunId: issues.checkoutRunId, executionRunId: issues.executionRunId }).from(issues).where(eq(issues.id, issue.id)).limit(1);
+    await completeUnblockActionWithSourceHandback(input.db, { unblockIssueId: issue.id, companyId: issue.companyId,
+      actor: { agentId: input.actor.agentId }, workflowSyncSource: "mission_owner_recovery" });
+    const [afterHandback] = await input.db.select({ status: issues.status }).from(issues).where(eq(issues.id, issue.id)).limit(1);
+    if (beforeHandback && beforeHandback.status !== "done" && afterHandback?.status === "done") {
+      const { heartbeatService } = await import("../heartbeat.js");
+      await heartbeatService(input.db).finalizeLinkedRunsForIssueStatus({ issueId: issue.id, companyId: issue.companyId, status: "done",
+        linkedRunIds: [beforeHandback.checkoutRunId, beforeHandback.executionRunId, input.actor.runId] });
+    }
   }
-  const qualitySummary = submissionQuality
-    ? { status: submissionQuality.status, warnings: submissionQuality.warnings, guidance: submissionQuality.guidance }
-    : undefined;
-  return human ? { ...recorded, lifetimeId: human.lifetimeId,
-    humanRequest: human.humanRequest, operatorDecisionId, ...(qualitySummary ? { submissionQuality: qualitySummary } : {}) } : recorded;
+  const qualitySummary = submissionQuality ? { status: submissionQuality.status, warnings: submissionQuality.warnings, guidance: submissionQuality.guidance } : undefined;
+  return human ? { ...recorded, lifetimeId: human.lifetimeId, humanRequest: human.humanRequest, operatorDecisionId,
+    ...(qualitySummary ? { submissionQuality: qualitySummary } : {}) } : recorded;
 }
