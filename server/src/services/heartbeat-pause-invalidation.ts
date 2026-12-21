@@ -291,10 +291,21 @@ async function observe(db: Db, target: PauseInvalidationTarget) {
         ? sql`coalesce(${agentWakeupRequests.payload} ->> 'projectId', ${issues.projectId}::text) = ${target.scope.scopeId}` : undefined))
     .orderBy(agentWakeupRequests.id).then(rows => rows.map(r => r.wake)) : [];
   const all = new Map(candidates.map(h => [h.id, h]));
+  const required = new Set<string>(selected), expectedAgentByRunId = new Map<string, string>();
+  for (const p of receipts) for (const id of [p.identity.heartbeatRunId,
+    ...(p.delivery?.heartbeatRunId ? [p.delivery.heartbeatRunId] : [])]) {
+    expectedAgentByRunId.set(id, p.agentId);
+    if (!(p.delivery && p.invalidated)) required.add(id);
+  }
   for (const id of sorted([...receiptRunIds, ...selected])) {
     if (all.has(id)) continue;
     const [h] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id));
-    if (!h || h.companyId !== companyId) return reject();
+    if (!h) {
+      if (!required.has(id)) continue;
+      return reject();
+    }
+    if (h.companyId !== companyId) return reject();
+    if (expectedAgentByRunId.has(id) && h.agentId !== expectedAgentByRunId.get(id)) return reject();
     all.set(h.id, h);
   }
   const revocationPreparations = await discoverRevocationPreparations(db,
