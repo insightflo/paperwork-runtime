@@ -3,7 +3,6 @@ import type { Db } from "@paperwork/db";
 import { activityLog, issues, missions, operatorDecisions, workflowRuns } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { logger } from "../middleware/logger.js";
-import { cancelMissionWorkflowRuns } from "./workflow/workflow-cancellation.js";
 import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 import { operatorDecisionMissionLinkPredicates } from "./missions/mission-identity.js";
 
@@ -114,6 +113,7 @@ async function cancelMissionWorkflowRunsWithRetry(
   let lastError: unknown;
   for (let attempt = 1; attempt <= POST_COMMIT_WORKFLOW_CANCEL_ATTEMPTS; attempt++) {
     try {
+      const { cancelMissionWorkflowRuns } = await import("./workflow/workflow-cancellation.js");
       await cancelMissionWorkflowRuns(db, { companyId: input.companyId, missionId: input.missionId });
       const [openRun] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
         eq(workflowRuns.companyId, input.companyId),
