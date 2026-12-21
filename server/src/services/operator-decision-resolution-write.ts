@@ -31,6 +31,7 @@ import { isOwnerHumanRestartCandidate, loadRecoveryAdviceIdentityFacts,
 import { lockQaRecoveryCollectionAdmission } from "./operator-decision-qa-recovery-admission.js";
 import { withOperatorRestartTransaction } from "./operator-decision-restart-transaction.js";
 import { recordOperatorDecisionSuppressionReceipt } from "./operator-decision-suppression.js";
+import { withOperatorCancelMissionTransaction } from "./operator-decision-cancel-mission.js";
 import {
   WORKFLOW_RESTART_FROM_START_OPTION_ID,
   WORKFLOW_RESTART_FROM_START_SCOPE,
@@ -128,13 +129,15 @@ export function operatorDecisionResolutionWriteService(
       && result.selectedOptionIds.includes(TERMINAL_RESUME_OPTION_ID);
     const directRestartSelected = (result.outcome === "approve" || result.outcome === "submit")
       && result.selectedOptionIds.includes(WORKFLOW_RESTART_FROM_START_OPTION_ID);
-    const directCommandSelected = directResumeSelected || directRestartSelected;
+    const directCancelMissionSelected = result.outcome === "submit" && result.selectedOptionIds.includes("cancel-mission");
+    const directCommandSelected = directResumeSelected || directRestartSelected || directCancelMissionSelected;
     if (directResumeSelected && (!before.sourceContext.missionId || !before.sourceContext.workflowRunId)) {
       throw conflict("resume_scope_missing");
     }
     if (directRestartSelected && (!before.sourceContext.missionId || !before.sourceContext.workflowRunId)) {
       throw conflict("workflow_restart_scope_missing");
     }
+    if (directCancelMissionSelected && !before.sourceContext.missionId) throw conflict("cancel_mission_scope_missing");
     if (before.status === "pending" && !before.definition.humanReview) {
       throw unprocessable(
         "판단 주제, 근거 원본 위치, 해석, 영향과 다음 단계가 없어 결정할 수 없습니다. 요청자에게 정보 보완을 요구해 주세요.",
@@ -196,6 +199,10 @@ export function operatorDecisionResolutionWriteService(
         const current = await tx.select().from(operatorDecisions).where(eq(operatorDecisions.id, id))
           .then((rows) => rows[0] ?? null);
         if (current?.status === "resolved" && sameOperatorDecisionResult(current.result, result)) return false;
+        // Direct mission cancellation is a dangerous side effect, not just a card state write.
+        // If any resolution (including a non-cancel winner) reached the card first, fail closed
+        // as a replay/no-op so the post-commit workflow cancellation gate can never fire.
+        if (directCancelMissionSelected && current?.status === "resolved") return false;
         throw conflictFor(id, current?.status ?? "missing");
       }
       await recordOperatorDecisionSuppressionReceipt(tx, updated);
@@ -291,7 +298,10 @@ export function operatorDecisionResolutionWriteService(
       : directRestartSelected
         ? await withOperatorRestartTransaction(db, { companyId: before.companyId,
           missionId: before.sourceContext.missionId!, sourceRunId: before.sourceContext.workflowRunId! }, resolveInsideTransaction)
-        : await db.transaction((tx) => resolveInsideTransaction(tx));
+        : directCancelMissionSelected
+          ? await withOperatorCancelMissionTransaction(db, { companyId: before.companyId,
+            missionId: before.sourceContext.missionId!, operatorDecisionId: id, resolvedByUserId }, resolveInsideTransaction)
+          : await db.transaction((tx) => resolveInsideTransaction(tx));
     const decision = await read.getRequired(id);
     // [B5] 코멘트 안내·승인 파생 가드 모두 이슈 종결 여부로 갈린다 — 커밋 후 한 번만 읽어 공유한다.
     //   이슈가 삭제된 경우 decision.issueId 는 FK(set null) 로 비어 자연 스킵되고, 읽기 실패는
