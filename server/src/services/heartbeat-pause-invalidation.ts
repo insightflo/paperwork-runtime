@@ -295,7 +295,7 @@ async function observe(db: Db, target: PauseInvalidationTarget) {
   for (const p of receipts) for (const id of [p.identity.heartbeatRunId,
     ...(p.delivery?.heartbeatRunId ? [p.delivery.heartbeatRunId] : [])]) {
     expectedAgentByRunId.set(id, p.agentId);
-    if (!(p.delivery && p.invalidated)) required.add(id);
+    if (!(p.delivery !== null || p.invalidated !== null)) required.add(id);
   }
   for (const id of sorted([...receiptRunIds, ...selected])) {
     if (all.has(id)) continue;
@@ -321,6 +321,7 @@ async function observe(db: Db, target: PauseInvalidationTarget) {
   for (const h of all.values()) {
     if (h.retryOfRunId && !all.has(h.retryOfRunId)) {
       const [parent] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, h.retryOfRunId));
+      if (!parent && !required.has(h.retryOfRunId)) continue;
       if (!parent || parent.companyId !== companyId || parent.agentId !== h.agentId) return reject();
       all.set(parent.id, parent);
     }

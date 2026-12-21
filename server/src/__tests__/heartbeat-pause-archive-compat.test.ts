@@ -25,9 +25,9 @@ function controlRow(p: PauseControl) {
     workflowExecutionGeneration: identity?.workflow?.executionGeneration ?? null };
 }
 
-type SeedMode = "terminal" | "undelivered" | "uninvalidated";
+type SeedMode = "invalidated" | "delivered" | "pending";
 async function seedArchivedPauseReceipt(mode: SeedMode) {
-  const terminal = mode === "terminal", delivered = mode !== "undelivered";
+  const delivered = mode === "delivered", invalidated = mode === "invalidated";
   const companyId = randomUUID(), agentId = randomUUID(), parentRunId = randomUUID();
   const childRunId = randomUUID(), childWakeId = randomUUID();
   const headId = randomUUID(), scopeId = randomUUID(), receiptId = randomUUID();
@@ -60,15 +60,21 @@ async function seedArchivedPauseReceipt(mode: SeedMode) {
     companyId, agentId, originScopeId: scopeId, ownerScopeId: scopeId, cause: "manual_pause",
     identity, resumeScopeId: scopeId, stopped: null,
     delivery: delivered ? { wakeupRequestId: childWakeId, heartbeatRunId: childRunId } : null,
-    invalidated: terminal ? { cause: "user_cancel", at: new Date().toISOString() } : null });
+    invalidated: invalidated ? { cause: "mission_terminal", at: new Date().toISOString() } : null });
   for (const p of [head, scope, receipt]) await db.insert(agentWakeupRequests).values(controlRow(p));
   if (delivered) await db.delete(heartbeatRuns).where(eq(heartbeatRuns.id, childRunId));
   await db.delete(heartbeatRuns).where(eq(heartbeatRuns.id, parentRunId));
   return { companyId, agentId, headId, scopeId, receiptId };
 }
 
-it("allows pause when only terminal delivered and invalidated receipt runs were archived", async () => {
-  const seed = await seedArchivedPauseReceipt("terminal");
+it("allows pause when an invalidated-only receipt run was archived", async () => {
+  const seed = await seedArchivedPauseReceipt("invalidated");
+  const agent = await heartbeatService(db).pauseAgent(seed.agentId);
+  expect(agent?.status).toBe("paused");
+}, 30_000);
+
+it("allows pause when a delivered-only receipt and both runs were archived", async () => {
+  const seed = await seedArchivedPauseReceipt("delivered");
   const agent = await heartbeatService(db).pauseAgent(seed.agentId);
   expect(agent?.status).toBe("paused");
   const rows = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, seed.agentId));
@@ -81,12 +87,7 @@ it("allows pause when only terminal delivered and invalidated receipt runs were 
     && p.receiptIds.includes(seed.receiptId))).toBe(true);
 }, 30_000);
 
-it("keeps fail-closed 409 when an undelivered receipt run was archived", async () => {
-  const seed = await seedArchivedPauseReceipt("undelivered");
-  await expect(heartbeatService(db).pauseAgent(seed.agentId)).rejects.toMatchObject({ status: 409 });
-}, 30_000);
-
-it("keeps fail-closed 409 when a delivered but uninvalidated receipt run was archived", async () => {
-  const seed = await seedArchivedPauseReceipt("uninvalidated");
+it("keeps fail-closed 409 when a pending receipt run is missing", async () => {
+  const seed = await seedArchivedPauseReceipt("pending");
   await expect(heartbeatService(db).pauseAgent(seed.agentId)).rejects.toMatchObject({ status: 409 });
 }, 30_000);

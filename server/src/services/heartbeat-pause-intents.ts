@@ -15,7 +15,7 @@ type Heartbeat = typeof heartbeatRuns.$inferSelect;
 type Scope = Extract<PauseControl, { kind: "scope" }>;
 type Head = Extract<PauseControl, { kind: "head" }>;
 const reject = (): never => { throw conflict("heartbeat_pause_scope_unproven_or_changed"); };
-const terminalReceipt = (p: PauseReceipt) => p.delivery !== null && p.invalidated !== null;
+const terminalReceipt = (p: PauseReceipt) => p.delivery !== null || p.invalidated !== null;
 function transaction(tx: Db) { if (!is(tx, PgTransaction)) reject(); }
 const marker = (agentId: string) => and(eq(agentWakeupRequests.agentId, agentId), or(
   eq(agentWakeupRequests.source, PAUSE_CONTROL_COLUMNS.source),
