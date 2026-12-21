@@ -60,6 +60,7 @@ const HELD_MISSION_RUNTIME_STATUSES = ["starting", "ready", "busy", "stopping"];
 const PRE_INVOCATION_FAILURE_ERROR_CODES = new Set([
   "workflow_step_kb_contract_invalid",
   "workflow_step_tool_contract_invalid",
+  "turn_budget_continuation_checkpoint_invalid", // 디스패치 승인/재개 검증 거부(heartbeat-turn-budget-dispatch.ts)
 ]);
 
 /**

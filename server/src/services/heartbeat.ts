@@ -3410,6 +3410,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               level: "error",
               message,
             }).catch(() => undefined);
+            // [STUCK-BUSY-RUNTIME-1] setup 실패로 종결된 run 이 점유한 미션 런타임을 c5 미호출 경로와 같은 규칙으로 해제한다.
+            if (!executionFrame.c5NotInvoked && ["succeeded", "failed", "cancelled", "timed_out"].includes(failedRun.status)) {
+              await db.select({ id: missionAgentRuntimes.id, sessionId: missionAgentRuntimes.sessionId }).from(missionAgentRuntimes)
+                .where(and(eq(missionAgentRuntimes.companyId, failedRun.companyId), eq(missionAgentRuntimes.lastRunId, failedRun.id),
+                  inArray(missionAgentRuntimes.status, ["starting", "ready", "busy", "stopping"]), isNull(missionAgentRuntimes.stoppedAt)))
+                .then((held) => Promise.all(held.map((rt) => completeMissionAgentRuntimeRun(db,
+                  { runtimeId: rt.id, status: "failed", sessionId: rt.sessionId, error: message }))))
+                .catch((runtimeErr) => logger.warn({ err: runtimeErr, runId }, "failed to release mission runtime after setup failure"));
+            }
             const releaseInput = executionFrame.c5NotInvoked
               ? executionFrame.c5TerminalWriterSnapshot ?? failedRun
               : failedRun;
