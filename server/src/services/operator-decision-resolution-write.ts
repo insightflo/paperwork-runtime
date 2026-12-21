@@ -32,6 +32,7 @@ import { lockQaRecoveryCollectionAdmission } from "./operator-decision-qa-recove
 import { withOperatorRestartTransaction } from "./operator-decision-restart-transaction.js";
 import { recordOperatorDecisionSuppressionReceipt } from "./operator-decision-suppression.js";
 import { withOperatorCancelMissionTransaction } from "./operator-decision-cancel-mission.js";
+import { selectDirectReplanMission, withOperatorReplanMissionTransaction } from "./operator-decision-replan-mission.js";
 import {
   WORKFLOW_RESTART_FROM_START_OPTION_ID,
   WORKFLOW_RESTART_FROM_START_SCOPE,
@@ -130,13 +131,11 @@ export function operatorDecisionResolutionWriteService(
     const directRestartSelected = (result.outcome === "approve" || result.outcome === "submit")
       && result.selectedOptionIds.includes(WORKFLOW_RESTART_FROM_START_OPTION_ID);
     const directCancelMissionSelected = result.outcome === "submit" && result.selectedOptionIds.includes("cancel-mission");
-    const directCommandSelected = directResumeSelected || directRestartSelected || directCancelMissionSelected;
-    if (directResumeSelected && (!before.sourceContext.missionId || !before.sourceContext.workflowRunId)) {
-      throw conflict("resume_scope_missing");
-    }
-    if (directRestartSelected && (!before.sourceContext.missionId || !before.sourceContext.workflowRunId)) {
-      throw conflict("workflow_restart_scope_missing");
-    }
+    const directReplanMissionSelected = selectDirectReplanMission(result, before);
+    const directCommandSelected = directResumeSelected || directRestartSelected || directCancelMissionSelected || directReplanMissionSelected;
+    const runScopeMissing = !before.sourceContext.missionId || !before.sourceContext.workflowRunId;
+    if (directResumeSelected && runScopeMissing) throw conflict("resume_scope_missing");
+    if (directRestartSelected && runScopeMissing) throw conflict("workflow_restart_scope_missing");
     if (directCancelMissionSelected && !before.sourceContext.missionId) throw conflict("cancel_mission_scope_missing");
     if (before.status === "pending" && !before.definition.humanReview) {
       throw unprocessable(
@@ -202,7 +201,7 @@ export function operatorDecisionResolutionWriteService(
         // Direct mission cancellation is a dangerous side effect, not just a card state write.
         // If any resolution (including a non-cancel winner) reached the card first, fail closed
         // as a replay/no-op so the post-commit workflow cancellation gate can never fire.
-        if (directCancelMissionSelected && current?.status === "resolved") return false;
+        if ((directCancelMissionSelected || directReplanMissionSelected) && current?.status === "resolved") return false;
         throw conflictFor(id, current?.status ?? "missing");
       }
       await recordOperatorDecisionSuppressionReceipt(tx, updated);
@@ -298,9 +297,10 @@ export function operatorDecisionResolutionWriteService(
       : directRestartSelected
         ? await withOperatorRestartTransaction(db, { companyId: before.companyId,
           missionId: before.sourceContext.missionId!, sourceRunId: before.sourceContext.workflowRunId! }, resolveInsideTransaction)
-        : directCancelMissionSelected
-          ? await withOperatorCancelMissionTransaction(db, { companyId: before.companyId,
-            missionId: before.sourceContext.missionId!, operatorDecisionId: id, resolvedByUserId }, resolveInsideTransaction)
+        : directCancelMissionSelected || directReplanMissionSelected
+          ? await (directCancelMissionSelected ? withOperatorCancelMissionTransaction : withOperatorReplanMissionTransaction)(db, {
+            companyId: before.companyId, missionId: before.sourceContext.missionId!, operatorDecisionId: id, resolvedByUserId,
+          }, resolveInsideTransaction)
           : await db.transaction((tx) => resolveInsideTransaction(tx));
     const decision = await read.getRequired(id);
     // [B5] 코멘트 안내·승인 파생 가드 모두 이슈 종결 여부로 갈린다 — 커밋 후 한 번만 읽어 공유한다.

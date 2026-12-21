@@ -33,7 +33,7 @@ function markerPlanningIssueId(marker: typeof workflowTransitionEvents.$inferSel
   return typeof value === "string" ? value : null;
 }
 
-async function findAppliedReplanMarker(
+export async function findAppliedReplanMarker(
   db: Db,
   input: { companyId: string; missionId: string; decisionEventId: string },
 ): Promise<typeof workflowTransitionEvents.$inferSelect | null> {
@@ -46,7 +46,7 @@ async function findAppliedReplanMarker(
   return marker ?? null;
 }
 
-async function recordAppliedReplanMarker(db: Db, input: {
+export async function recordAppliedReplanMarker(db: Db, input: {
   companyId: string;
   missionId: string;
   ownerActionIssueId: string;
@@ -73,7 +73,7 @@ async function recordAppliedReplanMarker(db: Db, input: {
   }).onConflictDoNothing();
 }
 
-async function findOpenOwnerPlanningIssue(
+export async function findOpenOwnerPlanningIssue(
   db: Db,
   input: { companyId: string; missionId: string; ownerAgentId: string },
 ): Promise<typeof issues.$inferSelect | null> {

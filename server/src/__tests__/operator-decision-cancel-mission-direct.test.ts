@@ -57,6 +57,7 @@ function definition() {
     options: [
       { id: "replan-mission", label: "재계획", description: null, facts: [], evidenceRefs: [] },
       { id: "cancel-mission", label: "미션 취소", description: null, facts: [], evidenceRefs: [] },
+      { id: "keep-monitoring", label: "계속 관찰", description: null, facts: [], evidenceRefs: [] },
     ],
     actions: [{ id: "submit", label: "선택 제출", outcome: "submit" as const, tone: "primary" as const, requiresSelection: true }],
     selection: { min: 1, max: 1 },
@@ -230,7 +231,7 @@ describeDb("operator decision direct cancel-mission", () => {
       expect(cancelBlockedOnFence).toBe(true);
       winningPromise = operatorDecisionWriteService(db).resolve(cardId, {
         actionId: "submit",
-        selectedOptionIds: ["replan-mission"],
+        selectedOptionIds: ["keep-monitoring"],
         comment: "동시에 접수된 비취소 결정이 먼저 확정됩니다.",
       }, "board-user").then(
         (value) => ({ status: "fulfilled" as const, value }),
