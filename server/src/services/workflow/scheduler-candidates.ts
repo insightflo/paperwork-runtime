@@ -1,7 +1,9 @@
 import type { Db } from "@paperwork/db";
 import { companies, workflowDefinitions, workflowRuns } from "@paperwork/db";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { parseCron, type ParsedCron } from "../cron.js";
+import { recordWorkflowScheduleFailure } from "./workflow-store.js";
+import { logger } from "../../middleware/logger.js";
 
 export interface ScheduledWorkflowCandidateSource {
   id: string;
@@ -30,6 +32,8 @@ export interface ComputeDueScheduledWorkflowCandidatesOptions {
   now?: Date;
   defaultTimezone?: string;
   lookbackMinutes?: number;
+  /** Active scheduler only: persist a display-only `concurrency_blocked` schedule error. Shadow/read-only callers leave it off. */
+  recordConcurrencyBlockFailure?: boolean;
 }
 
 interface ZonedDateTimeParts {
@@ -218,34 +222,37 @@ async function hasBlockingSameDayRun(
   return Number(rows[0]?.count ?? 0) > 0;
 }
 
+// Returns the running count plus the oldest running run id, so a concurrency block can name its blocker.
 async function countRunningWorkflowRuns(
   db: Db,
   input: { workflowId: string; companyId: string },
-): Promise<number> {
+): Promise<{ runningCount: number; blockingRunId: string | null }> {
   const rows = await db
-    .select({ count: sql<number>`count(*)` })
+    .select({ id: workflowRuns.id, count: sql<number>`count(*) over ()` })
     .from(workflowRuns)
     .where(and(
       eq(workflowRuns.workflowId, input.workflowId),
       eq(workflowRuns.companyId, input.companyId),
       eq(workflowRuns.status, "running"),
-    ));
+    ))
+    .orderBy(asc(workflowRuns.createdAt), asc(workflowRuns.id))
+    .limit(1);
 
-  return Number(rows[0]?.count ?? 0);
+  return { runningCount: Number(rows[0]?.count ?? 0), blockingRunId: rows[0]?.id ?? null };
 }
 
 async function passesScheduledRunGuards(
   db: Db,
   source: ScheduledWorkflowCandidateSource,
   candidate: ScheduledWorkflowCandidate,
-): Promise<boolean> {
+): Promise<boolean | { concurrencyBlockedByRunId: string | null }> {
   const maxConcurrentRuns = source.maxConcurrentRuns ?? null;
   if (typeof maxConcurrentRuns === "number" && maxConcurrentRuns > 0) {
-    const runningCount = await countRunningWorkflowRuns(db, {
+    const { runningCount, blockingRunId } = await countRunningWorkflowRuns(db, {
       workflowId: candidate.workflowId,
       companyId: candidate.companyId,
     });
-    if (runningCount >= maxConcurrentRuns) return false;
+    if (runningCount >= maxConcurrentRuns) return { concurrencyBlockedByRunId: blockingRunId };
   }
 
   const maxDailyRuns = source.maxDailyRuns ?? null;
@@ -302,8 +309,14 @@ export async function listDueScheduledWorkflowCandidates(
   for (const candidate of candidates) {
     const source = sourceByWorkflowId.get(candidate.workflowId);
     if (!source) continue;
-    if (await passesScheduledRunGuards(db, source, candidate)) {
+    const guard = await passesScheduledRunGuards(db, source, candidate);
+    if (guard === true) {
       allowedCandidates.push(candidate);
+    } else if (guard && options.recordConcurrencyBlockFailure) {
+      // Display-only error; lastScheduledRunAt stays untouched so the slot is still claimable within the lookback.
+      const error = `concurrency_blocked: maxConcurrentRuns=${source.maxConcurrentRuns} reached (running workflow run ${guard.concurrencyBlockedByRunId ?? "unknown"})`;
+      await recordWorkflowScheduleFailure(db, { workflowDefinitionId: source.id, error, failedAt: options.now })
+        .catch((err) => logger.warn({ err, workflowId: source.id }, "Failed to record concurrency_blocked schedule error"));
     }
   }
 
