@@ -3,6 +3,7 @@ import { asNumber, parseObject } from "../adapters/utils.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { heartbeatRunFailureText } from "./heartbeat-failure-classification.js";
 import { stringifyRunResultJson } from "./heartbeat-run-result-text.js";
+import { TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY } from "./heartbeat-retry-context.js";
 
 const DEFAULT_ADAPTER_FALLBACK_MAX_ATTEMPTS = 1;
 const MAX_ADAPTER_FALLBACK_ORDER = 8;
@@ -129,15 +130,28 @@ export function resolveAdapterFallbackConfig(adapterConfigRaw: unknown): Resolve
   };
 }
 
-/** 유효한 adapter_fallback 재시도 런인지(retryOfRunId + wakeReason + fallbackOfRunId 일치) 판정한다. */
-function isValidAdapterFallbackRetryRun(input: {
-  run: typeof heartbeatRuns.$inferSelect;
+/** [turn-budget fallback continuation] enqueue 가 찍는 계보 스탬프 키. 부모가 유효한 폴백 런일 때만 값이 부모 run id 가 된다(else null). */
+export const TURN_BUDGET_CONTINUATION_FALLBACK_RUN_ID_KEY = "turnBudgetContinuationFallbackRunId" as const;
+
+/**
+ * 유효한 adapter_fallback 재시도 런인지 판정한다.
+ *   - 기존 형식: retryOfRunId + wakeReason=adapter_fallback + fallbackOfRunId 일치.
+ *   - continuation 형식: turnBudgetContinuationOfRunId === retryOfRunId 이고
+ *     enqueue 스탬프(TURN_BUDGET_CONTINUATION_FALLBACK_RUN_ID_KEY) === retryOfRunId — 부모가 유효한 폴백이었다는 구조적 증거.
+ *     남아 있는 fallbackOfRunId 등 stale 필드만으로는 폴백 상속을 활성화하지 않는다.
+ */
+export function isValidAdapterFallbackRetryRun(input: {
+  run: Pick<typeof heartbeatRuns.$inferSelect, "retryOfRunId">;
   context: Record<string, unknown>;
 }) {
+  const retryOfRunId = readNonEmptyString(input.run.retryOfRunId);
+  if (!retryOfRunId) return false;
+  if (readNonEmptyString(input.context.wakeReason) === "adapter_fallback") {
+    return readNonEmptyString(input.context.fallbackOfRunId) === retryOfRunId;
+  }
   return (
-    Boolean(input.run.retryOfRunId) &&
-    readNonEmptyString(input.context.wakeReason) === "adapter_fallback" &&
-    readNonEmptyString(input.context.fallbackOfRunId) === input.run.retryOfRunId
+    readNonEmptyString(input.context[TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY]) === retryOfRunId &&
+    readNonEmptyString(input.context[TURN_BUDGET_CONTINUATION_FALLBACK_RUN_ID_KEY]) === retryOfRunId
   );
 }
 
