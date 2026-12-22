@@ -298,7 +298,7 @@ export function createNativeWorkflowScheduler(
 
     tickInFlight = true;
     try {
-      const candidates = await listCandidates(options.db, { now });
+      const candidates = await listCandidates(options.db, { now, ...(options.mode === "active" ? { recordConcurrencyBlockFailure: true } : {}) });
       tickCount += 1;
       lastTickAt = now.toISOString();
       lastCandidateCount = candidates.length;
