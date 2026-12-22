@@ -151,9 +151,16 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
       // execution_stale(15min)까지 지속된다. issue 상태가 done/cancelled 면 자식을
       // 즉시 종료해 블록을 푼다.
       if (trackedProcess && run.issueId) {
-        const [issueRow] = await deps.db.select({ status: issues.status }).from(issues)
+        const [issueRow] = await deps.db.select({ status: issues.status, completedAt: issues.completedAt }).from(issues)
           .where(eq(issues.id, run.issueId)).limit(1);
         if (issueRow && (issueRow.status === "done" || issueRow.status === "cancelled")) {
+          // [post-done grace] 주기 스윕(staleThresholdMs>0)에서 done 직후 grace(기본 60s, 최대 10min) 안이면
+          //   자식의 정상 종료(errorCode null)를 기다리고 다음 스윕에서 재판정한다. cancelled·completedAt
+          //   누락·startup/강제 회수(staleThresholdMs=0)는 기존 즉시 종료를 그대로 유지한다(fail-closed).
+          const doneGraceEnv = Number.parseInt(process.env.PAPERCLIP_ORPHAN_REAPER_DONE_GRACE_MS ?? "", 10);
+          const doneGraceMs = doneGraceEnv >= 0 ? Math.min(doneGraceEnv, 600_000) : 60_000;
+          if (issueRow.status === "done" && staleThresholdMs > 0 && issueRow.completedAt
+            && now.getTime() - issueRow.completedAt.getTime() < doneGraceMs) continue;
           const terminalStatus = issueRow.status === "done" ? "succeeded" as const : "cancelled" as const;
           const terminalError = `Issue ${issueRow.status} but adapter child did not exit; terminated`;
           terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
