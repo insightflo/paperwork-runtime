@@ -161,6 +161,7 @@ export function applyAdapterFallbackRuntimeConfig(input: {
   run: typeof heartbeatRuns.$inferSelect;
   context: Record<string, unknown>;
   config: Record<string, unknown>;
+  defaultAdapterType?: string;
 }) {
   if (!shouldApplyAdapterFallbackConfig(input)) return input.config;
   const command = readNonEmptyString(input.context.fallbackCommand);
@@ -170,7 +171,9 @@ export function applyAdapterFallbackRuntimeConfig(input: {
   //   command 없는 동일 어댑터 provider/model 폴백도 기본 command 를 유지하게 한다.
   const thinking = readNonEmptyString(input.context.fallbackThinking);
   const adapterType = readNonEmptyString(input.context.fallbackAdapterType);
-  return {
+  // [크로스 어댑터] 폴백 command 없이 어댑터가 바뀌면 1차 command(다른 어댑터 바이너리)를 상속하지 않는다.
+  const isCrossAdapter = Boolean(adapterType && input.defaultAdapterType && adapterType !== input.defaultAdapterType);
+  const next = {
     ...input.config,
     ...(command ? { command } : {}),
     ...(provider ? { provider } : {}),
@@ -178,6 +181,8 @@ export function applyAdapterFallbackRuntimeConfig(input: {
     ...(thinking ? { thinking } : {}),
     ...(adapterType ? { adapterType } : {}),
   };
+  if (isCrossAdapter && !command) delete next.command;
+  return next;
 }
 
 /** 폴백 런이 실행될 어댑터 타입. 유효한 adapter_fallback 재시도 런이면 컨텍스트의 fallbackAdapterType, 아니면 기본값. */
@@ -209,7 +214,9 @@ export function selectNextAdapterFallbackEntry(input: {
       const entry = input.fallback.order[index];
       const resolvedAdapterType = entry.adapterType ?? input.defaultAdapterType;
       if (input.isCandidateBlocked?.({ adapterType: resolvedAdapterType, provider: entry.provider, model: entry.model })) continue;
-      const resolvedCommand = entry.command ?? (input.fallback.command || input.defaultCommand);
+      // [크로스 어댑터] 후보는 1차 어댑터의 기본 command 를 상속하지 않는다(명시 entry.command/fallback.command 만).
+      const isCrossAdapter = resolvedAdapterType !== input.defaultAdapterType;
+      const resolvedCommand = entry.command ?? (isCrossAdapter ? (input.fallback.command || undefined) : (input.fallback.command || input.defaultCommand));
       return { entry, candidateIndex: index, ...(resolvedCommand ? { resolvedCommand } : {}), resolvedAdapterType };
     }
     return null;

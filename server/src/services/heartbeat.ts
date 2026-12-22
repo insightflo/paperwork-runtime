@@ -1297,7 +1297,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       ...issueTaskAdapterConfig,
       ...(missionIssueEnvelopePolicy.fullContextInjection ? { paperclipRuntimeSkills: runtimeSkillEntries } : {}),
     };
-    runtimeConfig = applyAdapterFallbackRuntimeConfig({ run, context, config: runtimeConfig });
+    runtimeConfig = applyAdapterFallbackRuntimeConfig({ run, context, config: runtimeConfig, defaultAdapterType: agent.adapterType });
     const recoveryWakeReason = readNonEmptyString(context.wakeReason);
     const adapterFallbackApplied = recoveryWakeReason === "adapter_fallback";
     const recoveryPinned = isExplicitAdapterPinActive(runtimeConfig, context);
