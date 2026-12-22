@@ -258,7 +258,8 @@ describe("gate-aware ordered fallback chain selection", () => {
     });
     expect(selected?.candidateIndex).toBe(1);
     expect(selected?.resolvedAdapterType).toBe("claude_local");
-    expect(selected?.resolvedCommand).toBe("primary-cmd");
+    // [크로스 어댑터 폴백] claude_local 후보는 1차(codex_local)의 defaultCommand 를 상속하지 않는다.
+    expect(selected?.resolvedCommand).toBeUndefined();
     expect(selected?.entry).toMatchObject({ provider: "anthropic", model: "claude-next" });
 
     const fallbackRun = { retryOfRunId: "parent" } as unknown as typeof heartbeatRuns.$inferSelect;
