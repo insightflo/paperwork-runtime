@@ -75,7 +75,7 @@ import { loadHeartbeatAgentMemoryBrief } from "./heartbeat-agent-memory-context.
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
-import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
+import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback, isValidAdapterFallbackRetryRun, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
 import { applyRecoveryTurnModelOverride, isExplicitAdapterPinActive, isRecoveryTurnEligible } from "./heartbeat-recovery-model-override.js";
 import {
   HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE,
@@ -1198,7 +1198,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       adapterConfig: mergedConfig,
       context,
       env: process.env,
-      devinLocalRegistered: Boolean(findRegisteredServerAdapter(HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE)),
+      devinLocalRegistered: !isValidAdapterFallbackRetryRun({ run, context }) && Boolean(findRegisteredServerAdapter(HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE)),
     };
     const devinLocalAvailable = shouldProbeDevinLocalAvailability(adapterRoutingInput)
       ? await probeDevinLocalBinaryAvailability({ adapterConfig: mergedConfig, env: process.env })
@@ -1299,7 +1299,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     };
     runtimeConfig = applyAdapterFallbackRuntimeConfig({ run, context, config: runtimeConfig, defaultAdapterType: agent.adapterType });
     const recoveryWakeReason = readNonEmptyString(context.wakeReason);
-    const adapterFallbackApplied = recoveryWakeReason === "adapter_fallback";
+    const adapterFallbackApplied = recoveryWakeReason === "adapter_fallback" || isValidAdapterFallbackRetryRun({ run, context });
     const recoveryPinned = isExplicitAdapterPinActive(runtimeConfig, context);
     if (isRecoveryTurnEligible({ wakeReason: recoveryWakeReason, issueOriginKind: issueContext?.originKind }) && !adapterRouting.routed && !adapterFallbackApplied && !recoveryPinned) {
       const recoveryTurn = applyRecoveryTurnModelOverride({
