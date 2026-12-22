@@ -6,7 +6,7 @@ import {
   selectNextAdapterFallbackEntry,
 } from "../services/heartbeat-adapter-fallback.js";
 
-const DEVIN_COMMAND = "/home/opc/.local/bin/devin";
+const DEVIN_COMMAND = "/usr/local/bin/devin";
 const runRow = (retryOfRunId: string | null) => ({ retryOfRunId }) as unknown as typeof heartbeatRuns.$inferSelect;
 const fallbackContext = (overrides: Record<string, unknown>) => ({ wakeReason: "adapter_fallback", fallbackOfRunId: "run-1", ...overrides });
 const crossChain = resolveAdapterFallbackConfig({ fallback: { order: [{ adapterType: "pi_local" }] } })!;
