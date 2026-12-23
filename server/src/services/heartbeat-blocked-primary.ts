@@ -6,7 +6,8 @@
 //   - 후보가 없으면(모든 target 차단/이슈 오버라이드 핀/checkpoint 어댑터 불일치) 기다린다 —
 //     클레임하지 않고, stale_queued 실패로 바뀌지도 않는다(S2b 가 이 판정을 다시 읽는다).
 //   - 홀드 만료 후 claimProviderProbe 가 정확히 한 run 만 재입장시키고 다른 run 은 프로브가 살아
-//     있는 동안 기다린다. 판정은 매 클레임마다 스탬프를 벗겨낸(stripped) 상태로 재계산한다.
+//     있는 동안 기다린다. 판정은 매 클레임마다 스탬프를 벗겨낸(stripped) 상태로 재계산하며,
+//     strip 이 프로브를 획득했다면 probeAcquired 로 넘겨 클레임 거부 시 반납되게 한다.
 //   - 진짜 adapter_fallback 런(실패 경로가 만든 후계)은 자기 폴백 target 위에서 판정만 하고
 //     다시 대체하지 않는다(무한 전환 금지).
 import { and, eq } from "drizzle-orm";
@@ -53,9 +54,16 @@ function stripSubstitutionOverlay(context: Record<string, unknown>): Record<stri
   return next;
 }
 
-function isCandidateBlocked(run: HeartbeatRunRow, candidate: { adapterType: string; provider?: string; model?: string }): boolean {
+function isCandidateBlocked(run: HeartbeatRunRow, agentConfig: Record<string, unknown>, candidate: { adapterType: string; provider?: string; model?: string }): boolean {
+  // [PROVIDER-OUTAGE-FAILOVER rework r1] provider-less 후보도 실제 실행 키(entry ?? config)로 조회해야
+  // 자기 블록을 찾는다 — 원시 entry(provider/model undefined)는 config provider 를 상속받지 못한다.
+  const key = buildProviderUnavailableTargetKey({
+    adapterType: candidate.adapterType,
+    entry: { provider: candidate.provider, model: candidate.model },
+    config: agentConfig,
+  });
   return (
-    globalUsageLimitGate.isBlocked(candidate).blocked
+    globalUsageLimitGate.isBlocked(key).blocked
     || (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE && shouldBlockDevinLocalFallbackCandidate(run.contextSnapshot))
   );
 }
@@ -85,7 +93,7 @@ type BlockedPrimaryEvaluation =
   | { kind: "proceed"; probeAcquired: boolean }
   | { kind: "wait"; reason: string }
   | { kind: "substitute"; desired: Record<string, unknown> }
-  | { kind: "strip" };
+  | { kind: "strip"; probeAcquired: boolean };
 
 /**
  * 읽기 전용 평가. probeMode "claim" 은 프로브 리스를 획득한 채 유지하고(클레임 경로),
@@ -141,7 +149,8 @@ async function evaluateBlockedPrimary(input: {
     const probe = probeDecision(primaryKey);
     if ("wait" in probe) return { kind: "wait", reason: probe.wait };
     if (substitutionStamp === null) return { kind: "proceed", probeAcquired: probe.probeAcquired };
-    return { kind: "strip" }; // 블록이 끝났다: 스탬프를 벗겨 1차로 돌아간다.
+    // [rework r1] strip 이 프로브를 땄다면 probeAcquired 로 넘겨야 클레임 거부 시 반납된다.
+    return { kind: "strip", probeAcquired: probe.probeAcquired };
   }
 
   // (4) 1차가 막혔다: healthy 폴백 후보(order/maxAttempts/automatic/게이트/devin 규칙)를 고른다.
@@ -159,7 +168,7 @@ async function evaluateBlockedPrimary(input: {
     currentAttempt,
     defaultAdapterType: input.agent.adapterType,
     defaultCommand: readNonEmptyString(agentConfig.command) ?? undefined,
-    isCandidateBlocked: (candidate) => isCandidateBlocked(input.run, candidate),
+    isCandidateBlocked: (candidate) => isCandidateBlocked(input.run, agentConfig, candidate),
   });
   if (!selected) return { kind: "wait", reason: "provider_unavailable_all_targets_blocked" };
 
@@ -221,7 +230,7 @@ export async function resolveBlockedPrimaryClaim(input: {
   }
   if (evaluation.kind === "strip") {
     const updated = await persistSubstitutionContext({ db: input.db, run: input.run, desired: stripSubstitutionOverlay(parseObject(input.run.contextSnapshot)), now });
-    return { kind: "proceed", run: updated, probeAcquired: false };
+    return { kind: "proceed", run: updated, probeAcquired: evaluation.probeAcquired };
   }
   return { kind: "proceed", run: input.run, probeAcquired: evaluation.probeAcquired };
 }

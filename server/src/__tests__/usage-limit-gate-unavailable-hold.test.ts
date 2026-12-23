@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { createProviderPacingTracker } from "../services/heartbeat-provider-pacing-tracker.js";
 import {
+  DEFAULT_PROVIDER_FAILURE_HOLD_MS,
   DEFAULT_QUOTA_FALLBACK_HOLD_MS,
   DEFAULT_QUOTA_RESET_GRACE_MS,
   createUsageLimitGate,
@@ -71,6 +72,42 @@ describe("usage limit gate unavailable hold", () => {
     gate.recordQuotaLimit(otherKey, { resetsAtMs: NOW_MS + 60_000, nowMs: NOW_MS, reason: "rate_limit" });
     expect(gate.getSnapshot(NOW_MS).limitedModels).toHaveLength(1);
     expect(gate.getSnapshot(NOW_MS).failedModels).toHaveLength(0);
+  });
+});
+
+describe("unavailable hold vs concurrent ordinary records (rework r1)", () => {
+  it("an ordinary provider failure from a concurrent run does not shorten or retype an active unavailable hold", () => {
+    const gate = createUsageLimitGate();
+    gate.recordProviderUnavailable(KEY, { reason: "quota_exhausted", resetsAtMs: NOW_MS + 48 * 3_600_000, nowMs: NOW_MS });
+    gate.recordProviderFailure(KEY, { nowMs: NOW_MS + 1_000, reason: "adapter_failed" });
+    expect(gate.isProviderUnavailable(KEY, NOW_MS + 2_000)).toEqual({
+      unavailable: true,
+      reason: "quota_exhausted",
+      resetsAtMs: NOW_MS + 48 * 3_600_000 + DEFAULT_QUOTA_RESET_GRACE_MS,
+    });
+    expect(gate.isBlocked(KEY, NOW_MS + 2_000)).toMatchObject({ blocked: true, kind: "unavailable" });
+    expect(gate.isProviderUnavailable(KEY, NOW_MS + 2_000 + DEFAULT_PROVIDER_FAILURE_HOLD_MS).unavailable).toBe(true);
+  });
+
+  it("a longer quota limit record does not retype or extend an active unavailable hold", () => {
+    const gate = createUsageLimitGate();
+    gate.recordProviderUnavailable(KEY, { reason: "quota_exhausted", resetsAtMs: NOW_MS + 3_600_000, nowMs: NOW_MS });
+    gate.recordQuotaLimit(KEY, { resetsAtMs: NOW_MS + 48 * 3_600_000, nowMs: NOW_MS + 1_000, reason: "rate_limit" });
+    expect(gate.isProviderUnavailable(KEY, NOW_MS + 2_000)).toEqual({
+      unavailable: true,
+      reason: "quota_exhausted",
+      resetsAtMs: NOW_MS + 3_600_000 + DEFAULT_QUOTA_RESET_GRACE_MS,
+    });
+  });
+
+  it("after expiry an ordinary record may apply while a live probe lease still gates other runs", () => {
+    const gate = createUsageLimitGate();
+    gate.recordProviderUnavailable(KEY, { reason: "entitlement", nowMs: NOW_MS });
+    const expiredAt = NOW_MS + DEFAULT_QUOTA_FALLBACK_HOLD_MS;
+    expect(gate.claimProviderProbe(KEY, "run-a", { nowMs: expiredAt })).toBe("admitted");
+    gate.recordProviderFailure(KEY, { nowMs: expiredAt + 1_000 });
+    expect(gate.claimProviderProbe(KEY, "run-b", { nowMs: expiredAt + 2_000 })).toBe("wait");
+    expect(gate.claimProviderProbe(KEY, "run-a", { nowMs: expiredAt + 2_000 })).toBe("admitted");
   });
 });
 

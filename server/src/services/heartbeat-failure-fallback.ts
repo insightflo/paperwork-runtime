@@ -16,6 +16,7 @@ import { CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD, EXECUTION_TARGET_CONTEXT
 import { PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE, isNonRetryableTypedFailureErrorCode } from "./heartbeat-retry-context.js";
 import { enqueueAdapterFallbackRun, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
+import { buildProviderUnavailableTargetKey } from "./provider-unavailable.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 
 export { EXECUTION_TARGET_CONTEXT_KEY };
@@ -155,12 +156,19 @@ export async function countConsecutiveNonExecutableFailures(
 function resolveFailureAdapterFallbackPlan(finalizedRun: HeartbeatRunRow, agent: AgentRow) {
   const fb = resolveAdapterFallbackConfig(agent.adapterConfig);
   const currentFallbackAttempt = resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot);
+  const agentConfig = parseObject(agent.adapterConfig);
   const selectedFallback = fb
     ? selectNextAdapterFallbackEntry({
         fallback: fb, currentAttempt: currentFallbackAttempt, defaultAdapterType: agent.adapterType,
-        defaultCommand: readNonEmptyString(parseObject(agent.adapterConfig).command) ?? undefined,
+        defaultCommand: readNonEmptyString(agentConfig.command) ?? undefined,
+        // [PROVIDER-OUTAGE-FAILOVER rework r1] provider-less 후보도 실제 실행 키(entry ?? config)로
+        // 조회한다 — 후보 run 은 agent config 를 덮어쓰는 폴백 오버레이로 실행된다.
         isCandidateBlocked: (candidate) =>
-          globalUsageLimitGate.isBlocked(candidate).blocked
+          globalUsageLimitGate.isBlocked(buildProviderUnavailableTargetKey({
+            adapterType: candidate.adapterType,
+            entry: { provider: candidate.provider, model: candidate.model },
+            config: agentConfig,
+          })).blocked
           || (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE && shouldBlockDevinLocalFallbackCandidate(finalizedRun.contextSnapshot)),
       })
     : null;

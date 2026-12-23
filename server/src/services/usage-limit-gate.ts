@@ -2,6 +2,7 @@
 // Paperwork의 deterministic in-memory 사용량 제한·실패 홀드 게이트다.
 // - 키는 정규화된 (adapterType, provider, model) 튜플이다(trim, 빈 값 → null).
 // - 홀드는 절대 만료 시각(ms) 하나로 관리하고, 더 긴 기존 홀드를 짧게 줄이지 않는다.
+//   활성 unavailable 홀드는 limit/failed 기록으로도 대체(재분류·연장)되지 않는다.
 // - 조회(isBlocked/getSnapshot) 시 만료된 항목을 즉시 정리한다.
 // 실행기(heartbeat) 밖 상태를 전혀 공유하지 않으므로 테스트 격리는 clear() 로 한다.
 
@@ -94,10 +95,19 @@ export function createUsageLimitGate() {
     }
   }
 
-  /** 기록한다. neverShorten 이 true 면 기존 홀드가 더 길 때 기존 항목을 유지한다(절대 단축 금지). */
-  function hold(keyString: string, parts: { adapterType: string | null; provider: string | null; model: string | null }, kind: "limit" | "failed" | "unavailable", holdUntilMs: number, reason: string | null, neverShorten: boolean): void {
+  /**
+   * 기록한다. neverShorten 이 true 면 기존 홀드가 더 길 때 기존 항목을 유지한다(절대 단축 금지).
+   * [PROVIDER-OUTAGE-FAILOVER rework r1] 활성(만료 전) unavailable 항목은 limit/failed 기록으로
+   * kind·종료시각을 바꾸지 않는다 — 동시 run 의 ordinary adapter_failed 가 계정 수준 장애 홀드를
+   * 10분 failed 로 즉시 풀어버리는 회귀를 막는다. 만료 tombstone 은 오늘 동작대로 대체될 수 있되
+   * 프로브 lease 는 entry 와 별도 수명이라 단일 프로브 보장은 유지된다.
+   */
+  function hold(keyString: string, parts: { adapterType: string | null; provider: string | null; model: string | null }, kind: "limit" | "failed" | "unavailable", holdUntilMs: number, reason: string | null, neverShorten: boolean, nowMs: number): void {
     const existing = entries.get(keyString);
-    if (neverShorten && existing && existing.holdUntilMs > holdUntilMs) return;
+    if (existing) {
+      if (kind !== PROVIDER_UNAVAILABLE_KIND && existing.kind === PROVIDER_UNAVAILABLE_KIND && existing.holdUntilMs > nowMs) return;
+      if (neverShorten && existing.holdUntilMs > holdUntilMs) return;
+    }
     entries.set(keyString, { kind, holdUntilMs, reason, ...parts });
   }
 
@@ -123,7 +133,7 @@ export function createUsageLimitGate() {
           ? resetsAtMs + DEFAULT_QUOTA_RESET_GRACE_MS
           : nowMs + DEFAULT_QUOTA_FALLBACK_HOLD_MS;
       const keyString = usageLimitKeyToString(key);
-      hold(keyString, keyPartsFrom(keyString), "limit", holdUntilMs, opts?.reason ?? null, true);
+      hold(keyString, keyPartsFrom(keyString), "limit", holdUntilMs, opts?.reason ?? null, true, nowMs);
     },
 
     /** 프로바이더 실패 기록. now + (cooldownMs ?? 기본 10분)까지 유지한다. */
@@ -132,7 +142,7 @@ export function createUsageLimitGate() {
       const cooldownMs = finiteMs(opts?.cooldownMs);
       const holdUntilMs = nowMs + (cooldownMs !== null && cooldownMs > 0 ? cooldownMs : DEFAULT_PROVIDER_FAILURE_HOLD_MS);
       const keyString = usageLimitKeyToString(key);
-      hold(keyString, keyPartsFrom(keyString), "failed", holdUntilMs, opts?.reason ?? null, false);
+      hold(keyString, keyPartsFrom(keyString), "failed", holdUntilMs, opts?.reason ?? null, false, nowMs);
     },
 
     /**
@@ -149,7 +159,7 @@ export function createUsageLimitGate() {
           ? resetsAtMs + DEFAULT_QUOTA_RESET_GRACE_MS
           : nowMs + DEFAULT_QUOTA_FALLBACK_HOLD_MS;
       const keyString = usageLimitKeyToString(key);
-      hold(keyString, keyPartsFrom(keyString), PROVIDER_UNAVAILABLE_KIND, holdUntilMs, opts?.reason ?? null, true);
+      hold(keyString, keyPartsFrom(keyString), PROVIDER_UNAVAILABLE_KIND, holdUntilMs, opts?.reason ?? null, true, nowMs);
       probeLeases.delete(keyString);
     },
 
