@@ -20,6 +20,7 @@ import {
   recordOwnerDecisionNotApplied,
 } from "./mission-owner-dead-target-loop.js";
 import { buildStaleSourceIssueWakeupDispatchedComment, isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
+import { isDeadTargetRecoverySatisfied } from "./dead-target-source-state.js";
 import { formatGovernanceThreadEvidenceLines, governanceThreadReasonSuffix } from "./mission-owner-recovery-governance-format.js";
 import { type MissionOwnerDecisionWakeupDispatchStatus, type MissionOwnerSupervisionAppliedAction, type MissionOwnerSupervisionRecommendation, type MissionOwnerSupervisionResult } from "./supervision-types.js";
 import { isTerminalMissionStatus } from "./shared-types.js";
@@ -642,6 +643,15 @@ export function createRunMainExecutorSupervision({
           // 지나면 source issue 가 있을 때만 자동 retry. 이후 재실패 시 기존 reopen 경로가
           // 다시 owner 에게 넘긴다.
           if (input.applyOwnerDecisionActions && issue.originId) {
+            // [DEAD-TARGET-LIVE-PROGRESS-1 2026-12-22 라이브 루프] 종결 owner action 이 같은 미션의 성공
+            //   종결 소스를 가리키면 회복은 이미 만족됐다 — grace default/not_applied 마커/에스컬레이션
+            //   카드 없이 조용히 지나간다(tech-scout RES-14867→RES-14864, tech-ai-news RES-14861/54
+            //   반복 카드 사고). owner 명시 결정이 있으면 이 게이트에 들어오지 않는다.
+            if (isDeadTargetRecoverySatisfied({
+              ownerActionStatus: issue.status,
+              source: missionIssueById.get(issue.originId) ?? null,
+              sourceStepRunStatuses: (stepRowsByIssueId.get(issue.originId) ?? []).map((row) => row.stepRun.status),
+            })) continue;
             const ageMs = Date.now() - new Date(issue.createdAt).getTime();
             const GRACE_MS = 20 * 60 * 1000;
             if (ageMs >= GRACE_MS) {

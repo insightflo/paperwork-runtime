@@ -2,7 +2,7 @@
 //
 // [purpose] QA 반려 결함 계층(source_data/artifact) 라우팅 + 오너 인터랙티브 카드 통합 검증.
 //   (a) findings 전부 source_data → 생산자 리셋 안 함(iteration 불변) + operator_decisions 행 생성.
-//   (b) findings 혼합(artifact 포함) → 기존 재작업 경로(리셋) + 카드 생성 + 재작업 계약에 '생산자 범위 밖' 병기.
+//   (b) findings 혼합(artifact 포함) → 기존 재작업 경로(리셋) + 카드 생성 + 구조 findings/out-of-scope 렌더.
 //   (c) findings 없음(구버전 판정) → 기존 동작(리셋, 카드 없음).
 //   (d) 카드 해결 → 기존 continuation 워커 입력(operator_decision_continuations) 생성.
 
@@ -30,6 +30,10 @@ import {
   FINDINGS_SOURCE_ONLY,
   seedQaSourceDefectScenario as seedScenario,
 } from "./helpers/qa-source-defect-seed.js";
+import {
+  readWorkflowReworkContract,
+  renderWorkflowReworkComment,
+} from "../services/workflow/control-flow/rework-contract.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -122,15 +126,24 @@ describeDb("qa source-defect layer routing + owner card", () => {
     ));
     expect(card).toBeDefined();
 
-    // Rework contract carries the source-scope annotation for source_data findings.
+    // Rework contract carries the structured findings; source_data items render ONLY in the
+    //   comment's out-of-scope section (moved from the feedback string per Gate 1 round 2).
     const metadata = (producer.metadata ?? {}) as Record<string, unknown>;
-    const contract = metadata.workflowReworkContract as { qaFeedbacks: Array<{ feedback: string | null }> } | undefined;
-    expect(contract).toBeDefined();
-    const feedback = (contract!.qaFeedbacks[0]!.feedback ?? "");
-    expect(feedback).toContain("생산자 범위 밖");
-    expect(feedback).toContain("kr-index-missing");
-    // The artifact finding stays in the plain feedback body (no scope tag needed).
+    const contract = readWorkflowReworkContract(metadata.workflowReworkContract);
+    expect(contract).not.toBeNull();
+    const qa = contract!.qaFeedbacks[0]!;
+    expect((qa.findings ?? []).map((f) => [f.id, f.layer])).toEqual([
+      ["kr-index-missing", "source_data"],
+      ["spot-investor-empty", "source_data"],
+      ["mobile-overflow", "artifact"],
+    ]);
+    const feedback = qa.feedback ?? "";
     expect(feedback).toContain("source data incomplete");
+    expect(feedback).not.toContain("생산자 범위 밖");
+    expect(feedback).not.toContain("kr-index-missing");
+    const comment = renderWorkflowReworkComment(contract!);
+    expect(comment).toContain("생산자 범위 밖 — 원천 데이터 결함");
+    expect(comment).toContain("(kr-index-missing) kr_index artifact absent from collect step");
   });
 
   it("artifact-only findings: NO owner card or source routing event, normal producer rework", async () => {

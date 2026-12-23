@@ -3,7 +3,7 @@
 import type { Db } from "@paperwork/db";
 import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { agents, heartbeatRuns, issues, missions, workflowTransitionEvents } from "@paperwork/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { conflict, forbidden, unauthorized } from "../../errors.js";
 import { issueService } from "../issues.js";
 import { readOwnerToolIdentity } from "./owner-human-request-authority.js";
@@ -122,24 +122,46 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
     .where(and(eq(workflowTransitionEvents.companyId, issue.companyId), eq(workflowTransitionEvents.missionId, issue.missionId),
       eq(workflowTransitionEvents.issueId, issue.id), eq(workflowTransitionEvents.eventType, "qa_cap_oversight_claim"),
       eq(workflowTransitionEvents.layer, "workflow_validation"))).limit(1) : [];
-  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId }) || capClaim) {
+  const identityMatches = ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId });
+  if (!identityMatches || capClaim) {
     // A live owner may check out a cap action from its supervision run. Require
     // the exact existing checkout, plus the runtime claim; never adopt a lock here.
     const sameAnchor = ownerRecoveryIdentityMatches({
       heartbeat: heartbeat ? { ...heartbeat, issueId: issue.id } : undefined,
       issue, currentIssue, agentId: actor.agentId,
     });
-    const [capScope] = sameAnchor && actor.actorId === actor.agentId
+    // [공유 엄격 조건] 감독/직접 경로 모두에 동일하게 적용한다. assertCheckoutOwner 보다
+    //   먼저 평가해야 한다 — 그 함수는 오래된 체크아웃 잠금을 복구/인수할 수 있으므로,
+    //   엄격 조건이 뒤에 있으면 거부가 잠금 복구로 우회된다.
+    const strictScope = actor.actorId === actor.agentId
       && mission.status === "active" && heartbeat?.status === "running"
       && !sourceHidden && !currentIssue?.hiddenAt && currentIssue?.status === "in_progress"
-      && currentIssue.assigneeAgentId === actor.agentId && currentIssue.checkoutRunId === actor.runId
+      && currentIssue.assigneeAgentId === actor.agentId && currentIssue.checkoutRunId === actor.runId;
+    // [직접 경로] cap wake(qa_rework_cap_oversight_created)은 owner run 을 cap issue 자체에
+    //   올린다. heartbeat.issueId === issue.id + 동일 이슈 full identity(대체 issueId 없음)만
+    //   인정한다 — match 함수 단독은 source-issue run(unblock 의 origin 경로)도 통과시키므로
+    //   충분하지 않다. claim 은 감독 경로와 같은 기계 계약(payload kind, payload workflowRunId =
+    //   claim 의 workflow_run_id)과 살아있는 agent 상태를 요구하고, 같은 company/mission/issue
+    //   스코프는 위 capClaim lookup 이 이미 강제한다. 검사는 direct predicate 안에 둔다 —
+    //   claim 이 없으면 여기 도달하지 않고 일반 경로가 그대로 유지된다.
+    const directScope = heartbeat?.issueId === issue.id && identityMatches && strictScope
+      ? await db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
+        .innerJoin(agents, and(eq(agents.id, actor.agentId), eq(agents.companyId, issue.companyId)))
+        .where(and(eq(workflowTransitionEvents.companyId, issue.companyId), eq(workflowTransitionEvents.missionId, issue.missionId),
+          eq(workflowTransitionEvents.issueId, issue.id), eq(workflowTransitionEvents.eventType, "qa_cap_oversight_claim"),
+          eq(workflowTransitionEvents.layer, "workflow_validation"),
+          sql`${workflowTransitionEvents.payload} ->> 'kind' = 'qa_cap_oversight_claim'`,
+          sql`${workflowTransitionEvents.payload} ->> 'workflowRunId' = ${workflowTransitionEvents.workflowRunId}::text`,
+          inArray(agents.status, ["active", "idle", "running"]))).limit(1)
+      : [];
+    const [capScope] = sameAnchor && strictScope
       ? await db.select({ id: issues.id }).from(issues)
         .innerJoin(agents, and(eq(agents.id, actor.agentId), eq(agents.companyId, issue.companyId)))
         .where(and(eq(issues.id, issue.id), inArray(agents.status, ["active", "idle", "running"]),
           qaCapSupervisionScope({ companyId: issue.companyId, missionId: issue.missionId,
             ownerIssueId: issue.id, supervisionIssueId: heartbeat.issueId }))).limit(1)
       : [];
-    if (!capScope) {
+    if (!directScope.length && !capScope) {
       throw conflict("Owner-recovery submission requires the same company, agent and owner-action heartbeat", {
         reason: "owner_recovery_submission_identity_mismatch",
       });

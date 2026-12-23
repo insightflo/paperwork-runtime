@@ -36,8 +36,8 @@ type WakeExistingInput = {
   /** When true, the heartbeat session is forced fresh (no stale context reuse). */
   forceFreshSession?: boolean;
   /** [recheck priority] Structured findings from the previous REQUEST_CHANGES that
-   *  this recheck should verify FIRST (then continue the full checklist). Machine
-   *  contract only — never natural-language parsing. */
+   *  this recheck should verify FIRST (then follow the step's QA rubric re-review
+   *  scope). Machine contract only — never natural-language parsing. */
   priorFindings?: readonly WorkflowVerdictFinding[];
   /** Optional correlation key; cap-override keys also enable exact queue-conflict propagation. */
   idempotencyKey?: string | null;

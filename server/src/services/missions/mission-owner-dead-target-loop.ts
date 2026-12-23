@@ -21,6 +21,7 @@ import {
 } from "./dead-target-superseded-run-guard.js";
 import { hasEnoughActionableOptions } from "./terminal-recovery-card-options.js";
 import { findDeadTargetClaimCard, findNewDeadTargetGenerationAfter } from "./dead-target-run-lookup.js";
+import { hasLiveSourceHeartbeatRun } from "./dead-target-source-state.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 import { canEmitSystemBackstopCard, preBackstopScopeKey } from "./dead-target-owner-liveness.js";
 
@@ -145,6 +146,12 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     ))).map((row) => row.id)
     : []);
   const cardSourceIssueId = sourceCandidates.find((id) => missionScopedSourceIds.has(id)) ?? null;
+  // [DEAD-TARGET-LIVE-PROGRESS-1 2026-12-22] retry_source_issue 순환만: 같은 미션 소스에 살아있는
+  //   heartbeat run(queued/최근 갱신 running)이 있으면 이번 틱은 카드를 연기한다(영구 억제 아님 —
+  //   run 이 실패로 끝나면 다음 틱에 발행). 미션 전체 liveness 는 쓰지 않는다(무관한 실행 금지).
+  if (input.loopKey === "retry_source_issue" && await hasLiveSourceHeartbeatRun(db, {
+    companyId: input.companyId, sourceIssueIds: [...missionScopedSourceIds], now: input.now,
+  })) return { ensured: false, reason: "source-run-active" };
   const baseClaimKey = [
     OWNER_DEAD_TARGET_ESCALATION_EVENT,
     input.ownerActionIssueId,

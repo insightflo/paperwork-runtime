@@ -17,6 +17,10 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { applyBackEdgeReworkPass } from "../services/workflow/control-flow/loop-driver.js";
 import { ensureQaSourceDefectOwnerCard } from "../services/workflow/qa-source-defect-owner-card.js";
+import {
+  readWorkflowReworkContract,
+  renderWorkflowReworkComment,
+} from "../services/workflow/control-flow/rework-contract.js";
 import { FINDINGS_MIXED, FINDINGS_SOURCE_ONLY, seedQaSourceDefectScenario } from "./helpers/qa-source-defect-seed.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -217,9 +221,14 @@ describeDb("qa layer feedback loop — cause-preserving recurrence routing", () 
       "rerun_source_collection", "extra_producer_rework", "maintenance_issue", "replan_mission", "cancel",
     ]);
     const metadata = (producer.metadata ?? {}) as Record<string, unknown>;
-    const contract = metadata.workflowReworkContract as { qaFeedbacks: Array<{ feedback: string | null }> } | undefined;
-    expect(contract!.qaFeedbacks[0]!.feedback).toContain("생산자 범위 밖 — 원천 데이터 결함");
-    expect(contract!.qaFeedbacks[0]!.feedback).not.toContain("재발 승격");
+    const contract = readWorkflowReworkContract(metadata.workflowReworkContract);
+    const qa = contract!.qaFeedbacks[0]!;
+    // Structured findings carry the scope split (moved from the feedback string per Gate 1 round 2).
+    expect((qa.findings ?? []).map((f) => f.id)).toEqual(["kr-index-missing", "spot-investor-empty", "mobile-overflow"]);
+    expect(qa.feedback ?? "").not.toContain("생산자 범위 밖");
+    const comment = renderWorkflowReworkComment(contract!);
+    expect(comment).toContain("생산자 범위 밖 — 원천 데이터 결함");
+    expect(comment).not.toContain("재발 승격");
   });
 
   it("recurrence does not create work or bypass an exhausted producer cap", async () => {

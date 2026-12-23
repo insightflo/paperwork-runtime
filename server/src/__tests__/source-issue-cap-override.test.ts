@@ -7,11 +7,15 @@ import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentWakeupRequests, issueComments, issues, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
+import { recoverOwnerCapOverride } from "../services/workflow/source-issue-cap-override-recovery.js";
+import { readWorkflowReworkContract } from "../services/workflow/control-flow/rework-contract.js";
+import { DEFERRED_WAKE_CONTEXT_KEY } from "../services/heartbeat.js";
 import { buildCapOverridePriorSnapshot, casRestoreCapOverrideSnapshot } from "../services/workflow/source-issue-cap-override-snapshot.js";
 import {
-  auditEvents, buildCapOverrideAuditPayload, capOwnerAction, drainHeartbeatRuns, FORWARD_APPLIED_AT, MAX_ITER, PRODUCER,
+  auditEvents, buildCapOverrideAuditPayload, capOwnerAction, drainHeartbeatRuns, FORWARD_APPLIED_AT, MAX_ITER, PRODUCER, QA, RUN_STARTED,
   reloadRun, reloadStepRun, seedCapExhaustedRun, startCapOverrideTestDb, testWake, type SeedOpts,
 } from "./helpers/cap-override-fixtures.js";
 
@@ -137,13 +141,79 @@ describeEP("dispatchSourceIssueNativeResume cap-override applied + crash-window 
     expect(outcome.kind).toBe("cap_override_applied");
   });
 
-  it("clears stale producer metadata before wake context is built", async () => {
+  it("replaces a stale rework contract with the new one built from the current verdict (Gate 1 amendment)", async () => {
     const s = await seed({ producerMetadata: { workflowReworkContract: { stale: true }, toolResult: { stale: true }, semanticQaVerdict: "request_changes" } });
     const outcome = await call(s);
     expect(outcome.kind).toBe("cap_override_applied");
     const producer = await reloadStepRun(db, s.workflowRunId, PRODUCER);
-    expect(producer.metadata).not.toHaveProperty("workflowReworkContract");
+    // The old (stale) contract is replaced by the new one — never left absent, never left stale.
+    const contract = readWorkflowReworkContract((producer.metadata as Record<string, unknown>).workflowReworkContract);
+    expect(contract).not.toBeNull();
+    expect(contract!.kind).toBe("workflow_qa_rework");
+    expect(contract!.producerStepId).toBe(PRODUCER);
+    expect(contract!.currentIteration).toBe(MAX_ITER);
+    expect(contract!.qaFeedbacks[0]!.qaStepId).toBe(QA);
+    expect(contract!.iterationLabel).not.toBe(`${MAX_ITER + 1}/${MAX_ITER}`);   // truthful over-cap label, never plain "2/1"
     expect(producer.metadata).not.toHaveProperty("toolResult");
+    expect(producer.metadata).not.toHaveProperty("semanticQaVerdict");
+  });
+
+  // [S2 acceptance 6 — Gate 1 amendments] real queueCapRecovery (no injected testWake); assert on the
+  //   created agentWakeupRequests row context AND the brief rendered from it; replay through a pending
+  //   audit row + recoverOwnerCapOverride (round 2: calling the retry twice is not enough).
+  it("S2: cap-override retry keeps a rework contract from the current verdict; crash-window replay via recoverOwnerCapOverride is idempotent", async () => {
+    const findings = [
+      { id: "cap-art-1", summary: "conclusion contradicts the cited table", layer: "artifact" as const },
+      { id: "cap-art-2", summary: "stale figure reused from the previous round", layer: "artifact" as const },
+    ];
+    const s = await seed({ verdictReason: "The report needs one more focused pass.", verdictFindings: findings });
+
+    // Phase 1: fresh retry through the REAL queueCapRecovery (no wakeFn injected).
+    const outcome = await dispatchSourceIssueNativeResume(db, { companyId: s.companyId, issueId: s.producerIssueId, allowBlockedIssue: true, ownerAction: capOwnerAction(s) });
+    expect(outcome.kind).toBe("cap_override_applied");
+
+    // The stale contract is replaced by one built from the current verdict, findings included.
+    const producer = await reloadStepRun(db, s.workflowRunId, PRODUCER);
+    const contract = readWorkflowReworkContract((producer.metadata as Record<string, unknown>).workflowReworkContract);
+    expect(contract).not.toBeNull();
+    expect(contract!.producerStepId).toBe(PRODUCER);
+    expect(contract!.currentIteration).toBe(MAX_ITER);
+    expect(contract!.iterationLabel).toContain("owner-retry");
+    expect(contract!.qaFeedbacks[0]!.qaStepId).toBe(QA);
+    expect(contract!.qaFeedbacks[0]!.feedback).toContain("The report needs one more focused pass.");
+    expect(contract!.qaFeedbacks[0]!.findings?.map((f) => f.id)).toEqual(findings.map((f) => f.id));
+
+    // The real wake row carries the contract; the brief rendered from its deferred context shows the findings.
+    const [wake] = await db.select().from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.workflowStepRunId, s.producerStepRunId),
+      eq(agentWakeupRequests.idempotencyKey, `cap-override-wake:${s.ownerDecisionEventId}`),
+    ));
+    expect(wake).toBeDefined();
+    const wakeContext = ((wake!.payload as Record<string, unknown>)[DEFERRED_WAKE_CONTEXT_KEY] ?? wake!.payload) as Record<string, unknown>;
+    expect(wakeContext.paperclipWorkflowReworkContract).toBeDefined();
+    for (const f of findings) expect(buildPaperclipRuntimeBrief(wakeContext)).toContain(`(${f.id}) ${f.summary}`);
+
+    // Phase 2: simulate the crash window (forward committed, wake lost, audit still pending) from the
+    //   state the real forward wrote, then replay through recoverOwnerCapOverride with the real queue.
+    await db.delete(agentWakeupRequests).where(eq(agentWakeupRequests.id, wake!.id));
+    const [audit] = await auditEvents(db, s.companyId);
+    await db.update(workflowTransitionEvents).set({ payload: { ...(audit!.payload as Record<string, unknown>), status: "pending", dispatchToken: null, dispatchStartedAt: null, dispatchEpoch: 0, acceptedWakeupRequestId: null } }).where(eq(workflowTransitionEvents.id, audit!.id));
+    await db.update(workflowRuns).set({ startedAt: RUN_STARTED }).where(eq(workflowRuns.id, s.workflowRunId));
+
+    const replay = await recoverOwnerCapOverride(db, { companyId: s.companyId, issueId: s.producerIssueId, allowBlockedIssue: true, ownerAction: capOwnerAction(s) });
+    expect(replay?.kind).toBe("cap_override_applied");
+
+    // Idempotent replay: exactly one accepted wake for the key, iteration unchanged, one audit row,
+    // and the recovered wake context still carries the contract (brief shows the findings).
+    const wakes = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, `cap-override-wake:${s.ownerDecisionEventId}`));
+    expect(wakes).toHaveLength(1);
+    const replayContext = ((wakes[0]!.payload as Record<string, unknown>)[DEFERRED_WAKE_CONTEXT_KEY] ?? wakes[0]!.payload) as Record<string, unknown>;
+    for (const f of findings) expect(buildPaperclipRuntimeBrief(replayContext)).toContain(`(${f.id}) ${f.summary}`);
+    expect((await reloadStepRun(db, s.workflowRunId, PRODUCER)).iterationIndex).toBe(MAX_ITER + 1);
+    expect((await reloadStepRun(db, s.workflowRunId, PRODUCER)).metadata).toEqual(producer.metadata);
+    const finalEvents = await auditEvents(db, s.companyId);
+    expect(finalEvents).toHaveLength(1);
+    expect((finalEvents[0]!.payload as Record<string, unknown>).status).toBe("accepted");
   });
 
   // [BLOCKER3] rollback CAS: WHERE metadata = cleanedMeta(forward stored), SET prior. stale removable metadata

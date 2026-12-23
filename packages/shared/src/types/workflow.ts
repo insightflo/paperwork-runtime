@@ -53,6 +53,11 @@ export interface WorkflowStepDefinition {
   toolArtifactContract?: import("../validators/workflow-artifact.js").ToolArtifactContract;
   qaConfig?: import("../validators/qa-config.js").QaConfig;
   deliveryVerification?: 'required';
+  /**
+   * QA 리뷰 강도 — 이 스텝의 리뷰/재리뷰 범위와 차단 기준을 정하는 한 단어 설정.
+   * 생략은 "standard". 런타임 표면(qa-review-intensity.ts)이 유일한 정책 텍스트 원본이다.
+   */
+  reviewIntensity?: 'light' | 'standard' | 'strict';
   capAcceptance?: 'blocked';
   tools?: string[];
   toolNames?: string[];

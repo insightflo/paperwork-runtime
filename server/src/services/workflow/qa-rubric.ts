@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { workflowDefinitions, workflowRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
+import { renderQaReviewIntensityPolicySection } from "./qa-review-intensity.js";
 import {
   MISSION_QUALITY_PURPOSE_FITNESS_SENTENCE,
   VERIFICATION_BEFORE_COMPLETION_MARKER,
@@ -53,6 +54,9 @@ export async function writeQaRubricMarkdown(input: {
     "",
     "This rubric is workflow-owned input for the QA/validator step. Do not invent a new grading standard; judge the dependency workProducts against this rubric.",
     "",
+    // [QA-REVIEW-INTENSITY] 리뷰 강도 정책 섹션은 미션 goal/검증 마커 유무와 무관하게
+    // 모든 QA 스텝에 무조건 렌더된다(정책 텍스트 원본은 qa-review-intensity.ts).
+    ...renderQaReviewIntensityPolicySection(input.step),
     ...qualityContractLines,
     ...verificationGateLines,
     "## Workflow execution boundary",

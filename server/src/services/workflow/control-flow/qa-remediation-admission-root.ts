@@ -15,6 +15,7 @@ import { QA_REMEDIATION_EVENT_TYPE } from "./qa-remediation-contract.js";
 import { QA_REMEDIATION_PREPARATION_EVENT_TYPE, classifyQaRemediationLegacyRow, parseQaRemediationPreparation, qaRemediationLegacyAppliedPayloadSchema,
   qaRemediationPreparationKey, type QaRemediationPreparation, type QaRemediationPreparationScope,
   type QaRemediationVerdict } from "./qa-remediation-preparation-contract.js";
+import { isQaRemediationPreparationSuperseded } from "./qa-remediation-superseded.js";
 import { qaRemediationCompletionKey, validateQaRemediationCompletionEvidence } from "./qa-remediation-completion-evidence.js";
 import { QA_REMEDIATION_COMPLETION_EVENT_TYPE } from "./qa-remediation-completion.js";
 import { readQaCorrectionVerdict } from "./qa-correction-authority.js";
@@ -508,7 +509,7 @@ export async function discoverQaRemediationWorkflowScope(db: Db, runId: string):
   return discoverScope(db, runId);
 }
 
-async function inventoryForRun(db: Db, run: Run): Promise<Inventory> {
+async function inventoryForRun(db: Db, run: Run, opts?: { supersededMarkerWrite?: boolean }): Promise<Inventory> {
   const rows = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.workflowRunId, run.id));
   const relevant = rows.filter(row => [QA_REMEDIATION_PREPARATION_EVENT_TYPE, QA_REMEDIATION_EVENT_TYPE,
     QA_REMEDIATION_COMPLETION_EVENT_TYPE].includes(row.eventType));
@@ -624,9 +625,17 @@ async function inventoryForRun(db: Db, run: Run): Promise<Inventory> {
       throw hold("unresolved_legacy_effect", [row.id]);
     }
   }
-  const pending = Object.freeze([...preparations.entries()].filter(([id]) => !settled.has(id))
-    .map(([eventId, item]) => Object.freeze({ eventId, preparation: item.value }))
-    .sort((a, b) => a.eventId.localeCompare(b.eventId)));
+  // [STUCK-RESERVATION-AND-RUNTIME Stage 1a] pending 재고에서 superseded preparation 을 제외한다.
+  //   잠금 밖 재독기(사전 before 재고·진단 호출)는 판정만 하고(표지 미작성), 잠금을 잡은 admission
+  //   호출이 넘긴 supersededMarkerWrite 플래그일 때만 표지를 쓴다(round 4: 트랜잭션 추론 금지).
+  //   표지 이벤트는 relevant 목록에 없으므로 재고 서명(signature)은 불변이다.
+  const supersededMarkerWrite = opts?.supersededMarkerWrite === true;
+  const pendingEntries: { eventId: string; preparation: QaRemediationPreparation }[] = [];
+  for (const [eventId, item] of [...preparations.entries()].filter(([id]) => !settled.has(id))) {
+    if (await isQaRemediationPreparationSuperseded(db, item.value, { writeMarker: supersededMarkerWrite })) continue;
+    pendingEntries.push(Object.freeze({ eventId, preparation: item.value }));
+  }
+  const pending = Object.freeze(pendingEntries.sort((a, b) => a.eventId.localeCompare(b.eventId)));
   return {
     signature: JSON.stringify([...relevant].sort((a, b) => a.id.localeCompare(b.id))),
     pending,
@@ -665,9 +674,9 @@ export async function hasPendingQaRemediationForRun(db: Db, run: Run): Promise<b
   return (await inventoryForRun(db, run)).pending.length > 0;
 }
 
-async function inventory(db: Db, runs: readonly Run[]): Promise<Inventory> {
+async function inventory(db: Db, runs: readonly Run[], opts?: { supersededMarkerWrite?: boolean }): Promise<Inventory> {
   const results: Inventory[] = [];
-  for (const run of runs) results.push(await inventoryForRun(db, run));
+  for (const run of runs) results.push(await inventoryForRun(db, run, opts));
   const pending = Object.freeze(results.flatMap(result => result.pending)
     .sort((a, b) => a.eventId.localeCompare(b.eventId)));
   return {
@@ -1023,7 +1032,9 @@ export async function withQaRemediationSharedAdmission<T>(input: SharedAdmission
               if (!isDeepStrictEqual(currentRootScope, scope)
                 || !isDeepStrictEqual(currentExecutionScope, executionScope)) throw new InventoryDrift();
               const relatedRuns = await executionRuns(t, currentRootScope, currentExecutionScope);
-              const after = await inventory(t, relatedRuns);
+              // [Stage 1a] execution.admit 가 Quality/mission/run 잠금을 잡은 뒤의 재고 재독기 —
+              //   여기가 잠금 안 표지 작성 지점이다(명시적 플래그).
+              const after = await inventory(t, relatedRuns, { supersededMarkerWrite: true });
               if (after.signature !== before.signature || !isDeepStrictEqual(after.pending, before.pending)
                 || !isDeepStrictEqual(after.allTargets, before.allTargets)) throw new InventoryDrift();
               if (callbackEntrySealed || unexpectedOwnerExit !== undefined) throw hold("owner_lost_before_callback", eventIds);
@@ -1128,7 +1139,8 @@ export async function withQaRemediationSharedAdmission<T>(input: SharedAdmission
                 || lockedSource.missionId !== lockedTarget.missionId) throw hold("replacement_source_scope_changed", eventIds);
             }
 
-            const after = await inventory(t, scope.source ? [lockedSource!, lockedTarget!] : [lockedTarget!]);
+            // [Stage 1a] mission fence + run FOR UPDATE 잠금 안의 재고 재독기 — 표지 작성 지점.
+            const after = await inventory(t, scope.source ? [lockedSource!, lockedTarget!] : [lockedTarget!], { supersededMarkerWrite: true });
             if (after.signature !== before.signature || !isDeepStrictEqual(after.pending, before.pending)
               || !isDeepStrictEqual(after.targets, before.targets)
               || (scope.source && !isDeepStrictEqual(after.allTargets, before.allTargets))) {
