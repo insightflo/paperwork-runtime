@@ -204,6 +204,9 @@ export function runSelfTest({ log = console.log, error = console.error } = {}) {
       { path: "cli/src/checks/oversize.ts", currentLines: 1001, baseLines: null },
       { path: "ui/src/components/OnboardingWizard.tsx", currentLines: 1451, baseLines: 1450 },
     ], "onboarding", true],
+    ["allows new code at exactly 1000L", [
+      { path: "cli/src/checks/at-limit.ts", currentLines: 1000, baseLines: null },
+    ], "onboarding", false],
     ["allows .md/.json/.yml/.sh over 1000L", [
       { path: "docs/start/troubleshooting.md", currentLines: 1420, baseLines: null },
       { path: "docs/docs.json", currentLines: 1380, baseLines: 1360 },
