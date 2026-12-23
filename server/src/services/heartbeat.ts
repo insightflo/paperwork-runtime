@@ -830,7 +830,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     if (run.status === "queued") {
       const claimNotifications = c5OwnerRuntime ? createReplacementRootNotifications() : null;
       const outcome = await claimQueuedRun(run, claimNotifications ?? undefined);
-      if (outcome.kind !== "claimed") return;
+      // [PROVIDER-OUTAGE-FAILOVER rework r2] 클레임이 실행으로 이어지지 않으면 프로브 리스를 여기서도
+      //   반납한다(not_claimed 계열은 queue-claim 이 이미 반납하지만, c5_held/root_deferred 는 run 이
+      //   queued 로 남는데도 리스를 15분 붙잡는다 — D1). heartbeat-queue-claim.ts 은 이번 단계 파일
+      //   예산(5개) 밖이라 이미 나열된 이 호출 지점에서 반납한다.
+      if (outcome.kind !== "claimed") {
+        globalUsageLimitGate.releaseProviderProbeForRun(run.id);
+        return;
+      }
       run = outcome.run;
       // executeRun's queued path is outside the agent-start lock; the claim root has
       // returned only after its native owner closed, so reentry cannot await itself.
@@ -2732,7 +2739,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         });
         if (outcome === "succeeded") {
           globalUsageLimitGate.recordSuccess(gateKey);
-          globalUsageLimitGate.releaseProviderProbeForRun(run.id);
           globalProviderPacingTracker.recordSuccess(pacingKey);
         } else if (outcome === "failed" && !shutdownInterruptedExit) {
           const gateErrorCode = adapterResult.errorCode ?? null;
@@ -2750,11 +2756,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             globalUsageLimitGate.recordProviderFailure(gateKey, { reason: gateErrorCode });
           }
           globalProviderPacingTracker.recordAdapterFailure(pacingKey, adapterResult);
-          // [PROVIDER-OUTAGE-FAILOVER] 프로브 리스는 성공/unavailable 재기록 시 정리되고,
-          //   그 외 비-성공 종결에서는 즉시 놓아준다(다음 run 이 다시 프로브할 수 있게).
-          if (!providerUnavailableFailure) globalUsageLimitGate.releaseProviderProbeForRun(run.id);
-        } else {
-          globalUsageLimitGate.releaseProviderProbeForRun(run.id);
         }
       }
       const codexAuthAutoBlock =
@@ -3483,6 +3484,12 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           clearRunActivityState(run.id);
           abortRunHarnessFanouts(run.id, "parent_run_settled");
           globalProviderPacingTracker.release(run.id);
+          // [PROVIDER-OUTAGE-FAILOVER rework r2] 프로브 리스는 executeRun 의 모든 종료 경로에서
+          //   정확히 여기(하나의 finally)에서 놓아준다: 정상 완료/어댑터 예외(inner catch)/셋업 실패
+          //   (outer catch)/클레임 후 조기 return 까지. 성공 기록(recordSuccess)과 unavailable 재기록은
+          //   리스를 이미 지우므로 이 호출은 no-op 이고, 다른 run 이 잡은 새 리스(runId 범위)는 건드리지
+          //   않는다 — releaseProviderProbeForRun 은 이 run 의 리스만 지운다.
+          globalUsageLimitGate.releaseProviderProbeForRun(run.id);
           if (actualDrainIdentity && (terminalReleaseOptedIn || unresolvedTerminalReleaseHoldReason)
             && !terminalContinuationEventId) {
             const existing = await readTerminalReleaseManifestForSource(db, actualDrainIdentity, run.agentId).catch(error => {

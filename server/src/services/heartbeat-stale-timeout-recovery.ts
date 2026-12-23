@@ -21,6 +21,7 @@ import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
 import { publishLiveEvent } from "./live-events.js";
+import { buildProviderUnavailableTargetKey } from "./provider-unavailable.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
@@ -50,8 +51,14 @@ async function enqueueStaleTimeoutFallback(
     currentAttempt: currentFallbackAttempt,
     defaultAdapterType: agent.adapterType,
     defaultCommand: readNonEmptyString(parseObject(agent.adapterConfig).command) ?? undefined,
+    // [PROVIDER-OUTAGE-FAILOVER rework r2] provider-less 후보도 실제 실행 키(entry ?? config)로
+    //   조회한다 — 클레임/실패 폴백 호출부와 같은 규칙(나머지 두 호출부는 r1 에서 수정됨).
     isCandidateBlocked: (candidate) =>
-      globalUsageLimitGate.isBlocked(candidate).blocked ||
+      globalUsageLimitGate.isBlocked(buildProviderUnavailableTargetKey({
+        adapterType: candidate.adapterType,
+        entry: { provider: candidate.provider, model: candidate.model },
+        config: parseObject(agent.adapterConfig),
+      })).blocked ||
       (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE &&
         shouldBlockDevinLocalFallbackCandidate(timedOutRun.contextSnapshot)),
   });

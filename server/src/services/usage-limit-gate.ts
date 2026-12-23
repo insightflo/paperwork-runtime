@@ -4,6 +4,8 @@
 // - 홀드는 절대 만료 시각(ms) 하나로 관리하고, 더 긴 기존 홀드를 짧게 줄이지 않는다.
 //   활성 unavailable 홀드는 limit/failed 기록으로도 대체(재분류·연장)되지 않는다.
 // - 조회(isBlocked/getSnapshot) 시 만료된 항목을 즉시 정리한다.
+// [rework r2] 만료 unavailable tombstone 이 limit/failed 기록으로 대체되어도 "정확히 한 run 만
+//   재입장" 보장은 recordSuccess 까지 살린다(대체 후 모든 run 이 open 으로 풀리는 회귀 방지).
 // 실행기(heartbeat) 밖 상태를 전혀 공유하지 않으므로 테스트 격리는 clear() 로 한다.
 
 export const DEFAULT_PROVIDER_FAILURE_HOLD_MS = 10 * 60_000; // 10분
@@ -57,8 +59,10 @@ type UsageLimitEntry = {
 };
 
 // [provider-unavailable] 만료된 unavailable 항목은 즉시 지우지 않고 tombstone 으로 남겨
-// claimProviderProbe 가 "정확히 한 run 만 재입장" 판정에 쓰게 한다. tombstone 은
-// recordSuccess/재기록으로만 정리된다(키 수는 (adapter, provider, model) 조합 수로 유계).
+// claimProviderProbe 가 "정확히 한 run 만 재입장" 판정에 쓰게 한다. tombstone 은 두 곳에 있다:
+//   (a) entries 의 만료된 unavailable 항목 자체, (b) limit/failed 기록이 그 항목을 대체한 뒤에도
+//   남는 unavailableTombstones 집합. 둘 다 recordSuccess 로만 정리된다(키 수는 (adapter, provider,
+//   model) 조합 수로 유계). [rework r2] (b) 가 없으면 ordinary 실패 기록이 보장을 지운다.
 type ProviderProbeLease = { runId: string; leaseUntilMs: number };
 
 function normalizePart(value: unknown): string | null {
@@ -87,6 +91,7 @@ function finiteMs(value: unknown): number | null {
 export function createUsageLimitGate() {
   const entries = new Map<string, UsageLimitEntry>();
   const probeLeases = new Map<string, ProviderProbeLease>();
+  const unavailableTombstones = new Set<string>();
 
   function pruneExpired(nowMs: number): void {
     for (const [keyString, entry] of entries) {
@@ -99,13 +104,18 @@ export function createUsageLimitGate() {
    * 기록한다. neverShorten 이 true 면 기존 홀드가 더 길 때 기존 항목을 유지한다(절대 단축 금지).
    * [PROVIDER-OUTAGE-FAILOVER rework r1] 활성(만료 전) unavailable 항목은 limit/failed 기록으로
    * kind·종료시각을 바꾸지 않는다 — 동시 run 의 ordinary adapter_failed 가 계정 수준 장애 홀드를
-   * 10분 failed 로 즉시 풀어버리는 회귀를 막는다. 만료 tombstone 은 오늘 동작대로 대체될 수 있되
-   * 프로브 lease 는 entry 와 별도 수명이라 단일 프로브 보장은 유지된다.
+   * 10분 failed 로 즉시 풀어버리는 회귀를 막는다. [rework r2] 만료 tombstone 은 오늘 동작대로
+   * limit/failed 로 대체되되, 단일 프로브 보장은 unavailableTombstones 에 남아 recordSuccess 까지
+   * 살아 있다 — 프로브 lease 는 entry 와 별도 수명이라 그대로 유지된다.
    */
   function hold(keyString: string, parts: { adapterType: string | null; provider: string | null; model: string | null }, kind: "limit" | "failed" | "unavailable", holdUntilMs: number, reason: string | null, neverShorten: boolean, nowMs: number): void {
     const existing = entries.get(keyString);
     if (existing) {
-      if (kind !== PROVIDER_UNAVAILABLE_KIND && existing.kind === PROVIDER_UNAVAILABLE_KIND && existing.holdUntilMs > nowMs) return;
+      if (kind !== PROVIDER_UNAVAILABLE_KIND && existing.kind === PROVIDER_UNAVAILABLE_KIND) {
+        if (existing.holdUntilMs > nowMs) return; // 활성 unavailable 홀드는 대체하지 않는다.
+        // 만료 tombstone 의 대체: ordinary 홀드는 적용하되 단일 프로브 보장을 남긴다.
+        if (kind === "limit" || kind === "failed") unavailableTombstones.add(keyString);
+      }
       if (neverShorten && existing.holdUntilMs > holdUntilMs) return;
     }
     entries.set(keyString, { kind, holdUntilMs, reason, ...parts });
@@ -183,8 +193,10 @@ export function createUsageLimitGate() {
       const lease = probeLeases.get(keyString);
       if (lease && lease.leaseUntilMs > nowMs) return lease.runId === runId ? "admitted" : "wait";
       const entry = entries.get(keyString);
-      if (!entry || entry.kind !== PROVIDER_UNAVAILABLE_KIND) return "open";
-      if (entry.holdUntilMs > nowMs) return "blocked";
+      if (entry && entry.kind === PROVIDER_UNAVAILABLE_KIND && entry.holdUntilMs > nowMs) return "blocked";
+      // [rework r2] tombstone 은 entries 의 만료 unavailable 항목 또는 대체된 unavailableTombstones
+      //   둘 다에서 온다 — 어느 쪽이든 정확히 한 run 만 재입장시킨다(없으면 open).
+      if (!entry || (entry.kind !== PROVIDER_UNAVAILABLE_KIND && !unavailableTombstones.has(keyString))) return "open";
       probeLeases.set(keyString, {
         runId,
         leaseUntilMs: nowMs + (finiteMs(opts?.leaseMs) ?? DEFAULT_PROVIDER_PROBE_LEASE_MS),
@@ -199,11 +211,12 @@ export function createUsageLimitGate() {
       }
     },
 
-    /** 성공 시 이 키의 limit/failed/unavailable 항목과 프로브 리스를 즉시 모두 지운다. */
+    /** 성공 시 이 키의 limit/failed/unavailable 항목, 프로브 리스, tombstone 보장을 즉시 모두 지운다. */
     recordSuccess(key: UsageLimitKey): void {
       const keyString = usageLimitKeyToString(key);
       entries.delete(keyString);
       probeLeases.delete(keyString);
+      unavailableTombstones.delete(keyString);
     },
 
     /** 만료 항목을 정리한 뒤 이 키의 차단 상태를 반환한다. unavailable 홀드도 차단한다(만료 tombstone 제외). */
@@ -241,6 +254,7 @@ export function createUsageLimitGate() {
     clear(): void {
       entries.clear();
       probeLeases.clear();
+      unavailableTombstones.clear();
     },
   };
 }
