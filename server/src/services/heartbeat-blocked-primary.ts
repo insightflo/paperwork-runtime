@@ -145,9 +145,15 @@ async function evaluateBlockedPrimary(input: {
   }
 
   // (4) 1차가 막혔다: healthy 폴백 후보(order/maxAttempts/automatic/게이트/devin 규칙)를 고른다.
+  //   이미 스탬프된 run 의 재평가는 "현재" 후보(fallbackCandidateIndex)부터 다시 고른다 —
+  //   여전히 healthy 하면 같은 스탬프(재기록 없음), 막혔으면 다음 후보로 전진한다.
   const fb = resolveAdapterFallbackConfig(input.agent.adapterConfig);
   if (!fb || !fb.automatic) return { kind: "wait", reason: "provider_unavailable_no_fallback" };
-  const currentAttempt = substitutionStamp !== null ? resolveAdapterFallbackAttempt(context) : 0;
+  const currentAttempt = substitutionStamp !== null
+    ? Math.max(0, typeof context.fallbackCandidateIndex === "number" && Number.isFinite(context.fallbackCandidateIndex)
+      ? Math.floor(context.fallbackCandidateIndex)
+      : resolveAdapterFallbackAttempt(context) - 1)
+    : 0;
   const selected = selectNextAdapterFallbackEntry({
     fallback: fb,
     currentAttempt,
