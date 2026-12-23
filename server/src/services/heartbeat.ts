@@ -89,9 +89,15 @@ import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-loca
 import {
   EXECUTION_TARGET_CONTEXT_KEY,
   buildHeartbeatExecutionTarget,
+  hasHealthyFailureAdapterFallbackCandidate,
   maybeEnqueueFailureAdapterFallback, resolveConsecutiveNonExecutableFallbackPrecheck,
 } from "./heartbeat-failure-fallback.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
+import {
+  buildProviderUnavailableTargetKey,
+  recordProviderUnavailableHold,
+  resolveProviderUnavailableFromFailure,
+} from "./provider-unavailable.js";
 import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
 import { abortRunHarnessFanouts } from "./run-harness-executor.js";
 import { isRunHarnessEnabled } from "./run-harness-policy.js";
@@ -2695,27 +2701,56 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       //   성공은 해당 키 홀드를 즉시 해제하고, 실패 코드가 쿼터/레이트리밇(limit)이면 쿼터 홀드,
       //   과부하/어댑터 실패(failed)면 프로바이더 실패 홀드를 건다. 종료 인터럽트 런은 기존 계약대로
       //   실패 후처리 대상이 아니므로 기록하지 않는다. provider/model 은 폴백 오버레이가 반영된
-      //   runtimeConfig 우선, 없으면 폴백 컨텍스트, 모델은 마지막으로 어댑터 결과의 실측 모델을 본다.
+      //   runtimeConfig 우선, 없으면 폴백 컨텍스트를 본다(결과 모델은 키로 쓰지 않는다).
+      // [PROVIDER-OUTAGE-FAILOVER S1b] 계정 수준 provider 장애(quota/entitlement/auth)는 먼저
+      //   typed reason 으로 판정해 unavailable 홀드로 게이트에 기록한다. 게이트 기록은 아래
+      //   폴백 후보 선택보다 먼저 일어나므로 막힌 1차/후보가 선택에서 제외된다.
+      const providerUnavailableFailure = outcome === "failed" && !shutdownInterruptedExit
+        ? resolveProviderUnavailableFromFailure({
+            errorCode: adapterResult.errorCode ?? null,
+            errorMessage: adapterResult.errorMessage ?? null,
+            stderr:
+              readNonEmptyString(adapterResult.errorMeta?.stderr)
+              ?? readNonEmptyString(parseObject(adapterResult.resultJson).stderr),
+          })
+        : null;
       {
-        const gateKey = {
+        const gateKey = buildProviderUnavailableTargetKey({
           adapterType: effectiveAdapterType,
-          provider: readNonEmptyString(runtimeConfig.provider) ?? readNonEmptyString(context.fallbackProvider),
-          model:
-            readNonEmptyString(adapterResult.model) ??
-            readNonEmptyString(runtimeConfig.model) ??
-            readNonEmptyString(context.fallbackModel),
-        };
+          entry: {
+            provider: readNonEmptyString(context.fallbackProvider),
+            model: readNonEmptyString(context.fallbackModel),
+          },
+          config: {
+            provider: readNonEmptyString(runtimeConfig.provider),
+            model: readNonEmptyString(runtimeConfig.model),
+          },
+        });
         if (outcome === "succeeded") {
           globalUsageLimitGate.recordSuccess(gateKey);
+          globalUsageLimitGate.releaseProviderProbeForRun(run.id);
           globalProviderPacingTracker.recordSuccess(pacingKey);
         } else if (outcome === "failed" && !shutdownInterruptedExit) {
           const gateErrorCode = adapterResult.errorCode ?? null;
-          if (gateErrorCode === "provider_quota_exhausted" || gateErrorCode === "rate_limit") {
+          if (providerUnavailableFailure) {
+            recordProviderUnavailableHold({
+              gate: globalUsageLimitGate,
+              pacingTracker: globalProviderPacingTracker,
+              key: gateKey,
+              reason: providerUnavailableFailure.reason,
+              resetsAtMs: providerUnavailableFailure.resetsAtMs,
+            });
+          } else if (gateErrorCode === "provider_quota_exhausted" || gateErrorCode === "rate_limit") {
             globalUsageLimitGate.recordQuotaLimit(gateKey, { reason: gateErrorCode });
           } else if (gateErrorCode === "provider_overloaded" || gateErrorCode === "adapter_failed") {
             globalUsageLimitGate.recordProviderFailure(gateKey, { reason: gateErrorCode });
           }
           globalProviderPacingTracker.recordAdapterFailure(pacingKey, adapterResult);
+          // [PROVIDER-OUTAGE-FAILOVER] 프로브 리스는 성공/unavailable 재기록 시 정리되고,
+          //   그 외 비-성공 종결에서는 즉시 놓아준다(다음 run 이 다시 프로브할 수 있게).
+          if (!providerUnavailableFailure) globalUsageLimitGate.releaseProviderProbeForRun(run.id);
+        } else {
+          globalUsageLimitGate.releaseProviderProbeForRun(run.id);
         }
       }
       const codexAuthAutoBlock =
@@ -3010,13 +3045,17 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             : Number.POSITIVE_INFINITY;
           // [s34-w1 overload] provider 429/일시 과부하는 일시 재시도 게이트(duration/1회 캡)와
           //   폴백 체인 대신 durable 백오프 child 로 흡수한다. 6회 소진 후에는 defer 없이 일반 정산한다.
+          // [PROVIDER-OUTAGE-FAILOVER S1b] 계정 수준 unavailable 실패는 healthy 폴백 후보가 있을 때만
+          //   이 백오프/같은-모델 재시도를 건너뛴다(짧은 429/503 는 오늘의 동작을 그대로 유지).
+          const unavailableFailoverReady = providerUnavailableFailure !== null
+            && hasHealthyFailureAdapterFallbackCandidate(finalizedRun, agent);
           const overloadFailure = resolveOverloadFailureHandling({
             errorText: finalizedRun.error ?? adapterResult.errorMessage ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
             errorCode: failedErrorCode,
             processLossRetryCount: finalizedRun.processLossRetryCount,
             errorMeta: adapterResult.errorMeta,
           });
-          if (overloadFailure.isOverload) {
+          if (overloadFailure.isOverload && !unavailableFailoverReady) {
             overloadBackoffDeferred = await recordOverloadBackoffRetry({
               targetRun: finalizedRun,
               agent,
@@ -3055,6 +3094,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
           const transientRetryQueued =
             !consecutiveFallback.skipSameModelRetries && !overloadFailure.isOverload &&
+            !unavailableFailoverReady &&
             !devinLocalRoutingRecovery &&
             failedErrorCode === "adapter_failed" &&
             transientRetryMaxSec > 0 &&
@@ -3088,12 +3128,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             exitCode: adapterResult.exitCode ?? null,
             errorMessage: adapterResult.errorMessage ?? null,
             transientRetryQueued,
-            overload: overloadFailure.isOverload,
+            // [PROVIDER-OUTAGE-FAILOVER] unavailable 로 전환한 run 은 과부하 지연 경로에 있지 않다:
+            //   건너뛴 백오프가 폴백 큐잉을 막지 않게 실제로 지연 중인지만 전달한다.
+            overload: overloadFailure.isOverload && !unavailableFailoverReady,
             turnBudgetContinuationQueued,
             turnBudgetSuppressFallback: turnBudgetFailureRetry.suppressFallback,
             devinLocalRoutingRecovery,
             consecutiveStreak: consecutiveFallback.streak,
             nextSeq: () => seq++,
+            providerUnavailableFailure,
           });
         }
         publishOnce();

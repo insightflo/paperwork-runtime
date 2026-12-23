@@ -168,6 +168,14 @@ function resolveFailureAdapterFallbackPlan(finalizedRun: HeartbeatRunRow, agent:
   return { fb, currentFallbackAttempt, selectedFallback, canQueue };
 }
 
+/**
+ * [PROVIDER-OUTAGE-FAILOVER] unavailable 실패가 "healthy 폴백 후보" 를 가졌는지(automatic 켜짐 +
+ * 차단되지 않은 후보 + 시도 여유). same-model 재시도/과부하 백오프를 건너뛰는 조건으로 쓴다.
+ */
+export function hasHealthyFailureAdapterFallbackCandidate(finalizedRun: HeartbeatRunRow, agent: AgentRow): boolean {
+  return resolveFailureAdapterFallbackPlan(finalizedRun, agent).canQueue;
+}
+
 export async function resolveConsecutiveNonExecutableFallbackPrecheck(input: {
   db: Db; finalizedRun: HeartbeatRunRow; agent: AgentRow; failedErrorCode: string | null;
   overload: boolean; devinLocalRoutingRecovery: DevinLocalRoutingRecovery | null;
@@ -187,6 +195,8 @@ export async function maybeEnqueueFailureAdapterFallback(input: {
   transientRetryQueued: boolean; overload: boolean; turnBudgetContinuationQueued: boolean;
   turnBudgetSuppressFallback: boolean; devinLocalRoutingRecovery: DevinLocalRoutingRecovery | null;
   consecutiveStreak?: ConsecutiveNonExecutableFailureStreak | null; nextSeq: () => number;
+  /** [PROVIDER-OUTAGE-FAILOVER] 계정 수준 provider 장애 판정(heartbeat 게이트 블록에서 기록된 typed 값). */
+  providerUnavailableFailure?: { reason: string; resetsAtMs: number | null } | null;
 }): Promise<HeartbeatRunRow | null> {
   if (input.transientRetryQueued || input.overload || input.turnBudgetContinuationQueued || input.turnBudgetSuppressFallback) return null;
   const streak = isConsecutiveNonExecutableFailureCode(input.failedErrorCode)
@@ -195,6 +205,7 @@ export async function maybeEnqueueFailureAdapterFallback(input: {
   const eligibility = adapterFallbackEligibility(input.failedErrorCode, {
     consecutiveNonExecutableFailureCount: streak?.count,
     consecutivePerCallTimeFuseCount: streak?.allPerCallTimeFuse ? streak.count : undefined,
+    providerUnavailableReason: input.providerUnavailableFailure?.reason,
   });
   const promotedConsecutiveNonExec = eligibility.eligible && Boolean(streak && streak.count >= CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD);
   const promotedPerCallFuse = eligibility.eligible && eligibility.failureClass === PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE;
@@ -222,7 +233,9 @@ export async function maybeEnqueueFailureAdapterFallback(input: {
     return null;
   }
   if (fb && canQueue && selectedFallback) {
-    const fallbackReason = promotedPerCallFuse && streak?.allPerCallTimeFuse
+    const fallbackReason = input.providerUnavailableFailure
+      ? `provider_unavailable:${input.providerUnavailableFailure.reason}`
+      : promotedPerCallFuse && streak?.allPerCallTimeFuse
       ? PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE
       : promotedConsecutiveNonExec ? "consecutive_non_executable_failure" : "run_failed";
     const fallbackRun = await enqueueAdapterFallbackRun(input.deps, input.finalizedRun, input.agent, new Date(), {
