@@ -47,16 +47,23 @@ type EvaluateDb = Pick<Db, "select" | "insert">;
 
 /**
  * 표지 행 읽기 — company, run, event type, idempotency key 를 함께 매칭한다.
- * 표지가 있으면 그것만으로 최종 답이다(조건 2-5 미재평가).
+ * 표지가 있으면 그것만으로 최종 답이다(조건 2-5 미재평가). 행 자체(작성 시각 포함)가 필요한
+ * 1b settled-history 판정은 아래 row 변형을 쓴다.
  */
+export async function readQaRemediationSupersededMarkerRow(db: MarkerDb,
+  preparation: QaRemediationPreparation): Promise<{ id: string; createdAt: Date } | null> {
+  const rows = await db.select({ id: workflowTransitionEvents.id, createdAt: workflowTransitionEvents.createdAt })
+    .from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, preparation.companyId),
+      eq(workflowTransitionEvents.workflowRunId, preparation.workflowRunId),
+      eq(workflowTransitionEvents.eventType, QA_REMEDIATION_SUPERSEDED_EVENT_TYPE),
+      eq(workflowTransitionEvents.idempotencyKey, qaRemediationSupersededMarkerKey(preparation.preparationId)),
+    )).limit(1);
+  return rows[0] ?? null;
+}
+
 export async function readQaRemediationSupersededMarker(db: MarkerDb, preparation: QaRemediationPreparation): Promise<boolean> {
-  const rows = await db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents).where(and(
-    eq(workflowTransitionEvents.companyId, preparation.companyId),
-    eq(workflowTransitionEvents.workflowRunId, preparation.workflowRunId),
-    eq(workflowTransitionEvents.eventType, QA_REMEDIATION_SUPERSEDED_EVENT_TYPE),
-    eq(workflowTransitionEvents.idempotencyKey, qaRemediationSupersededMarkerKey(preparation.preparationId)),
-  )).limit(1);
-  return rows.length > 0;
+  return (await readQaRemediationSupersededMarkerRow(db, preparation)) !== null;
 }
 
 /**

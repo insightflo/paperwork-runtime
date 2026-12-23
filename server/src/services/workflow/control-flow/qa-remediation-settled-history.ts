@@ -18,6 +18,7 @@ import {
   parseQaRemediationCompletion,
   type QaRemediationCompletion,
 } from "./qa-remediation-completion.js";
+import { readQaRemediationSupersededMarkerRow } from "./qa-remediation-superseded.js";
 
 type Row = typeof workflowTransitionEvents.$inferSelect;
 type QaRunScope = Pick<typeof import("@paperwork/db").workflowStepRuns.$inferSelect, "id" | "issueId">;
@@ -62,6 +63,7 @@ export async function isSettledRemediationSupersededByNonMechanicalRejection(
       inArray(workflowTransitionEvents.workflowStepRunId, qaStepRunIds),
       eq(workflowTransitionEvents.eventType, QA_REMEDIATION_EVENT_TYPE))),
   ]);
+  // [Gate 1 r2] 이 검사는 unfiltered 목록에 그대로 둔다 — 예약 흔적 존재 자체가 이 판정의 전제다.
   if (preparationRows.length === 0 || legacyRows.length > 0) return false;
 
   const preparations: Array<{ row: Row; preparation: QaRemediationPreparation }> = [];
@@ -78,14 +80,35 @@ export async function isSettledRemediationSupersededByNonMechanicalRejection(
     if (row.id !== completion.completionId || !inScope(completion, input)) return false;
     completions.push({ row, completion });
   }
-  if (completions.length !== preparations.length) return false;
-  for (const { preparation } of preparations) {
-    if (completions.filter(({ completion }) => completion.preparationId === preparation.preparationId).length !== 1) return false;
+  // [STUCK-RESERVATION-AND-RUNTIME Stage 1b] superseded 표지가 있는 예약은 완료 비교에서 제외한다 —
+  //   죽은 예약은 완료를 남기지 않으므로(표지 조건 4) 완료 수 요구가 이 표지를 영구 held 로
+  //   만든다. 표지 작성 시각은 이후 비-기계적 반려가 「표지 이후 새 사이클」임을 증명하는 기준
+  //   시각이 된다(완료가 0개면 표지 시각이 그대로 기준).
+  const markerTimes: number[] = [];
+  const activePreparations: Array<{ row: Row; preparation: QaRemediationPreparation }> = [];
+  for (const entry of preparations) {
+    const marker = await readQaRemediationSupersededMarkerRow(db, entry.preparation);
+    if (marker) {
+      const time = marker.createdAt.getTime();
+      if (!Number.isFinite(time)) return false;
+      markerTimes.push(time);
+      continue;
+    }
+    activePreparations.push(entry);
   }
-  const completionTimes = completions.map(({ row }) => row.createdAt.getTime());
+  const activePreparationIds = new Set(activePreparations.map(({ preparation }) => preparation.preparationId));
+  const activeCompletions = completions.filter(({ completion }) => activePreparationIds.has(completion.preparationId));
+  if (activeCompletions.length !== activePreparations.length) return false;
+  for (const { preparation } of activePreparations) {
+    if (activeCompletions.filter(({ completion }) => completion.preparationId === preparation.preparationId).length !== 1) return false;
+  }
+  const completionTimes = activeCompletions.map(({ row }) => row.createdAt.getTime());
   if (completionTimes.some((time) => !Number.isFinite(time))) return false;
-  const latestCompletionAt = Math.max(...completionTimes);
-  const completedVerdictIds = new Set(completions.flatMap(({ completion }) =>
+  // 기준 시각: 마지막 완료 시각과 (있으면) 표지 시각의 최댓값 — 새 비-기계적 반려는 이보다 나중이어야 한다.
+  const referenceTimes = [...completionTimes, ...markerTimes];
+  if (referenceTimes.length === 0) return false;
+  const referenceAt = Math.max(...referenceTimes);
+  const completedVerdictIds = new Set(activeCompletions.flatMap(({ completion }) =>
     completion.verdicts.map((verdict) => verdict.eventId)));
 
   let nonMechanicalCount = 0;
@@ -101,7 +124,7 @@ export async function isSettledRemediationSupersededByNonMechanicalRejection(
     )).orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id)).limit(1);
     if (!latest || latest.workflowStepRunId !== qaRun.id || latest.verdict !== "request_changes"
       || completedVerdictIds.has(latest.id) || !lacksMechanicalRemediations(latest.payload)) return false;
-    if (!(latest.createdAt.getTime() > latestCompletionAt)) return false;
+    if (!(latest.createdAt.getTime() > referenceAt)) return false;
     if (!await heartbeatRunScopedToIssue(db, latest.heartbeatRunId, { companyId: input.companyId, issueId })) return false;
     nonMechanicalCount += 1;
   }
