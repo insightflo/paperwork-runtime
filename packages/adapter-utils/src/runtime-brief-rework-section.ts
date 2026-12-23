@@ -93,7 +93,8 @@ export function buildWorkflowReworkContractBriefLines(value: unknown): readonly 
 // [QA rework context reduction] rework 계약이 있으면 brief 선두에 올라가는 compact 최우선 블록.
 //   긴 runtime/issue 컨텍스트보다 먼저 보이게 해서 producer가 rework를 무시하고 complete 하는 사고(GAZ-265 케이스) 방지.
 //   구조 findings 가 있으면 모든 반려 QA 의 findings 전문 + 필수 수정 + dependency ref + closeout 금지를 담고,
-//   findings 가 없으면 기존 최신 QA 실패 1줄 형태를 그대로 유지한다(중복 원문/코멘트는 배제).
+//   findings 이 없어도 반려 QA 가 둘 이상이면 1줄-per-QA 로 전원 노출한다(Rework 1). 정확히 1개 QA &
+//   findings 없음일 때만 기존 최신 QA 실패 1줄 형태를 그대로 유지한다(중복 원문/코멘트는 배제).
 export function buildWorkflowReworkTaskHeader(value: unknown): readonly string[] {
   const contract = asRecord(value);
   if (contract?.kind !== REWORK_CONTRACT_KIND) return [];
@@ -112,17 +113,20 @@ export function buildWorkflowReworkTaskHeader(value: unknown): readonly string[]
     ? contract.producerWorkProducts.map(asRecord).filter((entry): entry is Record<string, unknown> => entry !== null)
     : [];
 
-  // [rework findings delivery] 구조 findings 가 하나라도 있으면 최우선 블록에 모든 반려 QA 의 findings
-  //   전문(무절단)을 계층별로 분리해 출력한다(latest-QA 단일 노출/4개 제한 제거). findings 가 없으면
-  //   기존 출력을 바이트 단위로 보존한다(단일 QA 'Latest QA failure' 라인 포함).
+  // [rework findings delivery / Rework 1(Gate 3)] 최우선 블록은 모든 반려 QA 를 나열한다:
+  //   구조 findings 가 하나라도 있으면 findings 전문(무절단)을 계층별로 분리해 출력하고(latest-QA
+  //   단일 노출/4개 제한 제거), findings 이 없어도 QA 가 둘 이상이면 아래 1줄-per-QA 경로로 전원을
+  //   노출한다 — 마지막 QA 만 보이던 구멍(mechanical feedback/레거시 계약 포함).
+  //   정확히 1개 QA & findings 없음일 때만 기존 'Latest QA failure' 단일 라인 출력을 바이트 단위로
+  //   보존한다(회귀 계약 — rework-findings-delivery test 4).
   const findingsByQa = qaFeedbacks.map((feedback) => ({
     qaStepId: asString(feedback.qaStepId),
     qaIssueId: asString(feedback.qaIssueId),
     feedback: asString(feedback.feedback),
     findings: readBriefFindings(feedback.findings),
   }));
-  if (!findingsByQa.some((entry) => entry.findings.length > 0)) {
-    const latestQa = qaFeedbacks[qaFeedbacks.length - 1];
+  if (qaFeedbacks.length === 1 && !findingsByQa.some((entry) => entry.findings.length > 0)) {
+    const latestQa = qaFeedbacks[0]!;
     const latestQaStepId = asString(latestQa.qaStepId) ?? "qa";
     const latestQaIssueId = asString(latestQa.qaIssueId);
     const latestFeedback = asString(latestQa.feedback) ?? "No QA feedback text was recorded.";

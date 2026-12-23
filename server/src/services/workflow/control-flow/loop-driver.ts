@@ -352,7 +352,7 @@ export async function applyBackEdgeReworkPass(
     //   (a) 유효 계층 전부 source_data(선언 원천 전부 또는 재발 승격) → 생산자 리셋 스킵/한도 미소모 +
     //       즉시 오너 카드 에스컬레이션.
     //   (b) 유효 계층 혼재 → 기존 재작업 경로(리셋)를 그대로 밟되 오너 카드를 병행 생성하고, 유효
-    //       source_data 항목(선언+재발 승격)은 재작업 계약 feedback 에 '생산자 범위 밖' 태그로 병기한다.
+    //       source_data 항목(선언+재발 승격)은 구조 findings 로 실려 코멘트/브리프 의 '생산자 범위 밖' 섹션에서 렌더된다.
     //   (c) artifact-only 또는 findings 미제출(구버전 판정) → 카드 없이 기존 경로 유지.
     //   [qa layer feedback loop] 재발 감지는 fresh 반려(filterFreshRejectedQas 통과)에만 적용하고,
     //   세대 경계 가드(직전 판정이 이번 생산자 세대 완료 이전 관측)는 ledger 헬퍼가 담당한다(§4.4).
