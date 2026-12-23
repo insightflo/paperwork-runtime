@@ -207,6 +207,22 @@ export function createUsageLimitGate() {
       return "admitted";
     },
 
+    /**
+     * [rework r4] claimProviderProbe 와 같은 답을 주는 읽기 전용 조회 — 리스를 만들거나 늘이거나
+     *   지우지 않는다. inspect 경로(stale-queue sweep)가 클레임 중인 run 의 라이브 리스를 실수로
+     *   지우는 것을 막는다(같은 run 이면 "admitted", 다른 run 이면 "wait").
+     */
+    peekProviderProbe(key: UsageLimitKey, runId: string, opts?: { nowMs?: number }): ProviderProbeClaim {
+      const nowMs = opts?.nowMs ?? Date.now();
+      const keyString = usageLimitKeyToString(key);
+      const lease = probeLeases.get(keyString);
+      if (lease && lease.leaseUntilMs > nowMs) return lease.runId === runId ? "admitted" : "wait";
+      const entry = entries.get(keyString);
+      if (entry && entry.kind === PROVIDER_UNAVAILABLE_KIND && entry.holdUntilMs > nowMs) return "blocked";
+      if ((!entry || entry.kind !== PROVIDER_UNAVAILABLE_KIND) && !unavailableTombstones.has(keyString)) return "open";
+      return "admitted";
+    },
+
     /** [provider-unavailable] 이 run 이 잡은 프로브 리스를 모두 놓아준다(클레임 거부/비-성공 종결 시). */
     releaseProviderProbeForRun(runId: string): void {
       for (const [keyString, lease] of probeLeases) {

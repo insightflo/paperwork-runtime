@@ -110,9 +110,17 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
       return { kind: "not_claimed" as const };
     }
     const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
-    const result = await claimQueuedRunWithRecoveryGuard({
-      db, sharedAdmission, cancelRun, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
-    }, claimRun);
+    let result;
+    try {
+      result = await claimQueuedRunWithRecoveryGuard({
+        db, sharedAdmission, cancelRun, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
+      }, claimRun);
+    } catch (error) {
+      // [PROVIDER-OUTAGE-FAILOVER rework r4 row 7] 프로브를 든 클레임이 가드에서 예외로 끝나면 리스를
+      //   반납한 뒤 같은 에러를 그대로 되던진다 — 실행되지 않은 run 이 리스를 15분 붙잡으면 안 된다.
+      releaseBlockedPrimaryProbe();
+      throw error;
+    }
     // [PROVIDER-OUTAGE-FAILOVER rework r3] "claimed" 가 아니면 프로브 리스를 항상 반납한다: run 이
     //   시작되지 않고 queued 로 남는 c5_held/root_deferred 도 executeRun 경로를 타지 않으므로
     //   heartbeat.ts 의 반납은 절대 일어나지 않고 리스가 15분 붙잡힌다(검증자 D1 잔건).
@@ -148,23 +156,41 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
           .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
           .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id))
         : null;
-      const claimedRuns = await claimAvailableHeartbeatRuns({
-        c5QueueOptIn,
-        select: (slots, attempted) => queuedSnapshot
-          ? Promise.resolve(queuedSnapshot.filter(run => !attempted.includes(run.id)).slice(0, slots))
-          : db.select().from(heartbeatRuns)
-            .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued"),
-              attempted.length ? not(inArray(heartbeatRuns.id, attempted)) : undefined))
-            .orderBy(asc(heartbeatRuns.createdAt)).limit(slots),
-        claim: run => claimQueuedRun(run, c5Notifications ?? undefined),
-        promote: slots => promoteQueuedWakeupRequestsForAgent(followupQueueDeps, agent, slots),
-        publish: publishQueuedRun,
-      }, availableSlots);
+      // [PROVIDER-OUTAGE-FAILOVER rework r4 row 13] 클레임 루프가 도중에 예외로 끝나면 이미 claimed 된
+      //   run 은 실행되지 못하고 리스만 붙잡는다 — claimed id 를 모았다가 반납 후 같은 에러를 재던진다.
+      const claimedProbeRunIds = new Set<string>();
+      let claimedRuns: Awaited<ReturnType<typeof claimAvailableHeartbeatRuns>>;
+      try {
+        claimedRuns = await claimAvailableHeartbeatRuns({
+          c5QueueOptIn,
+          select: (slots, attempted) => queuedSnapshot
+            ? Promise.resolve(queuedSnapshot.filter(run => !attempted.includes(run.id)).slice(0, slots))
+            : db.select().from(heartbeatRuns)
+              .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued"),
+                attempted.length ? not(inArray(heartbeatRuns.id, attempted)) : undefined))
+              .orderBy(asc(heartbeatRuns.createdAt)).limit(slots),
+          claim: run => claimQueuedRun(run, c5Notifications ?? undefined).then((result) => {
+            if (result.kind === "claimed") claimedProbeRunIds.add(result.run.id);
+            return result;
+          }),
+          promote: slots => promoteQueuedWakeupRequestsForAgent(followupQueueDeps, agent, slots),
+          publish: publishQueuedRun,
+        }, availableSlots);
+      } catch (error) {
+        for (const claimedRunId of claimedProbeRunIds) globalUsageLimitGate.releaseProviderProbeForRun(claimedRunId);
+        throw error;
+      }
 
       for (const claimedRun of claimedRuns) {
         const execution = executeRun(claimedRun.id).catch((err) => {
           logger.error({ err, runId: claimedRun.id }, "queued heartbeat execution failed");
-        }).finally(() => globalProviderPacingTracker.release(claimedRun.id));
+        }).finally(() => {
+          globalProviderPacingTracker.release(claimedRun.id);
+          // [PROVIDER-OUTAGE-FAILOVER rework r4 row 12] executeRun 이 클레임 직후 조기 return 하면
+          //   heartbeat.ts 의 실행 finally 는 도달하지 않는다 — 실행 종료 시 이 run 의 프로브 리스를
+          //   함께 놓아준다(리스가 없으면 no-op, 다른 run 이 잡은 리스는 runId 범위라 건드리지 않는다).
+          globalUsageLimitGate.releaseProviderProbeForRun(claimedRun.id);
+        });
         // [C5 queue drain guard] 성공한 정착 run 만 같은 agent 의 queued wake/run 을 한 번 더 승격한다.
         //   실행 중에 만들어진 정착 wake(QA refire 등)는 그 run 이 유일한 슬롯을 점유한 탓에
         //   after-commit drain 시점에 승격되지 못하고 회수 lane(기본 5분)까지 기다려야 한다.

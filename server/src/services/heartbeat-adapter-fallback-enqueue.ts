@@ -29,28 +29,92 @@ import {
   resolveAdapterFallbackAttempt,
 } from "./heartbeat-run-context.js";
 import { EXECUTION_TARGET_CONTEXT_KEY } from "./heartbeat-fallback-eligibility.js";
+import {
+  type AdapterFallbackEntry,
+  resolveAdapterFallbackConfig,
+  resolveAdapterFallbackThinking,
+  selectNextAdapterFallbackEntry,
+} from "./heartbeat-adapter-fallback.js";
+import { HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE, shouldBlockDevinLocalFallbackCandidate } from "./heartbeat-adapter-routing.js";
+import { SUBSTITUTION_OVERLAY_KEYS } from "./heartbeat-blocked-primary.js";
+import { buildProviderUnavailableTargetKey } from "./provider-unavailable.js";
+import { globalUsageLimitGate } from "./usage-limit-gate.js";
 
 import type { HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
 type AgentRow = typeof agents.$inferSelect;
 
+type AdapterFallbackEnqueueInput = {
+  // 폴백 실행 명령. 빈 값/생략 시 컨텍스트에 아예 넣지 않는다(동일 어댑터 provider/model 폴백 지원).
+  fallbackCommand?: string;
+  fallbackProvider?: string;
+  fallbackModel?: string;
+  fallbackThinking?: string;
+  // 순차 폴백 체인에서 선택된 후보의 어댑터 타입과 체인 색인(기본 어댑터와 같으면 생략 가능).
+  fallbackAdapterType?: string;
+  fallbackCandidateIndex?: number;
+  fallbackReason: string;
+};
+
+/**
+ * [PROVIDER-OUTAGE-FAILOVER rework r4 rows 10/10b] 후보를 명시하지 않는 호출부(orphan reaper/shutdown
+ * interrupt/heartbeat adapter_failed 경로 — order 체인 config 에서 command 만 넘기고 provider/model
+ * 은 비어 있음)는 부모가 쓴 시도 횟수에 이어 selectNextAdapterFallbackEntry 로 다음 healthy 후보를
+ * 받는다(heartbeat-failure-fallback.ts 와 같은 블록/devin 규칙). 남은 후보가 모두 차단이면
+ * order[min(시도, len-1)] 을 target 해 클레임 시 대기시키고 1차로 조용히 돌아가지 않는다.
+ * 후보를 명시한 호출부(실패 경로/stale timeout/devin routing recovery)와 automatic off·legacy
+ * command-only config 은 오늘 동작 그대로다. [r4 round-3] 선택 후보가 command 로 해석되지 않으면
+ * 호출부의 fallbackCommand 도 버린다(다른 어댑터의 바이너리 유지 금지).
+ */
+function resolveEnqueueFallbackInput(
+  run: HeartbeatRunRow,
+  agent: AgentRow,
+  contextSnapshot: Record<string, unknown>,
+  fallbackAttempt: number,
+  input: AdapterFallbackEnqueueInput,
+): AdapterFallbackEnqueueInput {
+  const fb = resolveAdapterFallbackConfig(agent.adapterConfig);
+  const namesNoCandidate = input.fallbackCandidateIndex === undefined && input.fallbackAdapterType === undefined
+    && input.fallbackProvider === undefined && input.fallbackModel === undefined;
+  if (!fb || fb.order.length === 0 || !fb.automatic || !namesNoCandidate) return input;
+  const agentConfig = parseObject(agent.adapterConfig);
+  const currentAttempt = resolveAdapterFallbackAttempt(contextSnapshot);
+  const selected = selectNextAdapterFallbackEntry({
+    fallback: fb, currentAttempt, defaultAdapterType: agent.adapterType,
+    defaultCommand: readNonEmptyString(agentConfig.command) ?? undefined,
+    isCandidateBlocked: (candidate) =>
+      globalUsageLimitGate.isBlocked(buildProviderUnavailableTargetKey({
+        adapterType: candidate.adapterType,
+        entry: { provider: candidate.provider, model: candidate.model },
+        config: agentConfig,
+      })).blocked
+      || (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE && shouldBlockDevinLocalFallbackCandidate(run.contextSnapshot)),
+  });
+  const fallbackIndex = Math.min(currentAttempt, fb.order.length - 1);
+  const fallbackEntry = fb.order[fallbackIndex];
+  const fallbackAdapterType = fallbackEntry.adapterType ?? agent.adapterType;
+  const isCrossAdapter = fallbackAdapterType !== agent.adapterType;
+  const fallbackCommand = fallbackEntry.command ?? (isCrossAdapter ? (fb.command || undefined) : (fb.command || (readNonEmptyString(agentConfig.command) ?? undefined)));
+  const target: { entry: AdapterFallbackEntry; candidateIndex: number; resolvedCommand?: string; resolvedAdapterType: string } =
+    selected ?? { entry: fallbackEntry, candidateIndex: fallbackIndex, resolvedAdapterType: fallbackAdapterType, ...(fallbackCommand ? { resolvedCommand: fallbackCommand } : {}) };
+  return {
+    ...input,
+    fallbackCommand: target.resolvedCommand,
+    fallbackProvider: target.entry.provider,
+    fallbackModel: target.entry.model,
+    fallbackThinking: target.entry.thinking ?? resolveAdapterFallbackThinking(fb, fallbackAttempt),
+    fallbackAdapterType: target.resolvedAdapterType !== agent.adapterType ? target.resolvedAdapterType : undefined,
+    fallbackCandidateIndex: target.candidateIndex,
+  };
+}
+
 export async function enqueueAdapterFallbackRun(
   deps: HeartbeatRetryEnqueueDeps,
   run: HeartbeatRunRow,
   agent: AgentRow,
   now: Date,
-  input: {
-    // 폴백 실행 명령. 빈 값/생략 시 컨텍스트에 아예 넣지 않는다(동일 어댑터 provider/model 폴백 지원).
-    fallbackCommand?: string;
-    fallbackProvider?: string;
-    fallbackModel?: string;
-    fallbackThinking?: string;
-    // 순차 폴백 체인에서 선택된 후보의 어댑터 타입과 체인 색인(기본 어댑터와 같으면 생략 가능).
-    fallbackAdapterType?: string;
-    fallbackCandidateIndex?: number;
-    fallbackReason: string;
-  },
+  input: AdapterFallbackEnqueueInput,
 ) {
   const contextSnapshot = parseObject(run.contextSnapshot);
   const issueId = run.issueId ?? readNonEmptyString(contextSnapshot.issueId);
@@ -58,8 +122,16 @@ export async function enqueueAdapterFallbackRun(
     await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
 
   const fallbackAttempt = resolveAdapterFallbackAttempt(contextSnapshot) + 1;
+  const resolvedInput = resolveEnqueueFallbackInput(run, agent, contextSnapshot, fallbackAttempt, input);
   const inheritedContextSnapshot = stripTurnBudgetContinuationContext(contextSnapshot);
   delete inheritedContextSnapshot[EXECUTION_TARGET_CONTEXT_KEY];
+  // [PROVIDER-OUTAGE-FAILOVER rework r4 row 10] 부모(대체 실행 중이던 run)의 substitution 스탬프와
+  //   폴백 오버레이 필드를 모두 벗겨낸다 — 후계는 선택된 후보 위의 진짜 adapter_fallback 런이 되고
+  //   (자기 target 에서 판정, 1차로 재회전하지 않는다) 시도 횟수만 maxAttempts 한 이어받는다.
+  for (const key of SUBSTITUTION_OVERLAY_KEYS) delete inheritedContextSnapshot[key];
+  // [rework r4 row 14] providerBackoff 계약의 parentRunId 는 조부모 id 라 후계의 retryOfRunId 와
+  //   영원히 불일치해 claim gate 가 "invalid" 로 막힌다 — 후계 컨텍스트에서 제거한다.
+  delete inheritedContextSnapshot.providerBackoff;
   const fallbackContextSnapshot = {
     ...inheritedContextSnapshot,
     ...(issueId ? { issueId } : {}),
@@ -68,14 +140,14 @@ export async function enqueueAdapterFallbackRun(
     ...(fallbackStepId ? { workflowStepId: fallbackStepId, stepId: fallbackStepId } : {}),
     retryOfRunId: run.id,
     fallbackOfRunId: run.id,
-    fallbackReason: input.fallbackReason,
+    fallbackReason: resolvedInput.fallbackReason,
     fallbackAttempt,
-    ...(input.fallbackCommand ? { fallbackCommand: input.fallbackCommand } : {}),
-    ...(input.fallbackProvider ? { fallbackProvider: input.fallbackProvider } : {}),
-    ...(input.fallbackModel ? { fallbackModel: input.fallbackModel } : {}),
-    ...(input.fallbackThinking ? { fallbackThinking: input.fallbackThinking } : {}),
-    ...(input.fallbackAdapterType ? { fallbackAdapterType: input.fallbackAdapterType } : {}),
-    ...(typeof input.fallbackCandidateIndex === "number" ? { fallbackCandidateIndex: input.fallbackCandidateIndex } : {}),
+    ...(resolvedInput.fallbackCommand ? { fallbackCommand: resolvedInput.fallbackCommand } : {}),
+    ...(resolvedInput.fallbackProvider ? { fallbackProvider: resolvedInput.fallbackProvider } : {}),
+    ...(resolvedInput.fallbackModel ? { fallbackModel: resolvedInput.fallbackModel } : {}),
+    ...(resolvedInput.fallbackThinking ? { fallbackThinking: resolvedInput.fallbackThinking } : {}),
+    ...(resolvedInput.fallbackAdapterType ? { fallbackAdapterType: resolvedInput.fallbackAdapterType } : {}),
+    ...(typeof resolvedInput.fallbackCandidateIndex === "number" ? { fallbackCandidateIndex: resolvedInput.fallbackCandidateIndex } : {}),
     wakeReason: "adapter_fallback",
   };
   const taskKey = deriveTaskKey(fallbackContextSnapshot, null);
@@ -180,10 +252,10 @@ export async function enqueueAdapterFallbackRun(
     message: "Queued adapter fallback after primary adapter retry was exhausted",
     payload: {
       fallbackOfRunId: run.id,
-      fallbackReason: input.fallbackReason,
+      fallbackReason: resolvedInput.fallbackReason,
       fallbackAttempt,
-      ...(input.fallbackAdapterType ? { fallbackAdapterType: input.fallbackAdapterType } : {}),
-      ...(typeof input.fallbackCandidateIndex === "number" ? { fallbackCandidateIndex: input.fallbackCandidateIndex } : {}),
+      ...(resolvedInput.fallbackAdapterType ? { fallbackAdapterType: resolvedInput.fallbackAdapterType } : {}),
+      ...(typeof resolvedInput.fallbackCandidateIndex === "number" ? { fallbackCandidateIndex: resolvedInput.fallbackCandidateIndex } : {}),
     },
   });
 
