@@ -431,6 +431,89 @@ describeEP("qa remediation superseded admission (stage 1a)", () => {
     if (startBoundary.kind === "performed") expect(startBoundary.value).toBe("adapter-actual-result");
   }, 120_000);
 
+  it("combined flow: supersede by resume, rerun, claim + adapter start, next sync, then a later cancel", async () => {
+    // [fk_ffb6d8bd19b3 round-4 추가 흐름] 개별 경로(rerun+sync, claim/adapter-start, cancel)가
+    //   각각 녹색인 것과 한 실행 안에서 이어지는 것은 다르다 — 사고 A 의 실제 운영 순서대로
+    //   한 흐름으로 잇는다: resume 으로 supersede → 생산자 rerun → 새 사이클 claim/adapter-start →
+    //   다음 sync → 이후 run cancel. 어느 단계도 죽은 예약 때문에 거부되지 않아야 한다.
+    const ctx = await seed();
+    // supersede: rerun 후 첫 sync 가 공유 admission 을 통과하며 표지를 남긴다.
+    await rerunCheckpointStep(db, { companyId: ctx.companyId, runId: ctx.workflowRunId,
+      stepRunId: ctx.producerStep.id, stepId: PRODUCER, steps: buildSteps(ctx.agentId), allowCompletedRerun: true });
+    const synced = await syncWorkflowRunState(db, ctx.workflowRunId, "workflow_retry");
+    expect(synced).toBeTruthy();
+    expect((await markerRows(ctx)).length).toBe(1);
+
+    // 새 사이클 queued producer heartbeat + attempt-proof wake — 실제 claim/adapter-start 경로.
+    const [freshStep] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, ctx.producerStep.id));
+    expect(freshStep?.executionGeneration).toBeGreaterThan(ctx.producerStep.executionGeneration);
+    const attempt = { executionGeneration: freshStep!.executionGeneration, retryCount: freshStep!.retryCount ?? 0,
+      iterationIndex: freshStep!.iterationIndex ?? 0 };
+    const wakeId = randomUUID();
+    const queuedRunId = randomUUID();
+    await db.insert(agentWakeupRequests).values({ id: wakeId, companyId: ctx.companyId, agentId: ctx.agentId,
+      source: "automation", triggerDetail: "workflow_step", reason: "workflow_step_runnable", status: "queued",
+      runId: queuedRunId, issueId: ctx.produceIssueId, missionId: ctx.missionId, workflowRunId: ctx.workflowRunId,
+      workflowStepRunId: ctx.producerStep.id, workflowExecutionGeneration: attempt.executionGeneration,
+      requestKind: "workflow_step_dispatch", requestedByActorType: "system",
+      ...(attempt.retryCount >= 1 ? { idempotencyKey: `workflow-step-retry:${ctx.producerStep.id}:${attempt.retryCount}` } : {}),
+      payload: { [WORKFLOW_ATTEMPT_PROOF_KEY]: { schemaVersion: 1, companyId: ctx.companyId, missionId: ctx.missionId,
+        workflowRunId: ctx.workflowRunId, stepRunId: ctx.producerStep.id, executionGeneration: attempt.executionGeneration,
+        retryCount: attempt.retryCount, iterationIndex: attempt.iterationIndex, agentId: ctx.agentId,
+        issueId: ctx.produceIssueId, wakeupRequestId: wakeId, parentHeartbeatRunId: null } } });
+    await db.insert(heartbeatRuns).values({ id: queuedRunId, companyId: ctx.companyId, agentId: ctx.agentId,
+      issueId: ctx.produceIssueId, invocationSource: "automation", status: "queued",
+      workflowStepRunId: ctx.producerStep.id, workflowExecutionGeneration: attempt.executionGeneration,
+      wakeupRequestId: wakeId, executionScopeKind: "workflow_step", executionEpoch: 0,
+      executionToken: randomUUID(), executorOwnerId: "claim-test-owner", executorOwnerLeaseEpoch: 1,
+      executorOwnerLeaseToken: randomUUID(), executorOwnerLeaseExpiresAt: new Date(Date.now() + 60_000),
+      executorOwnerAcknowledgedAt: new Date(),
+      contextSnapshot: { companyId: ctx.companyId, missionId: ctx.missionId, workflowRunId: ctx.workflowRunId,
+        issueId: ctx.produceIssueId, workflowStepRunId: ctx.producerStep.id,
+        workflowExecutionGeneration: attempt.executionGeneration } });
+
+    const queuedRun = (await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, queuedRunId)))[0]!;
+    const claimBoundary = await withQaCorrectionExecutionRoot(db, queuedRun, {
+      phase: "claim",
+      sharedAdmission: sharedAdmission(),
+      admit: async () => {},
+      work: async (t, currentRun) => {
+        const { inArray } = await import("drizzle-orm");
+        const [claimed] = await t.update(heartbeatRuns).set({ status: "running", startedAt: new Date(), updatedAt: new Date() })
+          .where(and(eq(heartbeatRuns.id, currentRun.id), inArray(heartbeatRuns.status, ["queued"])))
+          .returning();
+        if (!claimed) throw new Error("claim update lost the race");
+        await t.update(agentWakeupRequests).set({ status: "claimed", claimedAt: new Date() })
+          .where(eq(agentWakeupRequests.id, currentRun.wakeupRequestId!));
+        return claimed;
+      },
+    });
+    expect(claimBoundary.kind).toBe("performed");
+    const [runningRun] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, queuedRunId));
+    expect(runningRun?.status).toBe("running");
+
+    const startBoundary = await withQaCorrectionExecutionRoot(db, runningRun!, {
+      phase: "adapter_start",
+      sharedAdmission: sharedAdmission(),
+      admit: async () => {},
+      work: async (_t, _run, _scope, _context, invokeOnce) => {
+        const box = await invokeOnce(async () => "adapter-actual-result");
+        return await box.result;
+      },
+    });
+    expect(startBoundary.kind).toBe("performed");
+
+    // 다음 sync — claim/adapter-start 로 살아있는 새 사이클 생산자 run 이 있어도 superseded
+    //   예약은 sync 를 막지 않는다(표지가 최종 답).
+    const syncedAgain = await syncWorkflowRunState(db, ctx.workflowRunId, "workflow_retry");
+    expect(syncedAgain).toBeTruthy();
+
+    // 이후 취소도 성공 — 죽은 예약이 run cancel 을 영구 붙잡지 않는다(사고 A 해방).
+    await expect(cancelWorkflowRunWithCleanup(db, ctx.workflowRunId, ctx.companyId)).resolves.toBe(true);
+    const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, ctx.workflowRunId));
+    expect(run?.status).toBe("cancelled");
+  }, 120_000);
+
   // ── 음성: 양성 픽스처에서 정확히 한 조건만 뒤집는다 — 전부 여전히 held ──
 
   it("stays held when the version moved without a ledger row", async () => {

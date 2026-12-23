@@ -108,6 +108,17 @@ describe("QA cap direct owner decision (owner run woken on the cap issue)", () =
     const [capRow] = await db.select().from(issues).where(eq(issues.id, cap.id));
     expect(run).toMatchObject({ agentId: base.agentId, status: "running" });
     expect(capRow).toMatchObject({ status: "in_progress", checkoutRunId: run.id, assigneeAgentId: base.agentId });
+    // [race guard — fk_ffb6d8bd19b3] heartbeat.wakeup 은 claim 후 executeRun 을 detached 로
+    //   띄운다(heartbeat-queue-claim.ts). fixture 반환 시점에 그 setup 이 아직 진행 중이면,
+    //   반환 직후의 run/issue 변형(other_agent 등)이 setup 의 ensureMissionRuntimeForHeartbeat
+    //   readProducer(run.id+companyId+agentId) 를 비워 stale 로 만들고, setup 실패 정산이
+    //   queue_run_completed(adapter_failed) 전이 이벤트를 이벤트 스냅샷과 동정 사이에 쓴다.
+    //   고정 sleep 없이 이 run 이 핀으로 고정한 adapter mock(execute) 에 도달했음을 폴링한다 —
+    //   setup 전 단계가 끝나 실행이 영구 pending 프라미스로 묶였다는 증거이고, 그 뒤의 어떤
+    //   변형도 setup 을 깨뜨릴 수 없다. run id 로 스코프해 이전 fixture 의 호출과 구분한다.
+    await vi.waitFor(() => {
+      expect(execute.mock.calls.some((call) => call[0]?.runId === run.id)).toBe(true);
+    }, { timeout: 9_000, interval: 10 });
     return { ...base, workflow, mission, oversight, cap: capRow, run };
   }
 
