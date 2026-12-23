@@ -19,6 +19,8 @@ import { QaCorrectionClaimRejected, withQaCorrectionClaimRoot } from "./workflow
 import type { QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
 import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
+import { resolveBlockedPrimaryClaim } from "./heartbeat-blocked-primary.js";
+import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { promoteQueuedWakeupRequestsForAgent, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
 import { publishQueuedRun } from "./heartbeat-queue-lifecycle.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
@@ -90,12 +92,30 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
       // Keep the durable row queued for the owning root drain or scheduler after commit.
       return { kind: "root_deferred" as const };
     }
-    const pacingTarget = resolveProviderPacingTarget(run, await getAgent(run.agentId));
-    if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) return { kind: "not_claimed" as const };
+    // [PROVIDER-OUTAGE-FAILOVER S2a] 1차 target 이 blocked 되어 있으면 대체/대기 결정을 pacing 보다
+    //   먼저 내린다 — 대체된 실행 target(스탬프된 context)의 circuit/cooldown 이 평가되게 하고,
+    //   대기 사유면 클레임하지 않는다(실패 run 도 만들지 않는다). 거부된 클레임은 프로브를 반납한다.
+    const agent = await getAgent(run.agentId);
+    const blockedPrimary = await resolveBlockedPrimaryClaim({ db, run, agent });
+    if (blockedPrimary.kind === "wait") return { kind: "not_claimed" as const };
+    const claimRun = blockedPrimary.run;
+    const releaseBlockedPrimaryProbe = () => {
+      if (blockedPrimary.kind === "proceed" && blockedPrimary.probeAcquired) {
+        globalUsageLimitGate.releaseProviderProbeForRun(run.id);
+      }
+    };
+    const pacingTarget = resolveProviderPacingTarget(claimRun, agent);
+    if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) {
+      releaseBlockedPrimaryProbe();
+      return { kind: "not_claimed" as const };
+    }
     const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
     const result = await claimQueuedRunWithRecoveryGuard({
       db, sharedAdmission, cancelRun, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
-    }, run);
+    }, claimRun);
+    if (result.kind !== "claimed" && result.kind !== "c5_held" && result.kind !== "root_deferred") {
+      releaseBlockedPrimaryProbe();
+    }
     if (result.kind === "claimed") globalProviderPacingTracker.acquire(result.run.id, pacingTarget.key, result.run.agentId);
     if (sharedAdmission && notificationSink) mergeHeartbeatRootNotifications(notificationSink, sharedAdmission.outerNotifications);
     return result;

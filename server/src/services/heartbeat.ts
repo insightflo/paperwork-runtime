@@ -75,7 +75,7 @@ import { loadHeartbeatAgentMemoryBrief } from "./heartbeat-agent-memory-context.
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
-import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback, isValidAdapterFallbackRetryRun, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
+import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback, isValidAdapterFallbackRetryRun, readProviderBlockSubstitutionRunId, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
 import { applyRecoveryTurnModelOverride, isExplicitAdapterPinActive, isRecoveryTurnEligible } from "./heartbeat-recovery-model-override.js";
 import {
   HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE,
@@ -1199,6 +1199,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       context,
       defaultAdapterType: agent.adapterType,
     });
+    // [PROVIDER-OUTAGE-FAILOVER S2a] blocked-primary 대체로 어댑터가 바뀐 run 은 1차의
+    //   agentRuntimeState 세션을 받거나 덮어쓰지 않는다(미션 권한/updateRuntimeState 가 동일 규칙을 따른다).
+    const crossAdapterSubstitution = readProviderBlockSubstitutionRunId({ run, context }) !== null
+      && fallbackBaseAdapterType !== agent.adapterType;
     const adapterRoutingInput = {
       configuredAdapterType: fallbackBaseAdapterType,
       adapterConfig: mergedConfig,
@@ -1232,7 +1236,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           adapterType: effectiveExecutionAdapterType,
           taskSessionDisplayId: taskSessionForRun?.sessionDisplayId ?? null,
           taskSessionLegacySessionId: readNonEmptyString(previousSessionParams?.sessionId),
-          runtimeSessionId: adapterRouting.routed ? null : runtime.sessionId,
+          runtimeSessionId: adapterRouting.routed || crossAdapterSubstitution ? null : runtime.sessionId,
           resetTaskSession,
         })
       : null;
@@ -1852,7 +1856,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     }
     const runtimeSessionFallback = resetTaskSession
       ? null
-      : missionSessionId ?? (taskKey || adapterRouting.routed ? null : runtime.sessionId);
+      : missionSessionId ?? (taskKey || adapterRouting.routed || crossAdapterSubstitution ? null : runtime.sessionId);
     let previousSessionDisplayId = truncateDisplayId(
       missionSessionId ??
         taskSessionForRun?.sessionDisplayId ??
@@ -2836,7 +2840,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
       const completedRun = { ...run, status } as typeof heartbeatRuns.$inferSelect;
       await updateRuntimeState(agent, completedRun, adapterResult, {
-          legacySessionId: adapterRouting.routed ? runtime.sessionId : nextSessionState.legacySessionId,
+          legacySessionId: adapterRouting.routed || crossAdapterSubstitution ? runtime.sessionId : nextSessionState.legacySessionId,
         }, normalizedUsage);
       if (effectiveTaskKey) {
         if (adapterResult.clearSession || (!nextSessionState.params && !nextSessionState.displayId)) {
@@ -3378,7 +3382,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             timedOut: false,
             errorMessage: message,
           }, {
-            legacySessionId: adapterRouting.routed ? runtime.sessionId : runtimeForAdapter.sessionId,
+            legacySessionId: adapterRouting.routed || crossAdapterSubstitution ? runtime.sessionId : runtimeForAdapter.sessionId,
           });
 
           if (effectiveTaskKey && (previousSessionParams || previousSessionDisplayId || taskSession)) {

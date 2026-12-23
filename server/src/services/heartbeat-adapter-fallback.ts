@@ -7,7 +7,7 @@ import { TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY } from "./heartbeat-retry-contex
 
 const DEFAULT_ADAPTER_FALLBACK_MAX_ATTEMPTS = 1;
 const MAX_ADAPTER_FALLBACK_ORDER = 8;
-// order 체인 폴백에만 기본으로 걸리는 트리거(명시 triggers 가 없을 때). legacy 단일 command 폴백은 기존처럼 process_lost 만 본다.
+// order 체인 폴백에만 기본으로 걸리는 트리거(명시 triggers 없을 때). legacy 단일 command 폴백은 기존처럼 process_lost 만 본다.
 const DEFAULT_ORDER_FALLBACK_TRIGGERS = ["process_lost", "provider_quota_exhausted", "provider_overloaded", "rate_limit", "adapter_failed"];
 
 export type AdapterFallbackEntry = {
@@ -37,18 +37,13 @@ export type AdapterFallbackConfig = {
   returnToPrimaryOnReset: boolean;
 };
 
-/**
- * resolveAdapterFallbackConfig 반환 타입. 기존 호출부(heartbeat.ts, heartbeat-orphan-reaper.ts)가
- * command 를 string 으로 기대하므로(로그: enqueueAdapterFallbackRun fallbackCommand: string 필수) 해석 결과에 항상 존재를 보장한다.
- */
+/** resolveAdapterFallbackConfig 반환 타입. 기존 호출부가 command 를 string 으로 기대하므로 해석 결과에 항상 존재를 보장한다. */
 export type ResolvedAdapterFallbackConfig = AdapterFallbackConfig & { command: string };
 
 /**
- * [thinking ladder] 폴백 시도(1-based)에 적용할 thinking 값.
- *   - 사다리가 없으면 단일 thinking 값을 매 시도에 적용.
- *   - 사다리가 있으면 ladder[min(attempt-1, len-1)] — 시도가 사다리보다 길면 마지막 값 유지.
- * 어댑터별 정식 순서표가 없어(pi 문서 off~xhigh vs UI minimal~max 불일치) 값 자동 추론/승격은 금지이며,
- * 반드시 agent config(fallback.thinking / fallback.thinkingLadder)에 명시된 값만 사용한다.
+ * [thinking ladder] 폴백 시도(1-based)에 적용할 thinking 값. 사다리 없으면 단일 thinking, 있으면
+ * ladder[min(attempt-1, len-1)](사다리보다 길면 마지막 값 유지). 어댑터별 정식 순서표가 없어(pi 문서
+ * off~xhigh vs UI minimal~max 불일치) 값 자동 추론/승격은 금지이며 agent config 의 명시값만 쓴다.
  */
 export function resolveAdapterFallbackThinking(
   config: Pick<AdapterFallbackConfig, "thinking" | "thinkingLadder">,
@@ -71,10 +66,9 @@ function parseAdapterFallbackOrder(raw: unknown): AdapterFallbackEntry[] {
     const provider = readNonEmptyString(entry.provider) ?? undefined;
     const model = readNonEmptyString(entry.model) ?? undefined;
     const thinking = readNonEmptyString(entry.thinking) ?? undefined;
-    // 유효 항목은 model/provider/adapterType/command 중 하나 이상. thinking 만 있는 항목은 폐기한다.
+    // 유효 항목은 model/provider/adapterType/command 중 하나 이상(불필요 시 thinking 은 폐기)하고, 동일 경로 중복은 첫 항목만 유지한다.
     if (!adapterType && !command && !provider && !model) continue;
     const identity = JSON.stringify([adapterType ?? null, command ?? null, provider ?? null, model ?? null]);
-    // 동일 경로(adapterType+command+provider+model) 중복 항목은 첫 번째만 유지한다.
     if (seen.has(identity)) continue;
     seen.add(identity);
     entries.push({
@@ -115,8 +109,7 @@ export function resolveAdapterFallbackConfig(adapterConfigRaw: unknown): Resolve
       : Math.max(1, Math.floor(asNumber(explicitMaxAttempts, DEFAULT_ADAPTER_FALLBACK_MAX_ATTEMPTS)));
 
   return {
-    // [하위 호환] 기존 호출부는 command 를 string 으로 기대한다. 레거시 경로가 없으면 order[0].command,
-    // 그것도 없으면 "" (빈 문자열은 모든 소비자에서 "없음"으로 취급된다).
+    // [하위 호환] 기존 호출부는 command 를 string 으로 기대한다: legacy ?? order[0].command ?? ""(빈 문자열은 없음 취급).
     command: legacyCommand ?? (order.length > 0 ? order[0].command : undefined) ?? "",
     provider,
     model,
@@ -133,17 +126,30 @@ export function resolveAdapterFallbackConfig(adapterConfigRaw: unknown): Resolve
 /** [turn-budget fallback continuation] enqueue 가 찍는 계보 스탬프 키. 부모가 유효한 폴백 런일 때만 값이 부모 run id 가 된다(else null). */
 export const TURN_BUDGET_CONTINUATION_FALLBACK_RUN_ID_KEY = "turnBudgetContinuationFallbackRunId" as const;
 
+/** [PROVIDER-OUTAGE-FAILOVER S2a] 클레임 시점 1차 대체 스탬프 키 — 값은 이 run 자신의 id. */
+export const PROVIDER_BLOCK_SUBSTITUTION_CONTEXT_KEY = "providerBlockSubstitution" as const;
+
+/** 이 run 이 자신에게 찍힌 substitution 스탬프(= blocked-primary 대체 실행 중)를 가지고 있으면 run id, 아니면 null. */
+export function readProviderBlockSubstitutionRunId(input: {
+  run: Pick<typeof heartbeatRuns.$inferSelect, "id">;
+  context: Record<string, unknown>;
+}): string | null {
+  const stamp = readNonEmptyString(input.context[PROVIDER_BLOCK_SUBSTITUTION_CONTEXT_KEY]);
+  return stamp !== null && stamp === input.run.id ? stamp : null;
+}
+
 /**
  * 유효한 adapter_fallback 재시도 런인지 판정한다.
+ *   - substitution 형식: providerBlockSubstitution === 이 run 자신의 id (retryOfRunId/wakeReason 은 위조하지 않는다).
  *   - 기존 형식: retryOfRunId + wakeReason=adapter_fallback + fallbackOfRunId 일치.
- *   - continuation 형식: turnBudgetContinuationOfRunId === retryOfRunId 이고
- *     enqueue 스탬프(TURN_BUDGET_CONTINUATION_FALLBACK_RUN_ID_KEY) === retryOfRunId — 부모가 유효한 폴백이었다는 구조적 증거.
+ *   - continuation 형식: turnBudgetContinuationOfRunId === retryOfRunId 이고 enqueue 스탬프 === retryOfRunId.
  *     남아 있는 fallbackOfRunId 등 stale 필드만으로는 폴백 상속을 활성화하지 않는다.
  */
 export function isValidAdapterFallbackRetryRun(input: {
-  run: Pick<typeof heartbeatRuns.$inferSelect, "retryOfRunId">;
+  run: Pick<typeof heartbeatRuns.$inferSelect, "retryOfRunId" | "id">;
   context: Record<string, unknown>;
 }) {
+  if (readProviderBlockSubstitutionRunId(input) !== null) return true;
   const retryOfRunId = readNonEmptyString(input.run.retryOfRunId);
   if (!retryOfRunId) return false;
   if (readNonEmptyString(input.context.wakeReason) === "adapter_fallback") {
@@ -181,11 +187,10 @@ export function applyAdapterFallbackRuntimeConfig(input: {
   const command = readNonEmptyString(input.context.fallbackCommand);
   const provider = readNonEmptyString(input.context.fallbackProvider);
   const model = readNonEmptyString(input.context.fallbackModel);
-  // [thinking ladder] thinking만 덮어쓴다. command 는 폴백 컨텍스트에 있을 때만 덮어써서,
-  //   command 없는 동일 어댑터 provider/model 폴백도 기본 command 를 유지하게 한다.
+  // [thinking ladder] thinking만 덮어쓰고, command 는 폴백 컨텍스트에 있을 때만 덮어쓴다.
   const thinking = readNonEmptyString(input.context.fallbackThinking);
   const adapterType = readNonEmptyString(input.context.fallbackAdapterType);
-  // [크로스 어댑터] 폴백 command 없이 어댑터가 바뀌면 1차 command(다른 어댑터 바이너리)를 상속하지 않는다.
+  // [크로스 어댑터] command 없이 어댑터가 바뀌면 1차 command(다른 어댑터 바이너리)를 상속하지 않는다.
   const isCrossAdapter = Boolean(adapterType && input.defaultAdapterType && adapterType !== input.defaultAdapterType);
   const next = {
     ...input.config,
@@ -209,11 +214,7 @@ export function resolveAdapterFallbackAdapterType(input: {
   return readNonEmptyString(input.context.fallbackAdapterType) ?? input.defaultAdapterType;
 }
 
-/**
- * 순차 폴백 체인에서 다음 후보를 고른다. currentAttempt 는 지금까지 수행한 폴백 시도 수(0-based)다.
- * order 체인이 있으면 currentAttempt 색인부터 차단되지 않은 첫 후보를, 없으면 레거시 단일 폴백을 반환한다.
- * resolvedCommand 의 빈 문자열/undefined 는 "없음"으로 취급해 defaultCommand 로 내려간다.
- */
+/** 순차 폴백 체인의 다음 후보. currentAttempt 는 지금까지 수행한 폴백 시도 수(0-based)다. */
 export function selectNextAdapterFallbackEntry(input: {
   fallback: AdapterFallbackConfig;
   currentAttempt: number;
