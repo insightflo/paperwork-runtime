@@ -166,7 +166,7 @@ import {
   mergeableWakeupKeyCondition,
   queuePausedAgentWakeupRequest,
 } from "./quality/heartbeat-admission.js";
-import { agentWikiService, formatWikiLessons } from "./agent-wiki.js";
+import { agentWikiService, formatWikiLessons, type RecordFailureInput } from "./agent-wiki.js";
 import {
   formatKnowledgePatternCards,
   injectionGroupFor,
@@ -3812,6 +3812,11 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       postTransactionMissingEvidenceRedispatches,
       postTransactionWorkProductRegistrationRetries,
     } = releasePostTransactionQueues;
+    // [S4-1 wiki lesson] missing workProduct 등록 게이트가 이슈를 block 한 경우에만 이 트랜잭션 안에서
+    //   교훈 입력을 기억해, 커밋 성공(트랜잭션 resolve) 후 fire-and-forget 로 기록한다. 롤백·커밋 실패
+    //   시에는 아무것도 남지 않고, wiki 쓰기 실패는 게이트/재시도/이슈 처분에 영향을 주지 않는다.
+    //   교훈은 side record 로 실행 권위가 아니며, 이후 run 의 프롬프트 주입 경로로만 소비된다.
+    let missingRegistrationWikiLesson: RecordFailureInput | null = null;
     const transactionResult = await withTxTimeout(db, async (tx) => {
       // [recovery liveness hardening] recovery lane(skipLocked=true) 에서만 행 락 대기가 lane 을
       // 막지 않도록 bounded 한다: lock_timeout/statement_timeout + FOR UPDATE SKIP LOCKED 로
@@ -4033,14 +4038,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       const allowedArtifactRoot = missionWorkProductPaths?.missionOutputDir ?? null;
       // 이 issue의 workflow step-run metadata에서 명시 graphWorkProductRequired 플래그 조회.
       // stamp가 없으면(undefined) gate가 종래 휴리스틱으로 fallback한다.
-      const stepRunMetadata = isLinkedToRun && !!issue.missionId
+      const stepRun = isLinkedToRun && !!issue.missionId
         ? await tx
-          .select({ metadata: workflowStepRuns.metadata })
+          .select({ metadata: workflowStepRuns.metadata, stepId: workflowStepRuns.stepId })
           .from(workflowStepRuns)
           .where(eq(workflowStepRuns.issueId, issue.id))
           .limit(1)
-          .then((rows) => rows[0]?.metadata ?? null)
+          .then((rows) => rows[0] ?? null)
         : null;
+      const stepRunMetadata = stepRun?.metadata ?? null;
+      const stepRunStepId = stepRun?.stepId ?? null;
       const stepRunRequiresWorkProduct = resolveStepRunRequiresWorkProduct(stepRunMetadata);
       const shouldCheckMissingWorkProductRegistration =
         isSucceededHeartbeatRunStatus(run.status) &&
@@ -4219,6 +4226,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               requiredAction: WORK_PRODUCT_REGISTRATION_RETRY_REQUIRED_ACTION,
             });
           }
+          // [S4-1 wiki lesson] 이 block 마다 정확히 한 번, (company, agent) 교훈을 기억한다(예산 초과
+          //   차단 포함). claimed path 는 파싱하지 않는다 — 구조적 등록 증거만 게이트 권위이므로
+          //   classifyWorkProductFailure 에 빈 claimed paths 를 넘겨 missing-registration 교훈만 취한다.
+          missingRegistrationWikiLesson = {
+            companyId: issue.companyId,
+            agentId: run.agentId,
+            missionId: issue.missionId ?? null,
+            stepId: stepRunStepId,
+            ...classifyWorkProductFailure({ allowedArtifactRoot, explicitArtifactPaths: [] }).wikiLesson,
+          };
           queuePostTransactionWorkflowIssueSync(issue.id);
           return null;
         }
@@ -4977,6 +4994,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         }
       }
     });
+
+    // [S4-1 wiki lesson] 트랜잭션이 resolve(커밋 성공)된 뒤에만 기록한다 — withTxTimeout 은 재시도하지
+    //   않으므로 롤백/커밋 실패 시 이 지점에 도달하지 않고, 게이트 처분도 함께 사라진다. 이 지점은
+    //   terminalSource 반환 이전이므로 legacy·actual-drain 두 종료 경로 모두 기록한다. fire-and-forget:
+    //   wiki 쓰기 실패는 warn 로그로만 남고 run/이슈/재시도 처분을 바꾸지 않는다.
+    if (missingRegistrationWikiLesson) {
+      fireWikiRecord(wikiSvc, missingRegistrationWikiLesson, run.id);
+    }
 
     if (terminalSource) {
       return terminalContinuationEventId
