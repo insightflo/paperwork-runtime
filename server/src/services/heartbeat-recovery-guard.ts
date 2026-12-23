@@ -411,13 +411,22 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
     }
     if (tailDone) break;
     tailDone = true;
-    if (waitingBlocked < slots && promotions < slots) {
-      for (const run of await deps.promoteTail(slots - promotions)) {
-        if (stopped || claimed.length >= slots) break;
-        promotions += 1;
-        deps.publish(run);
-        await claimItem(run);
-      }
+    // [rework r1] 꼬리도 한 번에 뭉치지 않고 하나씩 승격한다: promoteTail(1) 을 부르기 직전마다
+    //   정지·빈 슬롯·blocked_primary/pacing 대기 상한(waitingBlocked < slots)·승격 상한을 다시
+    //   평가한다. 검증자 P1: 상한을 묶음 시작에 한 번만 검사하면 빈 슬롯 2개 + 블록을 기다리는
+    //   queued run 1개 + deferred owner wake 2개에서 run 3개가 블록을 기다리게 된다(상한 2 초과).
+    //   promoteTail(1) 은 성공한 승격만 반환한다 — 전달된 pause 영수증은 receipt.delivery,
+    //   승격된 deferred owner wake 는 runId 가 남아 다시 후보로 선택되지 않아 같은 항목이
+    //   반복되지 않고(진행 보장), 비어 있으면 정지한다. 항목이 반복될 수 없는 경우에도
+    //   promotions < slots 상한이 반복을 유한하게 묶는다. pause-resume 이 deferred owner wake
+    //   보다 먼저라는 순서는 promoteTail 내부(heartbeat-queue-claim.ts)가 그대로 유지한다.
+    for (;;) {
+      if (stopped || claimed.length >= slots || promotions >= slots || waitingBlocked >= slots) break;
+      const [run] = await deps.promoteTail(1);
+      if (!run) break;
+      promotions += 1;
+      deps.publish(run);
+      await claimItem(run);
     }
     if (refresh) continue; // tail 클레임 중 refresh — 다시 run 을 읽어 마저 시도한다.
     break;
