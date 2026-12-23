@@ -52,6 +52,12 @@ export interface HarnessDiagnosisReport {
 
 const SEVERITY_RANK: Record<HarnessBottleneck["severity"], number> = { high: 0, medium: 1, low: 2 };
 
+/** workflow config-hygiene codes that need their own advice; others keep the default. */
+const WORKFLOW_HYGIENE_RECOMMENDED_ACTIONS: Readonly<Record<string, string>> = {
+  workflow_missing_qa_step: "Add an agent or mechanical QA step to the workflow definition.",
+};
+const DEFAULT_WORKFLOW_HYGIENE_ACTION = "Split or parallelize the serial LLM chain in the workflow definition.";
+
 function isLockTimeout(run: Pick<HarnessTelemetryRun, "errorCode" | "error">): boolean {
   const haystack = `${run.errorCode ?? ""} ${run.error ?? ""}`.toLowerCase();
   return LOCK_TIMEOUT_MARKERS.some((marker) => haystack.includes(marker));
@@ -129,8 +135,11 @@ export function diagnoseHarnessTelemetry(input: HarnessTelemetryInput): HarnessD
   }
   for (const workflow of input.workflows) {
     for (const warning of collectWorkflowAuthoringWarnings(workflow.steps)) {
-      push("workflow_dag", "medium", `config_hygiene:${warning.code}:${workflow.id}`,
-        warning.message, "Split or parallelize the serial LLM chain in the workflow definition.");
+      // workflow_missing_qa_step stays low-severity so runtime bottlenecks keep
+      // their slots in proposals (top 3) and the diagnosis card (top 5).
+      push("workflow_dag", warning.code === "workflow_missing_qa_step" ? "low" : "medium",
+        `config_hygiene:${warning.code}:${workflow.id}`, warning.message,
+        WORKFLOW_HYGIENE_RECOMMENDED_ACTIONS[warning.code] ?? DEFAULT_WORKFLOW_HYGIENE_ACTION);
     }
   }
   bottlenecks.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);

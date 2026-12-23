@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONFIG_HYGIENE_WARNINGS_HEADER,
+  LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER,
   MAX_RECOMMENDED_SERIAL_LLM_DEPTH,
   collectAgentConfigHygieneWarnings,
   collectWorkflowAuthoringWarnings,
+  setConfigHygieneWarningsHeader,
 } from "../services/config-hygiene-warnings.js";
 
 function llmStep(id: string, dependencies: string[] = []) {
@@ -13,9 +16,16 @@ function serialChain(n: number) {
   return Array.from({ length: n }, (_, i) => llmStep(`s${i + 1}`, i > 0 ? [`s${i}`] : []));
 }
 
+/** Independent agent QA gate — fixtures that assert a clean workflow carry one. */
+function qaStep(id = "qa-gate") {
+  return { id, name: id, type: "qa", dependencies: [] };
+}
+
 describe("collectWorkflowAuthoringWarnings", () => {
   it("returns [] for chains at or below the recommended depth", () => {
-    expect(collectWorkflowAuthoringWarnings(serialChain(MAX_RECOMMENDED_SERIAL_LLM_DEPTH))).toEqual([]);
+    expect(
+      collectWorkflowAuthoringWarnings([...serialChain(MAX_RECOMMENDED_SERIAL_LLM_DEPTH), qaStep()]),
+    ).toEqual([]);
   });
 
   it("returns [] for empty or non-step input", () => {
@@ -24,7 +34,7 @@ describe("collectWorkflowAuthoringWarnings", () => {
   });
 
   it("warns when serial LLM depth exceeds the recommendation", () => {
-    const warnings = collectWorkflowAuthoringWarnings(serialChain(7));
+    const warnings = collectWorkflowAuthoringWarnings([...serialChain(7), qaStep()]);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({
       code: "workflow_serial_llm_depth_high",
@@ -42,6 +52,7 @@ describe("collectWorkflowAuthoringWarnings", () => {
       llmStep("s2", ["if1"]),
       llmStep("s3", ["s2"]),
       { id: "done", name: "done", type: "complete", dependencies: ["s3"] },
+      qaStep(),
     ];
     // LLM depth is 3 (s1 -> s2 -> s3); tool/if/complete add hops but no LLM depth.
     expect(collectWorkflowAuthoringWarnings(steps)).toEqual([]);
@@ -56,6 +67,7 @@ describe("collectWorkflowAuthoringWarnings", () => {
       llmStep("s4", ["t1"]),
       llmStep("s5", ["s4"]),
       llmStep("s6", ["s5"]),
+      qaStep(),
     ];
     // 6 LLM hops in one serial path — tool hop between them does not parallelize.
     const warnings = collectWorkflowAuthoringWarnings(steps);
@@ -68,6 +80,7 @@ describe("collectWorkflowAuthoringWarnings", () => {
       llmStep("b", ["a"]),
       { id: "c", name: "c", agentId: "agent-1", dependencies: [], conditionalDependencies: [{ stepId: "b", when: "qa_request_changes", isBackEdge: true, maxIterations: 3 }] },
       { id: "d", name: "d", agentId: "agent-1", dependencies: ["c"], conditionalDependencies: [{ stepId: "d", when: "always", isBackEdge: true, maxIterations: 2 }] },
+      qaStep(),
     ];
     const warnings = collectWorkflowAuthoringWarnings(steps);
     expect(Array.isArray(warnings)).toBe(true);
@@ -82,10 +95,95 @@ describe("collectWorkflowAuthoringWarnings", () => {
       { id: "s4", name: "s4", agentId: "a", dependsOn: ["s3"] },
       { id: "s5", name: "s5", agentId: "a", dependsOn: ["s4"] },
       { id: "s6", name: "s6", agentId: "a", dependsOn: ["s5"] },
+      qaStep(),
     ];
     expect(collectWorkflowAuthoringWarnings(steps).map((w) => w.code)).toEqual([
       "workflow_serial_llm_depth_high",
     ]);
+  });
+});
+
+describe("workflow_missing_qa_step warning", () => {
+  const producer = (id = "produce") => ({ id, name: id, agentId: "agent-1", dependencies: [] });
+
+  it("warns when a definition has work steps but no QA step", () => {
+    const warnings = collectWorkflowAuthoringWarnings([producer()]);
+    expect(warnings.map((w) => w.code)).toEqual(["workflow_missing_qa_step"]);
+    expect(warnings[0]).toMatchObject({ code: "workflow_missing_qa_step", severity: "warn" });
+    expect(warnings[0]!.message).toMatch(/^[\x20-\x7e]+$/);
+    expect(warnings[0]!.message).toContain("no QA step");
+    expect(warnings[0]!.message).toContain("add");
+  });
+
+  it("does not warn when an agent QA step is present in each accepted form", () => {
+    const qaForms = [
+      { id: "qa", name: "qa", type: "qa", dependencies: [] },
+      { id: "qa", name: "qa", type: "validation", dependencies: [] },
+      { id: "qa", name: "qa", type: "validator", dependencies: [] },
+      { id: "qa", name: "qa", qaType: "delivery", dependencies: [] },
+      { id: "qa", name: "qa", qaType: "plan", dependencies: [] },
+      { id: "qa", name: "qa", qaType: "custom-check", dependencies: [] },
+    ];
+    for (const qa of qaForms) {
+      expect(collectWorkflowAuthoringWarnings([producer(), qa])).toEqual([]);
+    }
+  });
+
+  it("does not warn when a mechanical QA tool step is present", () => {
+    expect(collectWorkflowAuthoringWarnings([
+      producer(),
+      { id: "qa", name: "qa", toolName: "qa-review", qaType: "delivery", dependencies: [] },
+    ])).toEqual([]);
+  });
+
+  it("warns when a step is merely named qa without a structural QA marker", () => {
+    const warnings = collectWorkflowAuthoringWarnings([
+      producer(),
+      { id: "review", name: "qa", title: "qa", agentId: "agent-1", dependencies: [] },
+    ]);
+    expect(warnings.map((w) => w.code)).toEqual(["workflow_missing_qa_step"]);
+  });
+
+  it("returns no warning and does not throw for empty, non-array or malformed steps", () => {
+    expect(collectWorkflowAuthoringWarnings([])).toEqual([]);
+    expect(collectWorkflowAuthoringWarnings(null as unknown as unknown[])).toEqual([]);
+    expect(collectWorkflowAuthoringWarnings({ steps: [] } as unknown as unknown[])).toEqual([]);
+    expect(
+      collectWorkflowAuthoringWarnings([{}, { id: "" }, { id: 3 }, null, "x", 5, []]),
+    ).toEqual([]);
+    // Control-only steps (if / complete / human_wait) are not work steps.
+    expect(collectWorkflowAuthoringWarnings([
+      { id: "branch", type: "if", dependencies: [] },
+      { id: "hold", type: "human_wait", dependencies: [] },
+      { id: "done", type: "complete", dependencies: [] },
+    ])).toEqual([]);
+  });
+
+  it("returns both the serial-depth and missing-QA warnings for a deep chain without QA", () => {
+    const warnings = collectWorkflowAuthoringWarnings(serialChain(7));
+    expect(warnings.map((w) => w.code).sort()).toEqual([
+      "workflow_missing_qa_step",
+      "workflow_serial_llm_depth_high",
+    ]);
+    // The existing serial-depth warning keeps its code and text, em dash included.
+    const serial = warnings.find((w) => w.code === "workflow_serial_llm_depth_high")!;
+    expect(serial.message).toContain("7");
+    expect(serial.message).toContain("\u2014");
+  });
+
+  it("escapes every non-ASCII code unit in the serialized warnings header", () => {
+    const warnings = collectWorkflowAuthoringWarnings(serialChain(7));
+    expect(warnings).toHaveLength(2);
+    const headers: Record<string, string> = {};
+    setConfigHygieneWarningsHeader(
+      { setHeader: (name: string, value: string) => { headers[name] = value; } },
+      warnings,
+    );
+    for (const name of [CONFIG_HYGIENE_WARNINGS_HEADER, LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER]) {
+      const raw = headers[name]!;
+      expect(raw).toMatch(/^[\x20-\x7e]*$/);
+      expect(JSON.parse(raw)).toEqual(warnings);
+    }
   });
 });
 
