@@ -4,16 +4,20 @@
 //   동작 무변경. heartbeatService 클로저 값은 deps 로 주입받는다. executeRun/resumeQueuedRuns/
 //   drainC5RootNotifications/followupQueueDeps/cancelRunInternal 은 heartbeatService 본문 뒤쪽에서
 //   정의되는 전방 참조라 late-bound getter/콜백으로 주입해 TDZ 나 순환 import 를 만들지 않는다.
-import { and, asc, eq, is, not, inArray } from "drizzle-orm";
+import { and, asc, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { heartbeatRuns, type Db } from "@paperwork/db";
-import type { agents, agentWakeupRequests } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperwork/db";
+import type { agents } from "@paperwork/db";
+import { parseObject } from "../adapters/utils.js";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
 import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
 import { providerBackoffClaimGate } from "./heartbeat-overload-backoff.js";
 import { createHeartbeatC5SharedAdmission, mergeHeartbeatRootNotifications } from "./heartbeat-c5-runtime-context.js";
-import { assertHeartbeatRecoveryAdmission, claimAvailableHeartbeatRuns, claimQueuedRunWithRecoveryGuard } from "./heartbeat-recovery-guard.js";
+import {
+  assertHeartbeatRecoveryAdmission, claimAvailableHeartbeatRuns, claimQueuedRunWithRecoveryGuard,
+  type MergedQueueRunCandidate,
+} from "./heartbeat-recovery-guard.js";
 import { createReplacementRootNotifications, currentReplacementRootNotifications, isQaCorrectionRootOwnerRequired, type ReplacementRootNotifications } from "./issue-assignment-wakeup.js";
 import { QaCorrectionClaimRejected, withQaCorrectionClaimRoot } from "./workflow/control-flow/qa-correction-claim-root.js";
 import type { QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
@@ -21,7 +25,11 @@ import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { resolveBlockedPrimaryClaim } from "./heartbeat-blocked-primary.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
-import { promoteQueuedWakeupRequestsForAgent, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
+import { promoteQueuedWakeupRequest, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
+import { selectPauseResumeCandidates } from "./heartbeat-pause-delivery.js";
+import { attemptPauseResumeDelivery } from "./heartbeat-pause-terminal-mission.js";
+import { wakeupPriorityClass, selectQueuedWakeupRequestIds } from "./quality/native-wake.js";
+import { readNonEmptyString } from "./heartbeat-run-context.js";
 import { publishQueuedRun } from "./heartbeat-queue-lifecycle.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
@@ -65,6 +73,67 @@ export type HeartbeatQueueClaimDeps = {
   readonly getFollowupQueueDeps: () => HeartbeatFollowupQueueDeps;
 };
 
+/** [WAKE-STARVATION-1224] 병합 큐 순서 키: linked wake 의 class/requestedAt, 없으면 run 자체
+ *   mission/workflow 필드와 createdAt. 읽기 상한이 없으므로 wake 뒤의 같은 미션 run 도 walk 에 들어간다. */
+async function selectMergedQueuedRunCandidates(db: Db, agentId: string): Promise<MergedQueueRunCandidate[]> {
+  const rows = await db
+    .select({
+      run: heartbeatRuns,
+      wakeRequestedAt: agentWakeupRequests.requestedAt,
+      wakeRequestedByActorType: agentWakeupRequests.requestedByActorType,
+      wakeTriggerDetail: agentWakeupRequests.triggerDetail,
+      wakeMissionId: agentWakeupRequests.missionId,
+      wakeWorkflowRunId: agentWakeupRequests.workflowRunId,
+      wakeWorkflowStepRunId: agentWakeupRequests.workflowStepRunId,
+    })
+    .from(heartbeatRuns)
+    .leftJoin(agentWakeupRequests, eq(agentWakeupRequests.id, heartbeatRuns.wakeupRequestId))
+    .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
+    .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id));
+  return rows.map((row) => {
+    const context = parseObject(row.run.contextSnapshot);
+    const linkedWake = row.wakeRequestedAt !== null;
+    return {
+      run: row.run,
+      id: row.run.id,
+      queueClass: linkedWake
+        ? wakeupPriorityClass({
+          requestedByActorType: row.wakeRequestedByActorType,
+          triggerDetail: row.wakeTriggerDetail,
+          missionId: row.wakeMissionId,
+          workflowRunId: row.wakeWorkflowRunId,
+          workflowStepRunId: row.wakeWorkflowStepRunId,
+        })
+        : wakeupPriorityClass({
+          missionId: readNonEmptyString(context.missionId),
+          workflowRunId: readNonEmptyString(context.workflowRunId),
+          workflowStepRunId: row.run.workflowStepRunId,
+        }),
+      queueRequestedAt: row.wakeRequestedAt ?? row.run.createdAt,
+    };
+  });
+}
+
+/** [WAKE-STARVATION-1224] 병합 walk 뒤 꼬리 승격: pause-resume 전달 후 deferred owner wake(오늘 순서).
+ *   [rework r2] readWindow 는 deferred owner wake 후보 읽기 상한으로 승격 개수(limit)와 별개다 —
+ *   증분 승격 limit=1 이 기준의 4×남은 슬롯 읽기 창을 4행으로 줄이지 않게 호출자가 전달한다. */
+async function promoteFollowupTailForAgent(deps: HeartbeatFollowupQueueDeps, agent: typeof agents.$inferSelect, limit: number, readWindow?: number) {
+  const { db } = deps;
+  if (limit <= 0 || is(db, PgTransaction)) return [];
+  const promoted: Array<typeof heartbeatRuns.$inferSelect> = [];
+  // A savepoint cannot own pause delivery.
+  for (const candidate of await selectPauseResumeCandidates(db, agent.id)) {
+    if (promoted.length >= limit) break;
+    const child = await attemptPauseResumeDelivery(db, agent.id, candidate.id);
+    // A concurrent winner may already be running: never present it as a new claim/start.
+    if (child?.status === "queued") promoted.push(child);
+  }
+  if (promoted.length < limit && deps.promoteDeferredOwner) {
+    promoted.push(...await deps.promoteDeferredOwner(agent, limit - promoted.length, readWindow));
+  }
+  return promoted;
+}
+
 export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
   const {
     db, c5OwnerRuntime, getAgent, countRunningRunsForAgent, cancelRun, setWakeupStatus, recordQueueTransitionEvent,
@@ -74,7 +143,9 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
   async function claimQueuedRun(run: typeof heartbeatRuns.$inferSelect,
     notificationSink?: ReplacementRootNotifications) {
     const backoffGate = providerBackoffClaimGate(run.contextSnapshot, new Date(), run.retryOfRunId);
-    if (backoffGate === "wait" || backoffGate === "invalid") return { kind: "not_claimed" as const };
+    // [WAKE-STARVATION-1224] 사전-클레임 대기 세 가지는 not_claimed 정지 대신 waiting 스킵 결과로
+    //   돌려준다 — 병합 큐 walk 가 같은 pass 의 뒤 항목을 계속 시도하게 한다.
+    if (backoffGate === "wait" || backoffGate === "invalid") return { kind: "waiting" as const, reason: "retry_backoff" as const };
     const ownerRuntime = c5OwnerRuntime;
     if (is(db, PgTransaction) && !ownerRuntime) {
       // Validate correction ancestry before registering; a savepoint cannot own execution.
@@ -97,7 +168,7 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     //   대기 사유면 클레임하지 않는다(실패 run 도 만들지 않는다). 거부된 클레임은 프로브를 반납한다.
     const agent = await getAgent(run.agentId);
     const blockedPrimary = await resolveBlockedPrimaryClaim({ db, run, agent });
-    if (blockedPrimary.kind === "wait") return { kind: "not_claimed" as const };
+    if (blockedPrimary.kind === "wait") return { kind: "waiting" as const, reason: "blocked_primary" as const };
     const claimRun = blockedPrimary.run;
     const releaseBlockedPrimaryProbe = () => {
       if (blockedPrimary.kind === "proceed" && blockedPrimary.probeAcquired) {
@@ -107,7 +178,7 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     const pacingTarget = resolveProviderPacingTarget(claimRun, agent);
     if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) {
       releaseBlockedPrimaryProbe();
-      return { kind: "not_claimed" as const };
+      return { kind: "waiting" as const, reason: "pacing" as const };
     }
     const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
     let result;
@@ -151,29 +222,23 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
       const availableSlots = Math.max(0, policy.maxConcurrentRuns - runningCount);
       if (availableSlots <= 0) return [];
 
-      const queuedSnapshot = c5QueueOptIn
-        ? await db.select().from(heartbeatRuns)
-          .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
-          .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id))
-        : null;
       // [PROVIDER-OUTAGE-FAILOVER rework r4 row 13] 클레임 루프가 도중에 예외로 끝나면 이미 claimed 된
       //   run 은 실행되지 못하고 리스만 붙잡는다 — claimed id 를 모았다가 반납 후 같은 에러를 재던진다.
       const claimedProbeRunIds = new Set<string>();
       let claimedRuns: Awaited<ReturnType<typeof claimAvailableHeartbeatRuns>>;
       try {
+        // [WAKE-STARVATION-1224] run·wake 를 (class, 원래 요청 시각, id) 한 줄로 병합해 걷는다.
+        //   wake 후보만 4×슬롯 읽기 상한; run 은 전부. 승격은 followup-queue 의 기존 입장 검사를 그대로 쓴다.
         claimedRuns = await claimAvailableHeartbeatRuns({
           c5QueueOptIn,
-          select: (slots, attempted) => queuedSnapshot
-            ? Promise.resolve(queuedSnapshot.filter(run => !attempted.includes(run.id)).slice(0, slots))
-            : db.select().from(heartbeatRuns)
-              .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued"),
-                attempted.length ? not(inArray(heartbeatRuns.id, attempted)) : undefined))
-              .orderBy(asc(heartbeatRuns.createdAt)).limit(slots),
+          selectRuns: () => selectMergedQueuedRunCandidates(db, agentId),
+          selectWakeCandidates: (slots) => selectQueuedWakeupRequestIds(db, agent, slots),
+          promoteWake: (wakeId) => promoteQueuedWakeupRequest(followupQueueDeps, agent, wakeId),
+          promoteTail: (limit, readWindow) => promoteFollowupTailForAgent(followupQueueDeps, agent, limit, readWindow),
           claim: run => claimQueuedRun(run, c5Notifications ?? undefined).then((result) => {
             if (result.kind === "claimed") claimedProbeRunIds.add(result.run.id);
             return result;
           }),
-          promote: slots => promoteQueuedWakeupRequestsForAgent(followupQueueDeps, agent, slots),
           publish: publishQueuedRun,
         }, availableSlots);
       } catch (error) {

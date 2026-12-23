@@ -34,16 +34,19 @@ export function isStoredOperatorDecisionWake(wake: Pick<Wake, "idempotencyKey" |
     || payload.kind === "operator_decision_resolution" || context.wakeReason === "operator_decision_resolved";
 }
 
-/** Promote accepted C08 deferred rows in a fresh root transaction; stale rows cannot roll back issue release. */
+/** Promote accepted C08 deferred rows in a fresh root transaction; stale rows cannot roll back issue release.
+ *  [rework r2] readWindow 는 후보 읽기 상한이다(기본값 = 오늘의 4×limit) — 증분 승격(limit=1)이
+ *  막힌 deferred wake 4개 뒤의 claimable 5번째를 못 읽게 되지 않도록 호출자가 따로 전달한다. */
 export async function promoteStoredDeferredWakes(db: Db, deps: HeartbeatFollowupPromotionDeps,
   agent: typeof agents.$inferSelect, limit: number,
-  isWorkflowStepResumeWake: (input: { requestKind?: unknown; reason?: unknown; payload?: unknown; contextSnapshot?: unknown }) => boolean) {
+  isWorkflowStepResumeWake: (input: { requestKind?: unknown; reason?: unknown; payload?: unknown; contextSnapshot?: unknown }) => boolean,
+  readWindow?: number) {
   if (limit <= 0) return [];
   const contextKey = deps.deferredWakeContextKey;
   const candidates = await db.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(
     eq(agentWakeupRequests.companyId, agent.companyId), eq(agentWakeupRequests.agentId, agent.id),
     eq(agentWakeupRequests.status, "deferred_issue_execution"), sql`${agentWakeupRequests.runId} is null`,
-  )).orderBy(asc(agentWakeupRequests.requestedAt)).limit(Math.max(limit * 4, limit));
+  )).orderBy(asc(agentWakeupRequests.requestedAt)).limit(Math.max(readWindow ?? limit * 4, limit));
   const promoted: Array<Awaited<ReturnType<typeof promoteDeferredWakeupRequest>>> = [];
   for (const candidate of candidates) {
     if (promoted.length >= limit) break;

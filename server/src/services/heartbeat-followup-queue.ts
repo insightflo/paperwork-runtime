@@ -64,7 +64,7 @@ export type HeartbeatFollowupQueueDeps = {
   promote: (tx: FollowupTx, input: QueuedWakeupPromotionInput) => Promise<RunRow>;
   deliverCorrection?: (candidate: { wakeupRequestId: string }, profile: "public_callback") =>
     Promise<{ kind: CorrectionDeliveryResult["kind"] | "nested_pending"; run: RunRow | null }>;
-  promoteDeferredOwner?: (agent: AgentRow, limit: number) => Promise<RunRow[]>;
+  promoteDeferredOwner?: (agent: AgentRow, limit: number, readWindow?: number) => Promise<RunRow[]>; // [rework r2] readWindow = 후보 읽기 상한(기본 4×limit); 증분 승격이 창까지 줄리지 않게 walk 꼬리가 전달
 };
 export async function promoteQueuedWakeupRequestsForAgent(
   deps: HeartbeatFollowupQueueDeps,
@@ -102,7 +102,7 @@ async function isWaitingOnOperatorApproval(db: Db, request: typeof agentWakeupRe
   return false;
 }
 
-async function promoteQueuedWakeupRequest(
+export async function promoteQueuedWakeupRequest(
   deps: HeartbeatFollowupQueueDeps,
   agent: AgentRow,
   wakeupRequestId: string,

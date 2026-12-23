@@ -818,7 +818,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     isWorkflowStepResumeWake,
     getInvocationBlock: budgets.getInvocationBlock,
     promote: (tx, input) => promoteQueuedWakeupRequest(followupPromotionDeps, tx, input),
-    promoteDeferredOwner: (agent, limit) => promoteStoredDeferredWakes(db, followupPromotionDeps, agent, limit, isWorkflowStepResumeWake),
+    promoteDeferredOwner: (agent, limit, readWindow) => promoteStoredDeferredWakes(db, followupPromotionDeps, agent, limit, isWorkflowStepResumeWake, readWindow),
     deliverCorrection: connectCorrectionDelivery,
   };
 

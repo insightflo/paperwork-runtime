@@ -181,12 +181,41 @@ export async function nextQualityRetryWakeKey(db: Db, input: {
   return qualityWakeKey({ ...input, attempt: atGeneration.length + 1 });
 }
 
-/** 조회만 수행한다. 후보 여유와 순서는 기존 promotion 순회의 성공 개수 제한과 별개다. */
+/** 조회만 수행한다. 후보 여유와 순서는 기존 promotion 순회의 성공 개수 제한과 별개다.
+ * [WAKE-STARVATION-1224] 병합 큐 walk 가 run·wake 를 같은 규칙으로 정렬하도록 class 를 함께
+ *   반환한다. class 규칙의 단일 출처는 wakeupPriorityClass 이고, 아래 orderBy 의 SQL case 식과
+ *   항상 같은 값을 유지해야 한다(0 = 사용자 직접, 1 = 미션/워크플로 연계, 2 = 그 외). */
+export function wakeupPriorityClass(fields: {
+  requestedByActorType?: string | null;
+  triggerDetail?: string | null;
+  missionId?: string | null;
+  workflowRunId?: string | null;
+  workflowStepRunId?: string | null;
+}): number {
+  if (fields.requestedByActorType === "user" || fields.triggerDetail === "manual") return 0;
+  if (fields.missionId != null || fields.workflowRunId != null || fields.workflowStepRunId != null) return 1;
+  return 2;
+}
+
+export type QueuedWakeupOrderCandidate = {
+  id: string;
+  queueClass: number;
+  queueRequestedAt: Date;
+};
+
 export async function selectQueuedWakeupRequestIds(
   db: Pick<Db, "select">, agent: Pick<typeof agents.$inferSelect, "companyId" | "id">, limit: number,
-): Promise<Array<{ id: string }>> {
-  return db
-    .select({ id: agentWakeupRequests.id })
+): Promise<QueuedWakeupOrderCandidate[]> {
+  const rows = await db
+    .select({
+      id: agentWakeupRequests.id,
+      requestedAt: agentWakeupRequests.requestedAt,
+      requestedByActorType: agentWakeupRequests.requestedByActorType,
+      triggerDetail: agentWakeupRequests.triggerDetail,
+      missionId: agentWakeupRequests.missionId,
+      workflowRunId: agentWakeupRequests.workflowRunId,
+      workflowStepRunId: agentWakeupRequests.workflowStepRunId,
+    })
     .from(agentWakeupRequests)
     .where(and(
       eq(agentWakeupRequests.companyId, agent.companyId),
@@ -197,8 +226,10 @@ export async function selectQueuedWakeupRequestIds(
     .orderBy(
       sql`case when ${agentWakeupRequests.requestedByActorType} = 'user' or ${agentWakeupRequests.triggerDetail} = 'manual' then 0 when ${agentWakeupRequests.missionId} is not null or ${agentWakeupRequests.workflowRunId} is not null or ${agentWakeupRequests.workflowStepRunId} is not null then 1 else 2 end asc`,
       asc(agentWakeupRequests.requestedAt),
+      asc(agentWakeupRequests.id),
     )
     .limit(Math.max(limit * 4, limit));
+  return rows.map((row) => ({ id: row.id, queueClass: wakeupPriorityClass(row), queueRequestedAt: row.requestedAt }));
 }
 
 export async function selectDeferredWakeupRequest(
