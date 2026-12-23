@@ -152,6 +152,7 @@ export const workflowStepDefinitionSchema = z.object({
   conditionGroup: workflowConditionGroupSchema.optional(),
   completionReason: z.string().trim().min(1).max(500).optional(),
   qaType: z.string().trim().min(1).max(64).regex(/^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/iu).optional(), deliveryVerification: z.literal('required').optional(), capAcceptance: z.literal('blocked').optional(),
+  reviewIntensity: z.enum(["light", "standard", "strict"]).optional(),
   toolName: z.string().optional(),
   toolArgs: z.unknown().optional(),
   workProductSelectors: workProductSelectorsSchema.optional(), toolArtifactContract: toolArtifactContractSchema.optional(), qaConfig: qaConfigSchema.optional(),

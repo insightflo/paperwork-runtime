@@ -37,7 +37,7 @@ export function buildQaRecheckFindingsBriefLines(value: unknown): readonly strin
     ...usable.slice(0, 8).map((finding) =>
       `- [${finding.layer ?? "unknown"}] ${finding.id ?? "unknown-finding"}: ${truncateBriefLine(finding.summary ?? "(no summary)")}`),
     RECHECK_JUDGMENT_PRINCIPLE,
-    "- Verify each finding above against the current producer output before the full checklist; state resolved/unresolved per finding in the official verdict findings payload.",
+    "- Verify each finding above against the current producer output, then follow the QA rubric's re-review scope; if it states none, continue the full checklist; state resolved/unresolved per finding in the official verdict findings payload.",
     "=== end validation recheck ===",
   ];
 }

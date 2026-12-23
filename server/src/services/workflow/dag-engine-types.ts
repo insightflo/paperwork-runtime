@@ -32,6 +32,8 @@ export interface WorkflowStep {
   /** 자식 run 입력(토큰 렌더 대상, 최대 20키). 미해결 토큰은 fail-closed. */
   inputs?: Record<string, string>;
   qaType?: string; deliveryVerification?: 'required'; capAcceptance?: 'blocked'; deliveryRole?: 'publication-verify';
+  /** QA 리뷰 강도(light/standard/strict). 정책 렌더링은 workflow/qa-review-intensity.ts 가 담당한다. */
+  reviewIntensity?: "light" | "standard" | "strict";
   toolName?: string;
   toolArgs?: unknown;
   tools?: string[];

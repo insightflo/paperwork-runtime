@@ -195,6 +195,8 @@ export function buildPaqoWorkflowSteps(
     agentId: mission.ownerAgentId,
     dependencies: gatedSteps.map((step) => step.id),
     graphWorkProductRequired: false,
+    // [QA-REVIEW-INTENSITY] 미션 최종 게이트는 항상 전수 검토 — 강도는 strict 고정.
+    reviewIntensity: "strict",
     description: [
       "Mission-level PAQO QA issue. Run independent verification after all ACTION workflow steps complete successfully.",
       "Mission quality contract / purpose-fitness first: verify the deliverable actually achieves the original mission goal (not merely that it is well-structured, published, or source-backed).",
