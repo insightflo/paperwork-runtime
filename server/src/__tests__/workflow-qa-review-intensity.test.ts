@@ -34,6 +34,10 @@ function qaStep(overrides: Partial<WorkflowStep> = {}): WorkflowStep {
   return { id: "qa-step", name: "QA step", agentId: "agent-1", dependencies: ["producer-step"], ...overrides };
 }
 
+function renderedSection(step: WorkflowStep): string {
+  return renderQaReviewIntensityPolicySection(step).join("\n");
+}
+
 async function writeRubric(step: WorkflowStep, input: {
   filePath?: string;
   renderedStepDescription?: string | null;
@@ -196,10 +200,6 @@ describe("Rework 1: the always-blocking list is printed in full once in every se
     "internal path or secret exposure",
   ];
 
-  function renderedSection(step: WorkflowStep): string {
-    return renderQaReviewIntensityPolicySection(step).join("\n");
-  }
-
   function expectAlwaysBlockingListPrintedExactlyOnce(rendered: string): void {
     for (const item of alwaysBlockingItems) {
       expect(rendered.split(item).length - 1, `list item "${item}" must appear exactly once`).toBe(1);
@@ -243,6 +243,29 @@ describe("Rework 1: the always-blocking list is printed in full once in every se
     expect(rendered).not.toContain("re-check the prior findings plus the parts the fix changed");
     expect(rendered).toContain("run a full review of all criteria");
     expect(rendered).toContain("the full checklist, not a narrower scope");
+  });
+});
+
+describe("Rework 2: always-full steps render the effective full review", () => {
+  it("light and standard delivery steps use the full-review heading and the strict Blocking line", () => {
+    for (const step of [
+      qaStep({ qaType: "delivery", reviewIntensity: "light" }),
+      qaStep({ qaType: "delivery", reviewIntensity: "standard" }),
+      qaStep({ qaType: "delivery" }),
+    ]) {
+      const rendered = renderedSection(step);
+      expect(rendered).toContain("## QA review intensity: full review");
+      expect(rendered).not.toContain("## QA review intensity: light");
+      expect(rendered).not.toContain("## QA review intensity: standard");
+      expect(rendered).toContain("- Blocking: any defect that prevents safe or useful use of the deliverable; ambiguous evidence for a required claim in scope also blocks.");
+      expect(rendered).not.toContain("only the Always blocking list and the Evidence floor below");
+      expect(rendered).not.toContain("the Always blocking list plus any defect");
+    }
+  });
+
+  it("light Blocking line does not contradict the Evidence floor", () => {
+    const rendered = renderedSection(qaStep({ reviewIntensity: "light" }));
+    expect(rendered).toContain("- Blocking: only the Always blocking list and the Evidence floor below — nothing else blocks at light intensity.");
   });
 });
 

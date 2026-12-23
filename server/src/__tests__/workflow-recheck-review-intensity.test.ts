@@ -19,6 +19,7 @@ import {
   workflowTransitionEvents,
 } from "@paperwork/db";
 import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
+import { renderQaRecheckScopeDirective } from "../services/workflow/qa-review-intensity.js";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -39,6 +40,15 @@ if (!embeddedPostgresSupport.supported) {
  * recheck section follow the QA rubric's re-review scope for the step's
  * intensity instead of a fixed "continue the full checklist".
  */
+describe("recheck scope directives allow raising a newly seen Always-blocking defect", () => {
+  it("light and standard directives state the newly-seen-defect exception exactly once", () => {
+    expect(renderQaRecheckScopeDirective({ reviewIntensity: "light" }))
+      .toBe("then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list; a newly seen defect on that list must still be raised");
+    expect(renderQaRecheckScopeDirective({ reviewIntensity: "standard" }))
+      .toBe("then re-check those findings plus the parts the fix touched; a newly seen defect on the QA rubric's Always blocking list must still be raised");
+  });
+});
+
 describe("runtime brief recheck section follows the QA rubric re-review scope", () => {
   const findings = [
     { id: "kr-data-missing", summary: "observations.kr_index absent in source data", layer: "source_data" },
@@ -167,7 +177,7 @@ describeEP("validation recheck comment — scope per step review intensity", () 
     const body = await seedAndRecheck({ reviewIntensity: "light" });
     expect(body).toContain("Verify these previous REQUEST_CHANGES findings FIRST");
     expect(body).toContain(
-      "then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list:",
+      "then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list; a newly seen defect on that list must still be raised:",
     );
     expect(body).toContain("[source_data] kr-data-missing");
     expect(body).not.toContain("light blocking list");
@@ -177,7 +187,9 @@ describeEP("validation recheck comment — scope per step review intensity", () 
   it("standard step re-checks prior findings plus the parts the fix touched", async () => {
     const body = await seedAndRecheck({ reviewIntensity: "standard" });
     expect(body).toContain("Verify these previous REQUEST_CHANGES findings FIRST");
-    expect(body).toContain("then re-check those findings plus the parts the fix touched:");
+    expect(body).toContain(
+      "then re-check those findings plus the parts the fix touched; a newly seen defect on the QA rubric's Always blocking list must still be raised:",
+    );
     expect(body).not.toContain("then continue the full checklist:");
   });
 
@@ -189,7 +201,9 @@ describeEP("validation recheck comment — scope per step review intensity", () 
 
   it("unknown stored intensity falls back to the standard scope", async () => {
     const body = await seedAndRecheck({ reviewIntensity: "intense" as "light" });
-    expect(body).toContain("then re-check those findings plus the parts the fix touched:");
+    expect(body).toContain(
+      "then re-check those findings plus the parts the fix touched; a newly seen defect on the QA rubric's Always blocking list must still be raised:",
+    );
   });
 
   it("keeps the comment unchanged when no prior findings exist", async () => {

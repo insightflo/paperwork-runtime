@@ -7,6 +7,9 @@
 // [Rework 1] 항상 차단 목록은 "Always blocking" 이름으로 모든 강도 섹션에 항상 전체로
 //   한 번 출력되고 다른 문구는 그 이름으로만 참조한다(standard/strict 리뷰어도 목록을
 //   본다). 항상 전수 리뷰 스텝은 축소 first review/re-review 문구 없이 전수 문구만 렌더한다.
+// [Rework 2] 항상 전수 리뷰 스텝은 제목도 실제 리뷰("full review")로 표기하고 Blocking 줄까지
+//   configured 강도가 아니라 strict 스코프를 그대로 쓴다(축소 차단 문구 모순 제거).
+//   light 의 Blocking 줄은 Evidence floor 를 차단 목록에 명시해 모순을 없앤다.
 // [규칙 8] 이 텍스트는 리뷰어 지침(표시용)이며 실행 권위가 아니다. 스텝 이름/설명 파싱
 //   없이 구조화 필드(reviewIntensity/qaType/deliveryRole/deliveryVerification)만 읽는다.
 
@@ -68,7 +71,8 @@ const INTENSITY_SCOPE: Record<QaReviewIntensity, IntensityScope> = {
   light: {
     firstReview: "cover key claims, numbers, omissions, links, and path or secret exposure.",
     reReview: "re-check the prior findings plus the parts the fix changed, judged against the Always blocking list.",
-    blocking: "only the Always blocking list — nothing else blocks at light intensity.",
+    // [Rework 2] "nothing else" 가 Evidence floor 를 배제하지 않도록 floor 를 명시한다.
+    blocking: "only the Always blocking list and the Evidence floor below — nothing else blocks at light intensity.",
   },
   standard: {
     firstReview: "cover all criteria of this rubric for this step.",
@@ -89,22 +93,23 @@ const INTENSITY_SCOPE: Record<QaReviewIntensity, IntensityScope> = {
  */
 export function renderQaReviewIntensityPolicySection(step: QaReviewIntensityStep | null | undefined): string[] {
   const intensity = resolveQaReviewIntensity(step);
-  const scope = INTENSITY_SCOPE[intensity];
-  // 항상 전수 리뷰 스텝은 하나의 유효 범위만 렌더한다: 전수 first review + 전수 re-review.
   const alwaysFull = isAlwaysFullReviewQaStep(step);
+  // [Rework 2] 항상 전수 리뷰 스텝의 유효 스코프는 강도와 무관하게 strict(전수 리뷰 + strict
+  //   차단 기준)이다. 제목은 configured 값이 아니라 실제 리뷰("full review")로 표기한다.
+  const scope = INTENSITY_SCOPE[alwaysFull ? "strict" : intensity];
   return [
-    `## QA review intensity: ${intensity}`,
+    `## QA review intensity: ${alwaysFull ? "full review" : intensity}`,
     "",
     "This section is the single common source for this step's review scope and severity. It governs over other generic wording in this rubric (for example the Outcome review standard, the Verification Before Completion section, and Delivery Verification text).",
     "A mission final gate or Delivery Verification criteria are always reviewed in full.",
     ...(alwaysFull
       ? [
-          "This step is a delivery readback or delivery-verification step (`qaType: \"delivery\"`, `deliveryRole: \"publication-verify\"`, or `deliveryVerification: \"required\"`): it is reviewed in full every time — this overrides the step's reviewIntensity, so the First review and Re-review below are both full reviews.",
+          "This step is a delivery readback or delivery-verification step (`qaType: \"delivery\"`, `deliveryRole: \"publication-verify\"`, or `deliveryVerification: \"required\"`): it is reviewed in full every time — this overrides the step's reviewIntensity, so the First review and Re-review below are both full reviews and the Blocking line is the strict one.",
         ]
       : []),
     "",
-    `- First review: ${alwaysFull ? FULL_FIRST_REVIEW : scope.firstReview}`,
-    `- Re-review: ${alwaysFull ? FULL_RE_REVIEW : scope.reReview}`,
+    `- First review: ${scope.firstReview}`,
+    `- Re-review: ${scope.reReview}`,
     `- Always blocking: ${ALWAYS_BLOCKING_LIST}.`,
     `- Blocking: ${scope.blocking}`,
     "- Report every finding from the first review at once; do not hold findings back for a later round.",
@@ -128,10 +133,11 @@ export function renderQaRecheckScopeDirective(step: QaReviewIntensityStep | null
   }
   switch (resolveQaReviewIntensity(step)) {
     case "light":
-      return "then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list";
+      // [Rework 2] 새로 발견한 Always blocking 결함은 재검수 범위 밖이어도 반드시 제기한다.
+      return "then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list; a newly seen defect on that list must still be raised";
     case "strict":
       return "then continue the full checklist";
     default:
-      return "then re-check those findings plus the parts the fix touched";
+      return "then re-check those findings plus the parts the fix touched; a newly seen defect on the QA rubric's Always blocking list must still be raised";
   }
 }
