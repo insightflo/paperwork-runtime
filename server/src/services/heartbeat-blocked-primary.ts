@@ -28,6 +28,7 @@ import {
 } from "./heartbeat-adapter-fallback.js";
 import { HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE, shouldBlockDevinLocalFallbackCandidate } from "./heartbeat-adapter-routing.js";
 import { parseIssueAssigneeAdapterOverrides } from "./heartbeat-assignee-adapter-overrides.js";
+import { writeQueuedHeartbeatRunContextSnapshot } from "./heartbeat-queue-lifecycle.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { buildProviderUnavailableTargetKey } from "./provider-unavailable.js";
 import { globalUsageLimitGate, type UsageLimitKey } from "./usage-limit-gate.js";
@@ -241,17 +242,13 @@ async function evaluateBlockedPrimary(input: {
 }
 
 /** [rework r4 row 7] 결정이 바뀐 run 에 스탬프를 persist 한다 — 프로브를 든 판정 뒤의 persist 실패는
- * 리스를 반납하고 같은 에러를 되던진다(리스 15분 누수 방지). */
+ * 리스를 반납하고 같은 에러를 되던진다(리스 15분 누수 방지). [CI conformity] queued-fenced
+ * 메타데이터(contextSnapshot/updatedAt) 기록은 지정 쓰기 계층으로 보낸다(같은 WHERE/값/귀환/에러 계약). */
 async function persistOrReleaseProbe(input: {
   db: Db; run: HeartbeatRunRow; desired: Record<string, unknown>; now: Date;
 }): Promise<HeartbeatRunRow> {
   try {
-    const [updated] = await input.db
-      .update(heartbeatRuns)
-      .set({ contextSnapshot: input.desired, updatedAt: input.now })
-      .where(and(eq(heartbeatRuns.id, input.run.id), eq(heartbeatRuns.status, "queued")))
-      .returning();
-    return updated ?? input.run;
+    return (await writeQueuedHeartbeatRunContextSnapshot(input.db, input.run.id, input.desired, input.now)) ?? input.run;
   } catch (error) {
     globalUsageLimitGate.releaseProviderProbeForRun(input.run.id);
     throw error;

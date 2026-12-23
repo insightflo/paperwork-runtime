@@ -3,84 +3,112 @@
 // - budget_exceeded/cancelled/no_progress_loop/QA 등 기존 금지 클래스는 unavailable reason 이
 //   있어도 절대 폴밄되지 않는다(기존 규칙이 우선한다).
 // - maybeEnqueueFailureAdapterFallback 는 unavailable 실패에서 정확히 하나의 폴백 run 을 큐잉한다.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { agents, Db, heartbeatRuns } from "@paperwork/db";
+// [CI conformity] @paperwork/db mock(fakeTx) 를 제거하고 임베디드 PostgreSQL(real migrations) 로
+//   실행한다 — enqueue 트랜잭션(wakeup insert → 부모 신원 검증 → run insert → wakeup 간id)이 진짜 DB
+//   위에서 돈다. deps(resolveSessionBeforeForWakeup/appendRunEvent) 는 enqueue 함수의 공식 DI 표면이다.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { agentWakeupRequests, agents, companies, createDb, heartbeatRuns, type Db } from "@paperwork/db";
 import { maybeEnqueueFailureAdapterFallback } from "../services/heartbeat-failure-fallback.js";
 import { adapterFallbackEligibility } from "../services/heartbeat-fallback-eligibility.js";
 import { resolveProviderUnavailableFromFailure } from "../services/provider-unavailable.js";
 import { globalUsageLimitGate } from "../services/usage-limit-gate.js";
-
-// enqueueAdapterFallbackRun 의 DB/트랜잭션 의존만 가짜로 대체한다 — 컨텍스트 스냅샷 구성이 검증 대상이다.
-const enqueueMocks = vi.hoisted(() => {
-  const captured: { insertedRunValues?: Record<string, unknown> } = {};
-  const childRunRow = () => ({
-    id: "child-run-1", companyId: "company-1", agentId: "agent-1", issueId: null, status: "queued",
-    contextSnapshot: captured.insertedRunValues?.contextSnapshot ?? {},
-  });
-  const fakeTx = {
-    insert: () => ({
-      values: (values: Record<string, unknown>) => ({
-        returning: async () => {
-          captured.insertedRunValues = values;
-          return [childRunRow()];
-        },
-      }),
-    }),
-    update: () => ({ set: () => ({ where: async () => [] }) }),
-    select: () => ({ from: () => ({ where: async () => [childRunRow()] }) }),
-  };
-  return { captured, fakeTx };
-});
-
-vi.mock("@paperwork/db", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  withTxTimeout: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => fn(enqueueMocks.fakeTx),
-}));
-vi.mock("../services/heartbeat-retry-context.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../services/heartbeat-retry-context.js")>()),
-  retryContext: async () => ({ missionId: null, workflowRunId: null, stepId: null }),
-}));
-vi.mock("../services/heartbeat-finalization/producer-identity.js", () => ({
-  retryWorkflowIdentity: async () => ({}),
-}));
-vi.mock("../services/heartbeat-workflow-wake.js", () => ({
-  insertWorkflowWakeRequest: async () => [{ id: "wake-1" }],
-}));
-vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
-vi.mock("../services/effect-envelope.js", () => ({ resolveNextDispatchGeneration: async () => 7 }));
-vi.mock("../services/heartbeat-finalization/authority-transfer.js", () => ({
-  maybeTransferHeartbeatAuthorityToChild: async () => undefined,
-}));
+import { startTempDatabase, type EmbeddedPostgresInstance } from "./helpers/heartbeat-budget-database-fixture.js";
 
 const QUOTA_TEXT = `429 <http 429> Weekly/Monthly Limit Exhausted. Your limit will reset at ${new Date(Date.now() + 3_600_000).toISOString().slice(0, 19).replace("T", " ")}`;
+const ENTITLEMENT_TEXT = "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)";
 
-const failedRunRow = (overrides: Record<string, unknown> = {}) => ({
-  id: "run-quota-1",
-  companyId: "company-1",
-  agentId: "agent-1",
-  issueId: null,
-  status: "failed",
-  errorCode: "adapter_failed",
-  error: QUOTA_TEXT,
-  contextSnapshot: {},
-  processLossRetryCount: 0,
-  retryOfRunId: null,
-  ...overrides,
-}) as unknown as typeof heartbeatRuns.$inferSelect;
+type AgentRow = typeof agents.$inferSelect;
+type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
+type ProviderUnavailableFailure = { reason: string; resetsAtMs: number | null };
 
-const agentRow = (adapterConfig: Record<string, unknown> = {}) => ({
-  id: "agent-1",
-  companyId: "company-1",
-  name: "Devin worker",
-  adapterType: "devin_local",
-  adapterConfig,
-}) as unknown as typeof agents.$inferSelect;
+const originalPaperclipHome = process.env.PAPERCLIP_HOME;
+const originalPaperclipInstanceId = process.env.PAPERCLIP_INSTANCE_ID;
 
-const enqueueDeps = {
-  db: {} as Db,
-  resolveSessionBeforeForWakeup: async () => null,
-  appendRunEvent: async () => ({}),
-};
+let db!: Db;
+let instance: EmbeddedPostgresInstance | null = null;
+let dataDir = "";
+
+beforeAll(async () => {
+  const started = await startTempDatabase();
+  db = createDb(started.connectionString);
+  instance = started.instance;
+  dataDir = started.dataDir;
+  process.env.PAPERCLIP_HOME = path.join(dataDir, "paperclip-home");
+  process.env.PAPERCLIP_INSTANCE_ID = "s1b-eligibility-test";
+}, 60_000);
+
+afterAll(async () => {
+  process.env.PAPERCLIP_HOME = originalPaperclipHome;
+  process.env.PAPERCLIP_INSTANCE_ID = originalPaperclipInstanceId;
+  await instance?.stop();
+  if (dataDir) await fs.promises.rm(dataDir, { recursive: true, force: true });
+});
+
+/** 시나리오별 고립: 회사 + active 에이전트를 실제로 시드한다(wake insert 의 agent FOR SHARE 검증 포함). */
+async function seedWorld(adapterConfig: Record<string, unknown>): Promise<AgentRow> {
+  const companyId = randomUUID();
+  const agentId = randomUUID();
+  await db.insert(companies).values({
+    id: companyId,
+    name: "S1b eligibility co",
+    issuePrefix: `S1B${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+    requireBoardApprovalForNewAgents: false,
+  });
+  await db.insert(agents).values({
+    id: agentId, companyId, name: "Eligibility runner", role: "engineer", status: "active",
+    adapterType: "devin_local", adapterConfig, runtimeConfig: {}, permissions: {},
+  });
+  const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
+  return agent;
+}
+
+/** finalized run 을 실제 행으로 시드하고 DB 가 반환한 행을 그대로 쓴다(부모 신원 검증이 실제로 통과). */
+async function seedFailedRun(agent: AgentRow, errorCode: string, error: string): Promise<HeartbeatRunRow> {
+  const runId = randomUUID();
+  await db.insert(heartbeatRuns).values({
+    id: runId, companyId: agent.companyId, agentId: agent.id, issueId: null,
+    invocationSource: "automation", triggerDetail: "system", status: "failed",
+    errorCode, error, contextSnapshot: {}, createdAt: new Date(), updatedAt: new Date(),
+  });
+  const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId));
+  return run;
+}
+
+async function callMaybeEnqueue(input: {
+  agent: AgentRow; finalizedRun: HeartbeatRunRow; failedErrorCode: string; errorMessage: string;
+  providerUnavailableFailure: ProviderUnavailableFailure | null;
+}): Promise<{ queued: HeartbeatRunRow | null; runEvents: Array<Record<string, unknown>> }> {
+  const runEvents: Array<Record<string, unknown>> = [];
+  const queued = await maybeEnqueueFailureAdapterFallback({
+    deps: {
+      db,
+      resolveSessionBeforeForWakeup: async () => null,
+      appendRunEvent: async (_run, _seq, event) => { runEvents.push(event.payload ?? {}); },
+    },
+    finalizedRun: input.finalizedRun,
+    agent: input.agent,
+    failedErrorCode: input.failedErrorCode,
+    exitCode: 1,
+    errorMessage: input.errorMessage,
+    transientRetryQueued: false,
+    overload: false,
+    turnBudgetContinuationQueued: false,
+    turnBudgetSuppressFallback: false,
+    devinLocalRoutingRecovery: null,
+    nextSeq: () => 1,
+    providerUnavailableFailure: input.providerUnavailableFailure,
+  });
+  return { queued, runEvents };
+}
+
+async function childRuns(parentRunId: string): Promise<HeartbeatRunRow[]> {
+  return db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, parentRunId));
+}
 
 describe("provider-unavailable fallback eligibility", () => {
   it("makes the mapped typed codes fallback-eligible without a streak", () => {
@@ -119,30 +147,22 @@ describe("provider-unavailable fallback eligibility", () => {
         reason: "auth",
         resetsAtMs: null,
       });
-      enqueueMocks.captured.insertedRunValues = undefined;
-      const runEvents: Array<Record<string, unknown>> = [];
-      const queued = await maybeEnqueueFailureAdapterFallback({
-        deps: { ...enqueueDeps, appendRunEvent: async (_run, _seq, event) => { runEvents.push(event.payload ?? {}); } },
-        finalizedRun: failedRunRow({ errorCode: code, error: "auth refused" }),
-        agent: agentRow({ command: "devin", fallback: { order: [{ provider: "zhipu", model: "glm-5.3-flash" }] } }),
-        failedErrorCode: code,
-        exitCode: 1,
-        errorMessage: "auth refused",
-        transientRetryQueued: false,
-        overload: false,
-        turnBudgetContinuationQueued: false,
-        turnBudgetSuppressFallback: false,
-        devinLocalRoutingRecovery: null,
-        nextSeq: () => 1,
+      const agent = await seedWorld({ command: "devin", fallback: { order: [{ provider: "zhipu", model: "glm-5.3-flash" }] } });
+      const failedRun = await seedFailedRun(agent, code, "auth refused");
+      const { queued, runEvents } = await callMaybeEnqueue({
+        agent, finalizedRun: failedRun, failedErrorCode: code, errorMessage: "auth refused",
         providerUnavailableFailure: { reason: "auth", resetsAtMs: null },
       });
-      expect(queued?.id, code).toBe("child-run-1");
-      const snapshot = enqueueMocks.captured.insertedRunValues?.contextSnapshot as Record<string, unknown>;
-      expect(snapshot.fallbackReason, code).toBe("provider_unavailable:auth");
-      expect(snapshot.fallbackOfRunId).toBe("run-quota-1");
-      expect(snapshot.fallbackAttempt).toBe(1);
       // 정확히 하나의 폴백 run: 큐잉 직후 후계 run 을 다시 만들지 않는다(자격/시도 상한이 지켜진다).
-      expect(runEvents.filter((payload) => typeof payload.fallbackRunId === "string")).toHaveLength(1);
+      expect(queued, code).toBeTruthy();
+      expect(queued!.retryOfRunId, code).toBe(failedRun.id);
+      const children = await childRuns(failedRun.id);
+      expect(children, code).toHaveLength(1);
+      expect(runEvents.filter((payload) => typeof payload.fallbackRunId === "string"), code).toHaveLength(1);
+      const snapshot = queued!.contextSnapshot as Record<string, unknown>;
+      expect(snapshot.fallbackReason, code).toBe("provider_unavailable:auth");
+      expect(snapshot.fallbackOfRunId, code).toBe(failedRun.id);
+      expect(snapshot.fallbackAttempt, code).toBe(1);
     }
   });
 });
@@ -162,30 +182,24 @@ describe("maybeEnqueueFailureAdapterFallback with provider-unavailable failures"
       { adapterType: "devin_local", provider: "devin", model: "swe-2-flash-medium" },
       { reason: "quota_exhausted", resetsAtMs: unavailable?.resetsAtMs ?? null },
     );
-    enqueueMocks.captured.insertedRunValues = undefined;
-    const queued = await maybeEnqueueFailureAdapterFallback({
-      deps: enqueueDeps,
-      finalizedRun: failedRunRow({ error: QUOTA_TEXT }),
-      agent: agentRow({
-        command: "devin",
-        provider: "devin",
-        model: "swe-2-flash-medium",
-        fallback: { order: [{ provider: "devin", model: "swe-2-flash-medium" }, { provider: "zhipu", model: "glm-5.3-flash" }] },
-      }),
-      failedErrorCode: "adapter_failed",
-      exitCode: 1,
-      errorMessage: QUOTA_TEXT,
-      transientRetryQueued: false,
-      overload: false,
-      turnBudgetContinuationQueued: false,
-      turnBudgetSuppressFallback: false,
-      devinLocalRoutingRecovery: null,
-      nextSeq: () => 1,
-      providerUnavailableFailure: unavailable,
+    const agent = await seedWorld({
+      command: "devin",
+      provider: "devin",
+      model: "swe-2-flash-medium",
+      fallback: { order: [{ provider: "devin", model: "swe-2-flash-medium" }, { provider: "zhipu", model: "glm-5.3-flash" }] },
     });
-    expect(queued?.id).toBe("child-run-1");
-    const snapshot = enqueueMocks.captured.insertedRunValues?.contextSnapshot as Record<string, unknown>;
-    expect(snapshot).toMatchObject({
+    const failedRun = await seedFailedRun(agent, "adapter_failed", QUOTA_TEXT);
+    const { queued } = await callMaybeEnqueue({
+      agent, finalizedRun: failedRun, failedErrorCode: "adapter_failed", errorMessage: QUOTA_TEXT,
+      providerUnavailableFailure: unavailable ?? null,
+    });
+    expect(queued).toBeTruthy();
+    expect(await childRuns(failedRun.id)).toHaveLength(1);
+    // 실제 트랜잭션: wakeup 요청이 만들어지고 폴백 run 에 간다.
+    expect(queued!.wakeupRequestId).toBeTruthy();
+    const [wake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, queued!.wakeupRequestId!));
+    expect(wake?.runId).toBe(queued!.id);
+    expect(queued!.contextSnapshot).toMatchObject({
       wakeReason: "adapter_fallback",
       fallbackReason: "provider_unavailable:quota_exhausted",
       fallbackProvider: "zhipu",
@@ -195,33 +209,21 @@ describe("maybeEnqueueFailureAdapterFallback with provider-unavailable failures"
   });
 
   it("still queues a fallback for the devin entitlement code", async () => {
-    const queued = await maybeEnqueueFailureAdapterFallback({
-      deps: enqueueDeps,
-      finalizedRun: failedRunRow({
-        errorCode: "provider_entitlement_required",
-        error: "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)",
-      }),
-      agent: agentRow({ command: "devin", fallback: { order: [{ provider: "zhipu", model: "glm-5.3-flash" }] } }),
-      failedErrorCode: "provider_entitlement_required",
-      exitCode: 1,
-      errorMessage: "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)",
-      transientRetryQueued: false,
-      overload: false,
-      turnBudgetContinuationQueued: false,
-      turnBudgetSuppressFallback: false,
-      devinLocalRoutingRecovery: null,
-      nextSeq: () => 1,
+    const agent = await seedWorld({ command: "devin", fallback: { order: [{ provider: "zhipu", model: "glm-5.3-flash" }] } });
+    const failedRun = await seedFailedRun(agent, "provider_entitlement_required", ENTITLEMENT_TEXT);
+    const { queued } = await callMaybeEnqueue({
+      agent, finalizedRun: failedRun, failedErrorCode: "provider_entitlement_required", errorMessage: ENTITLEMENT_TEXT,
       providerUnavailableFailure: { reason: "entitlement", resetsAtMs: null },
     });
-    expect(queued?.id).toBe("child-run-1");
-    const snapshot = enqueueMocks.captured.insertedRunValues?.contextSnapshot as Record<string, unknown>;
-    expect(snapshot.fallbackReason).toBe("provider_unavailable:entitlement");
+    expect(queued).toBeTruthy();
+    expect(await childRuns(failedRun.id)).toHaveLength(1);
+    expect((queued!.contextSnapshot as Record<string, unknown>).fallbackReason).toBe("provider_unavailable:entitlement");
   });
 
   it("does not queue a fallback when every configured candidate is blocked", async () => {
     const unavailable = resolveProviderUnavailableFromFailure({
       errorCode: "provider_entitlement_required",
-      errorMessage: "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)",
+      errorMessage: ENTITLEMENT_TEXT,
       nowMs: Date.now(),
     });
     globalUsageLimitGate.recordProviderUnavailable(
@@ -232,29 +234,18 @@ describe("maybeEnqueueFailureAdapterFallback with provider-unavailable failures"
       { adapterType: "devin_local", provider: "zhipu", model: "glm-5.3-flash" },
       { reason: "entitlement", nowMs: Date.now() },
     );
-    const queued = await maybeEnqueueFailureAdapterFallback({
-      deps: enqueueDeps,
-      finalizedRun: failedRunRow({
-        errorCode: "provider_entitlement_required",
-        error: "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)",
-      }),
-      agent: agentRow({
-        command: "devin",
-        provider: "devin",
-        model: "swe-2-flash-medium",
-        fallback: { order: [{ provider: "zhipu", model: "glm-5.3-flash" }] },
-      }),
-      failedErrorCode: "provider_entitlement_required",
-      exitCode: 1,
-      errorMessage: "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)",
-      transientRetryQueued: false,
-      overload: false,
-      turnBudgetContinuationQueued: false,
-      turnBudgetSuppressFallback: false,
-      devinLocalRoutingRecovery: null,
-      nextSeq: () => 1,
-      providerUnavailableFailure: unavailable,
+    const agent = await seedWorld({
+      command: "devin",
+      provider: "devin",
+      model: "swe-2-flash-medium",
+      fallback: { order: [{ provider: "zhipu", model: "glm-5.3-flash" }] },
+    });
+    const failedRun = await seedFailedRun(agent, "provider_entitlement_required", ENTITLEMENT_TEXT);
+    const { queued } = await callMaybeEnqueue({
+      agent, finalizedRun: failedRun, failedErrorCode: "provider_entitlement_required", errorMessage: ENTITLEMENT_TEXT,
+      providerUnavailableFailure: unavailable ?? null,
     });
     expect(queued).toBeNull();
+    expect(await childRuns(failedRun.id)).toHaveLength(0);
   });
 });
