@@ -102,7 +102,7 @@ async function isWaitingOnOperatorApproval(db: Db, request: typeof agentWakeupRe
   return false;
 }
 
-async function promoteQueuedWakeupRequest(
+export async function promoteQueuedWakeupRequest(
   deps: HeartbeatFollowupQueueDeps,
   agent: AgentRow,
   wakeupRequestId: string,

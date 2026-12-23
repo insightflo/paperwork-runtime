@@ -233,6 +233,7 @@ type Run = typeof heartbeatRuns.$inferSelect;
 export type ClaimOutcome =
   | { kind: "claimed"; run: Run }
   | { kind: "not_claimed" }
+  | { kind: "waiting"; reason: "retry_backoff" | "blocked_primary" | "pacing" }
   | { kind: "root_deferred" }
   | { kind: "correction_rejected" }
   | { kind: "c5_held" }
@@ -310,47 +311,116 @@ export async function claimQueuedRunWithRecoveryGuard(deps: ClaimEffects, run: R
   return { kind: "claimed", run: claimed };
 }
 
-type QueueClaims = {
+/** 병합 큐 walk 항목의 순서 키 — class 규칙은 quality/native-wake.ts 가 단일 출처다. */
+export type MergedQueueRunCandidate = {
+  run: Run;
+  id: string;
+  queueClass: number;
+  queueRequestedAt: Date;
+};
+export type MergedQueueWakeCandidate = {
+  id: string;
+  queueClass: number;
+  queueRequestedAt: Date;
+};
+export type QueueClaims = {
   c5QueueOptIn: boolean;
-  select: (slots: number, attempted: string[]) => Promise<Run[]>;
-  promote: (slots: number) => Promise<Run[]>;
+  /** 이 에이전트의 모든 queued run 과 순서 키(읽기 상한 없음 — 같은 미션 run 뒤의 wake 가 그 run 을 가릴 수 없게). */
+  selectRuns: () => Promise<MergedQueueRunCandidate[]>;
+  /** run-less queued wake 후보 — 읽기 상한 4×슬롯이 여기에만 걸린다. */
+  selectWakeCandidates: (slots: number) => Promise<MergedQueueWakeCandidate[]>;
+  /** walk 위치의 wake 하나를 승격한다(승격 실패 시 null). */
+  promoteWake: (wakeId: string) => Promise<Run | null>;
+  /** walk 뒤 꼬리: pause-resume 전달과 deferred owner wake, 오늘 순서 유지. */
+  promoteTail: (limit: number) => Promise<Run[]>;
   claim: (run: Run) => Promise<ClaimOutcome>;
   publish: (run: Run) => void;
 };
-/** Caller holds the agent-start lock; finite C5 queue progress is limited to its explicit owner opt-in. */
+type MergedEntry = { id: string; queueClass: number; queueRequestedAt: Date; run?: Run };
+
+/** Caller holds the agent-start lock; finite C5 queue progress is limited to its explicit owner opt-in.
+ * [WAKE-STARVATION-1224 Stage B] queued run 과 run-less wake 를 (class, 원래 요청 시각, id) 순서로
+ *   한 줄로 걸어 빈 슬롯을 채운다. 선두 항목의 사전-클레임 대기(backoff/차단/속도조절)는 pass 를
+ *   멈추지 않고 건너뛴다(waiting); guard 거부·race 등 나머지 정지/refresh 규칙은 오늘과 같다.
+ *   blocked_primary/pacing 대기가 슬롯 수에 차면 wake 승격(꼬리 포함)만 멈춘다 — 오늘의 보호
+ *   (자리 수만큼 run 이 블록을 기다린다)를 유지하고 매 pass 쌓이지 않게 한다. retry_backoff 는
+ *   승격을 제한하지 않는다. 이 pass 의 승격 수(시작 못한 항목 포함)는 시작 시점의 빈 슬롯을 넘지 않는다. */
 export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: number): Promise<Run[]> {
-  const claimed: Run[] = [], attempted = new Set<string>();
+  const claimed: Run[] = [];
+  const attempted = new Set<string>();
+  const wakeAttempted = new Set<string>();
   const c5QueueOptIn = deps.c5QueueOptIn;
-  const take = async (runs: Run[]) => {
-    let retryQueue = false, uncertain = false;
-    for (const run of runs) {
-      if (attempted.has(run.id)) continue;
-      attempted.add(run.id);
-      const result = await deps.claim(run);
-      if (result.kind === "claimed") claimed.push(result.run);
-      if (result.kind === "correction_rejected" || (c5QueueOptIn && result.kind === "c5_held")) retryQueue = true;
-      if (result.kind === "root_deferred" || result.kind === "c5_unknown"
-        || (c5QueueOptIn && result.kind === "not_claimed")
-        || (!c5QueueOptIn && result.kind === "c5_held")) {
-        uncertain = true;
-        break;
+  let waitingBlocked = 0;
+  let promotions = 0;
+  let stopped = false;
+  let refresh = false;
+  let tailDone = false;
+
+  const recordOutcome = (result: ClaimOutcome) => {
+    if (result.kind === "claimed") { claimed.push(result.run); return; }
+    if (result.kind === "waiting") {
+      if (result.reason !== "retry_backoff") waitingBlocked += 1;
+      return;
+    }
+    if (result.kind === "correction_rejected" || (c5QueueOptIn && result.kind === "c5_held")) refresh = true;
+    else if (result.kind === "root_deferred" || result.kind === "c5_unknown"
+      || (c5QueueOptIn && result.kind === "not_claimed")
+      || (!c5QueueOptIn && result.kind === "c5_held")) stopped = true;
+  };
+
+  const claimItem = async (run: Run) => {
+    if (attempted.has(run.id)) return;
+    attempted.add(run.id);
+    recordOutcome(await deps.claim(run));
+  };
+
+  const tryPromoteWake = async (wakeId: string) => {
+    if (wakeAttempted.has(wakeId) || promotions >= slots || waitingBlocked >= slots) return;
+    wakeAttempted.add(wakeId);
+    const promoted = await deps.promoteWake(wakeId);
+    if (!promoted) return;
+    promotions += 1; // 시작하지 못한 승격 항목도 예산에 센다
+    deps.publish(promoted);
+    await claimItem(promoted);
+  };
+
+  const toEntry = (candidate: MergedQueueRunCandidate): MergedEntry => ({
+    id: candidate.id, queueClass: candidate.queueClass, queueRequestedAt: candidate.queueRequestedAt, run: candidate.run,
+  });
+  const byQueueOrder = (a: MergedEntry, b: MergedEntry) => a.queueClass - b.queueClass
+    || a.queueRequestedAt.getTime() - b.queueRequestedAt.getTime()
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const [runs, wakes] = await Promise.all([deps.selectRuns(), deps.selectWakeCandidates(slots)]);
+  let entries: MergedEntry[] = [
+    ...runs.map(toEntry),
+    ...wakes.map((wake): MergedEntry => ({ id: wake.id, queueClass: wake.queueClass, queueRequestedAt: wake.queueRequestedAt })),
+  ].sort(byQueueOrder);
+
+  for (;;) {
+    for (const entry of entries) {
+      if (stopped || claimed.length >= slots) break;
+      if (entry.run) await claimItem(entry.run);
+      else await tryPromoteWake(entry.id);
+    }
+    if (stopped || claimed.length >= slots) break;
+    if (refresh) {
+      // correction_rejected/c5_held refresh: 오늘처럼 queued run 을 다시 읽어 계속 시도한다.
+      refresh = false;
+      const fresh = (await deps.selectRuns()).filter((candidate) => !attempted.has(candidate.run.id));
+      if (fresh.length) { entries = fresh.map(toEntry); continue; }
+    }
+    if (tailDone) break;
+    tailDone = true;
+    if (waitingBlocked < slots && promotions < slots) {
+      for (const run of await deps.promoteTail(slots - promotions)) {
+        if (stopped || claimed.length >= slots) break;
+        promotions += 1;
+        deps.publish(run);
+        await claimItem(run);
       }
     }
-    return { retryQueue, uncertain };
-  };
-  let queued = await deps.select(slots, []);
-  for (;;) {
-    const queuedResult = await take(queued);
-    if (claimed.length >= slots || queuedResult.uncertain) break;
-    if (queuedResult.retryQueue) {
-      queued = await deps.select(slots - claimed.length, [...attempted]);
-      if (queued.length) continue;
-    }
-    const promoted = await deps.promote(slots - claimed.length);
-    for (const run of promoted) deps.publish(run);
-    const promotedResult = await take(promoted);
-    if (claimed.length >= slots || promotedResult.uncertain || !promotedResult.retryQueue) break;
-    queued = await deps.select(slots - claimed.length, [...attempted]);
+    if (refresh) continue; // tail 클레임 중 refresh — 다시 run 을 읽어 마저 시도한다.
+    break;
   }
   return claimed;
 }
