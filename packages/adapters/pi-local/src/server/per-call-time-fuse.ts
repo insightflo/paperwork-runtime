@@ -56,6 +56,11 @@ export function buildPiPerCallTimeFuseMessage(toolName: string, budgetMs: number
   return `Pi aborted because tool "${toolName}" exceeded the per-call time fuse of ${budgetMs}ms`;
 }
 
+/** Effective per-call budget for a tool: tool budget, then profile budget, then default. */
+export function resolvePiPerCallTimeFuseBudgetMs(config: PiPerCallTimeFuseConfig, toolName: string): number {
+  return config.toolBudgetsMs[toolName.trim().toLowerCase()] ?? config.profileBudgetMs ?? config.defaultBudgetMs;
+}
+
 export function buildPiPerCallTimeFuseErrorMeta(result: ProcessTreeShutdownResult): Record<string, unknown> {
   return { shutdown: { complete: result.complete, bounded: result.bounded, survivors: result.survivors } };
 }
@@ -94,8 +99,7 @@ export class PiPerCallTimeFuse {
 
   start(callKey: string, toolName: string): void {
     if (this.aborted) return;
-    const budgetMs = this.config.toolBudgetsMs[toolName.trim().toLowerCase()]
-      ?? this.config.profileBudgetMs ?? this.config.defaultBudgetMs;
+    const budgetMs = resolvePiPerCallTimeFuseBudgetMs(this.config, toolName);
     if (!Number.isFinite(budgetMs) || budgetMs <= 0) return;
     const scopedKey = `${this.attemptId}\n${callKey}`;
     if (this.timers.has(scopedKey)) return;

@@ -24,6 +24,7 @@ import {
   stdoutChunkHasLifecycleEvent,
 } from "./execute-runtime-utils.js";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
+import { buildPiPerCallTimeFuseNotice } from "./per-call-time-fuse-notice.js";
 import { resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
 import { DEFAULT_PI_BASE_TOOLS, piFlavor } from "./pi-flavor.js";
 import { resolvePiRunHarnessExtensionPath, shouldEnablePiRunHarness } from "./run-harness-extension.js";
@@ -134,6 +135,9 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   ];
   const guardPolicy = preparedExecution?.guardPolicy;
   const fuseConfig = guardPolicy?.perCallTimeFuse ?? resolvePiPerCallTimeFuseConfig(config);
+  const fuseNotice = buildPiPerCallTimeFuseNotice(fuseConfig);
+  const sentPrompt = userPrompt ? `${userPrompt}\n\n${fuseNotice}` : userPrompt;
+  const sentPromptMetrics = { ...promptMetrics, promptChars: sentPrompt.length };
   const maxTurns = guardPolicy?.maxTurns ?? resolvePiMaxTurns(config);
   const turnLoopGuard = new PiTurnLoopGuard({
     maxTurns,
@@ -151,8 +155,8 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
       ...(runHarnessActive ? ["harness_route", "harness_fanout"] : []),
     ]
     : undefined;
-  const args = piFlavor.buildArgs({ command, prompt: userPrompt, resumeSessionId, model, effort: thinking, maxTurns, extraArgs, config, provider, modelId, thinking, systemPromptExtension, skillsDir, sessionFile, ...(tools ? { tools } : {}) });
-  await onMeta?.({ adapterType: "pi_local", command, cwd, commandNotes, commandArgs: args, env: redactedEnv, prompt: userPrompt, promptMetrics, context });
+  const args = piFlavor.buildArgs({ command, prompt: sentPrompt, resumeSessionId, model, effort: thinking, maxTurns, extraArgs, config, provider, modelId, thinking, systemPromptExtension, skillsDir, sessionFile, ...(tools ? { tools } : {}) });
+  await onMeta?.({ adapterType: "pi_local", command, cwd, commandNotes, commandArgs: args, env: redactedEnv, prompt: sentPrompt, promptMetrics: sentPromptMetrics, context });
 
   let stdoutBuffer = "";
   const capturedOutput = { stdout: "", stderr: "" };
@@ -237,7 +241,7 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
         await onSpawn?.(meta);
       },
       onLog: bufferedOnLog,
-      stdin: `${JSON.stringify({ type: "prompt", id: promptId, message: userPrompt })}\n`,
+      stdin: `${JSON.stringify({ type: "prompt", id: promptId, message: sentPrompt })}\n`,
       stdinRelease,
       stdinOnReady: (write) => { writeStdinChunk = write; onStdinReady?.(write); },
     });
