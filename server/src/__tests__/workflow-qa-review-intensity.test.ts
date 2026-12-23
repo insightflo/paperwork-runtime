@@ -97,9 +97,10 @@ describe("QA rubric renders the review intensity policy per intensity", () => {
     expect(rubric).toContain("internal path or secret exposure");
   });
 
-  it("standard: own scope blocks on the light list plus safe-or-useful use", async () => {
+  it("standard: own scope blocks on the Always blocking list plus safe-or-useful use", async () => {
     const rubric = await writeRubric(qaStep({ reviewIntensity: "standard" }));
-    expect(rubric).toContain("the light blocking list plus any defect that prevents safe or useful use");
+    expect(rubric).toContain("the Always blocking list plus any defect that prevents safe or useful use");
+    expect(rubric).toContain("- Always blocking: fabricated or contradicted facts or numbers");
   });
 
   it("strict: full review and full re-review", async () => {
@@ -124,7 +125,7 @@ describe("QA rubric renders the review intensity policy per intensity", () => {
       expect(rubric).toContain("note remaining nonblocking observations in `reason`");
       expect(rubric).toContain("Read each file under review once, in sections");
       expect(rubric).toContain("missing or unverifiable evidence blocks at every intensity");
-      expect(rubric).toContain("A newly seen defect outside the re-review scope is raised only if it is on the light blocking list");
+      expect(rubric).toContain("A newly seen defect outside the re-review scope is raised only if it is on the Always blocking list");
     }
   });
 
@@ -187,6 +188,64 @@ describe("PAQO final QA step is strict", () => {
   });
 });
 
+describe("Rework 1: the always-blocking list is printed in full once in every section", () => {
+  const alwaysBlockingItems = [
+    "fabricated or contradicted facts or numbers",
+    "missing required items (omissions)",
+    "wrong links",
+    "internal path or secret exposure",
+  ];
+
+  function renderedSection(step: WorkflowStep): string {
+    return renderQaReviewIntensityPolicySection(step).join("\n");
+  }
+
+  function expectAlwaysBlockingListPrintedExactlyOnce(rendered: string): void {
+    for (const item of alwaysBlockingItems) {
+      expect(rendered.split(item).length - 1, `list item "${item}" must appear exactly once`).toBe(1);
+    }
+  }
+
+  function expectNoUndefinedListReference(rendered: string): void {
+    expect(rendered).not.toContain("light blocking list");
+    const listMentions = rendered.match(/[A-Za-z]+ blocking list/g) ?? [];
+    for (const mention of listMentions) {
+      expect(mention, "every blocking-list reference must use the printed list's name").toBe("Always blocking list");
+    }
+    expect(listMentions.length).toBeGreaterThan(0);
+  }
+
+  it("light: the list items are printed exactly once and no undefined list is referenced", () => {
+    const rendered = renderedSection(qaStep({ reviewIntensity: "light" }));
+    expectAlwaysBlockingListPrintedExactlyOnce(rendered);
+    expectNoUndefinedListReference(rendered);
+  });
+
+  it("standard: the list items are printed exactly once and no undefined list is referenced", () => {
+    const rendered = renderedSection(qaStep({ reviewIntensity: "standard" }));
+    expectAlwaysBlockingListPrintedExactlyOnce(rendered);
+    expectNoUndefinedListReference(rendered);
+  });
+
+  it("strict: the list items are printed exactly once and no undefined list is referenced", () => {
+    const rendered = renderedSection(qaStep({ reviewIntensity: "strict" }));
+    expectAlwaysBlockingListPrintedExactlyOnce(rendered);
+    expectNoUndefinedListReference(rendered);
+  });
+
+  it("a delivery readback step with light keeps one list and no narrowing re-review line", () => {
+    const step = qaStep({ qaType: "delivery", reviewIntensity: "light" });
+    expect(step.deliveryVerification).toBeUndefined();
+    const rendered = renderedSection(step);
+    expectAlwaysBlockingListPrintedExactlyOnce(rendered);
+    expectNoUndefinedListReference(rendered);
+    expect(rendered).not.toContain("cover key claims, numbers, omissions, links, and path or secret exposure");
+    expect(rendered).not.toContain("re-check the prior findings plus the parts the fix changed");
+    expect(rendered).toContain("run a full review of all criteria");
+    expect(rendered).toContain("the full checklist, not a narrower scope");
+  });
+});
+
 describe("recheck scope directive (same helper, one source)", () => {
   it("gives each intensity its own re-review scope sentence", () => {
     expect(renderQaRecheckScopeDirective(qaStep({ reviewIntensity: "light" })))
@@ -199,6 +258,12 @@ describe("recheck scope directive (same helper, one source)", () => {
 
   it("falls back to the standard scope for an unknown stored value", () => {
     expect(renderQaRecheckScopeDirective({ reviewIntensity: "intense" })).toContain("parts the fix touched");
+  });
+
+  it("light directive refers to the rubric's Always blocking list, not to another intensity", () => {
+    const directive = renderQaRecheckScopeDirective(qaStep({ reviewIntensity: "light" }));
+    expect(directive).toContain("Always blocking list");
+    expect(directive).not.toContain("light blocking list");
   });
 
   it("keeps delivery readback steps on the full checklist even at light intensity", () => {

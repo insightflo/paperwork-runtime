@@ -163,13 +163,14 @@ describeEP("validation recheck comment — scope per step review intensity", () 
     return recheckComment!.body;
   }
 
-  it("light step re-checks prior findings plus fix-changed parts against the light blocking list", async () => {
+  it("light step re-checks prior findings plus fix-changed parts against the rubric's Always blocking list", async () => {
     const body = await seedAndRecheck({ reviewIntensity: "light" });
     expect(body).toContain("Verify these previous REQUEST_CHANGES findings FIRST");
     expect(body).toContain(
-      "then re-check only those findings and the parts the fix changed, judged against the light blocking list:",
+      "then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list:",
     );
     expect(body).toContain("[source_data] kr-data-missing");
+    expect(body).not.toContain("light blocking list");
     expect(body).not.toContain("then continue the full checklist:");
   });
 

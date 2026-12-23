@@ -4,6 +4,9 @@
 //   해석하고 QA 리뷰 범위/차단 기준 정책 섹션을 렌더하는 유일한 공통 원본.
 //   qa-rubric.ts(루브릭)과 workflow-validation-recheck.ts(재검수 코멘트)가 같은 텍스트를
 //   각자 복사하지 않고 이 모듈만 읽는다(정책 텍스트 단일 소스 계약).
+// [Rework 1] 항상 차단 목록은 "Always blocking" 이름으로 모든 강도 섹션에 항상 전체로
+//   한 번 출력되고 다른 문구는 그 이름으로만 참조한다(standard/strict 리뷰어도 목록을
+//   본다). 항상 전수 리뷰 스텝은 축소 first review/re-review 문구 없이 전수 문구만 렌더한다.
 // [규칙 8] 이 텍스트는 리뷰어 지침(표시용)이며 실행 권위가 아니다. 스텝 이름/설명 파싱
 //   없이 구조화 필드(reviewIntensity/qaType/deliveryRole/deliveryVerification)만 읽는다.
 
@@ -51,23 +54,30 @@ type IntensityScope = {
   readonly blocking: string;
 };
 
-const LIGHT_BLOCKING_LIST =
+// [Rework 1] 다른 강도를 가리키는 이름("light blocking list")으로는 참조하지 않는다.
+//   이 목록은 모든 강도 섹션에서 "Always blocking" 줄로 한 번 출력된다.
+const ALWAYS_BLOCKING_LIST =
   "fabricated or contradicted facts or numbers (fabricated includes a claim unsupported by its declared sources), missing required items (omissions), wrong links, and internal path or secret exposure";
+
+// 항상 전수 리뷰 스텝(delivery readback/deliveryVerification)에 적용하는 전수 문구.
+//   이 스텝에는 축소 first review/re-review 문구를 렌더하지 않는다(모순 제거).
+const FULL_FIRST_REVIEW = "run a full review of all criteria.";
+const FULL_RE_REVIEW = "run the full review again — the full checklist, not a narrower scope.";
 
 const INTENSITY_SCOPE: Record<QaReviewIntensity, IntensityScope> = {
   light: {
     firstReview: "cover key claims, numbers, omissions, links, and path or secret exposure.",
-    reReview: "re-check the prior findings plus the parts the fix changed, judged against the light blocking list.",
-    blocking: LIGHT_BLOCKING_LIST,
+    reReview: "re-check the prior findings plus the parts the fix changed, judged against the Always blocking list.",
+    blocking: "only the Always blocking list — nothing else blocks at light intensity.",
   },
   standard: {
     firstReview: "cover all criteria of this rubric for this step.",
     reReview: "re-check the prior findings plus the parts the fix touched.",
-    blocking: "the light blocking list plus any defect that prevents safe or useful use of the deliverable.",
+    blocking: "the Always blocking list plus any defect that prevents safe or useful use of the deliverable.",
   },
   strict: {
-    firstReview: "run a full review of all criteria.",
-    reReview: "run the full review again — the full checklist, not a narrower scope.",
+    firstReview: FULL_FIRST_REVIEW,
+    reReview: FULL_RE_REVIEW,
     blocking: "any defect that prevents safe or useful use of the deliverable; ambiguous evidence for a required claim in scope also blocks.",
   },
 };
@@ -80,24 +90,27 @@ const INTENSITY_SCOPE: Record<QaReviewIntensity, IntensityScope> = {
 export function renderQaReviewIntensityPolicySection(step: QaReviewIntensityStep | null | undefined): string[] {
   const intensity = resolveQaReviewIntensity(step);
   const scope = INTENSITY_SCOPE[intensity];
+  // 항상 전수 리뷰 스텝은 하나의 유효 범위만 렌더한다: 전수 first review + 전수 re-review.
+  const alwaysFull = isAlwaysFullReviewQaStep(step);
   return [
     `## QA review intensity: ${intensity}`,
     "",
     "This section is the single common source for this step's review scope and severity. It governs over other generic wording in this rubric (for example the Outcome review standard, the Verification Before Completion section, and Delivery Verification text).",
     "A mission final gate or Delivery Verification criteria are always reviewed in full.",
-    ...(isAlwaysFullReviewQaStep(step)
+    ...(alwaysFull
       ? [
-          "This step is a delivery readback or delivery-verification step (`qaType: \"delivery\"`, `deliveryRole: \"publication-verify\"`, or `deliveryVerification: \"required\"`): it is reviewed in full every time — this overrides the step's reviewIntensity.",
+          "This step is a delivery readback or delivery-verification step (`qaType: \"delivery\"`, `deliveryRole: \"publication-verify\"`, or `deliveryVerification: \"required\"`): it is reviewed in full every time — this overrides the step's reviewIntensity, so the First review and Re-review below are both full reviews.",
         ]
       : []),
     "",
-    `- First review: ${scope.firstReview}`,
-    `- Re-review: ${scope.reReview}`,
+    `- First review: ${alwaysFull ? FULL_FIRST_REVIEW : scope.firstReview}`,
+    `- Re-review: ${alwaysFull ? FULL_RE_REVIEW : scope.reReview}`,
+    `- Always blocking: ${ALWAYS_BLOCKING_LIST}.`,
     `- Blocking: ${scope.blocking}`,
     "- Report every finding from the first review at once; do not hold findings back for a later round.",
     "- A PASS verdict may note remaining nonblocking observations in `reason`; blocking defects belong in `findings`.",
     "- Read each file under review once, in sections; do not re-read unchanged files or repeat identical probes.",
-    "- A newly seen defect outside the re-review scope is raised only if it is on the light blocking list. Fabricated facts, omissions, and safety or exposure defects always block.",
+    "- A newly seen defect outside the re-review scope is raised only if it is on the Always blocking list. Fabricated facts, omissions, and safety or exposure defects always block.",
     "",
     "Evidence floor: every required claim or delivery readback in this review's scope needs evidence; missing or unverifiable evidence blocks at every intensity. Strict additionally blocks on ambiguous evidence for a required claim in scope.",
     "How the generic gate text applies: The generic Verification Before Completion section alone does not require a full review. In that section, \"fresh evidence\" and \"every required claim\" refer to the claims in this review's scope; on a re-review, parts outside the scope rely on the previous review.",
@@ -115,7 +128,7 @@ export function renderQaRecheckScopeDirective(step: QaReviewIntensityStep | null
   }
   switch (resolveQaReviewIntensity(step)) {
     case "light":
-      return "then re-check only those findings and the parts the fix changed, judged against the light blocking list";
+      return "then re-check only those findings and the parts the fix changed, judged against the QA rubric's Always blocking list";
     case "strict":
       return "then continue the full checklist";
     default:
