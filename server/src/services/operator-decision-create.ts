@@ -15,6 +15,7 @@ import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-f
 import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./missions/terminal-cleanup-fence.js";
 import { assertMissionLatestCompletedRunRejectsOperatorDecision, assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection, resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
+import { HUMAN_WAIT_REQUEST_KEY_PREFIX, HUMAN_WAIT_SOURCE_TYPE } from "./workflow/human-wait-engine-card.js";
 import { scheduleRecoveryAnalysisPostCommit } from "./recovery/recovery-post-commit.js";
 import { classifyNonRestartableFailure, guardCreateDecisionOptions, type NonRestartableFailureClass } from "./missions/human-card-options-contract.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "./missions/workflow-restart-option.js";
@@ -156,6 +157,16 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
 
   async function create(companyId: string, rawInput: unknown, actor: OperatorDecisionActor) {
     const validated = validateAndHashOperatorDecisionCreate(rawInput);
+    // [APPROVAL-GATE-1224 7] 예약된 human_wait 표면은 공개 생성 경로에서 받지 않는다 — 엔진 직접 삽입만
+    //   허용한다(공용 스키마·validateAndHashOperatorDecisionCreate 검사는 엔진도 쓰므로 여기서만 검사).
+    const reservedSurface = validated.input.requestKey.startsWith(HUMAN_WAIT_REQUEST_KEY_PREFIX)
+      ? "request_key_prefix" : validated.input.sourceType === HUMAN_WAIT_SOURCE_TYPE ? "source_type" : null;
+    if (reservedSurface != null) {
+      throw unprocessable(
+        "human-wait: 요청 키 접두어와 workflow_human_wait source type 은 워크플로 엔진 전용 예약 표면입니다.",
+        { code: "human_wait_surface_reserved", reserved: reservedSurface },
+      );
+    }
     await assertCreateOwnership(companyId, validated.input, actor);
     const preflightMissionIds = await resolveOperatorDecisionFenceMissionIds(db, companyId, validated.input);
     await assertOperatorDecisionMissionsOpen(db, companyId, preflightMissionIds);
