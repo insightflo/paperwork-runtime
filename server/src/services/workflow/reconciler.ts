@@ -22,6 +22,7 @@ import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js"
 import { settleTerminalToolQueueClaims } from "./tool-queue-terminal-settlement.js";
 import { reconcileGateACheckpointStalls } from "./decision-gate-a-evaluator.js";
 import { reconcilePendingDecisionGateOutcomes } from "./decision-gate-outcome-backprop.js";
+import { hasPendingHumanWaitEngineCard, reconcileHumanWaitResumableRuns } from "./human-wait-engine-card.js";
 
 const DEFAULT_ORPHAN_STEP_RECONCILE_INTERVAL_MS = 3_600_000;
 let lastOrphanStepReconcileAtMs: number | null = null;
@@ -152,6 +153,14 @@ export async function reconcileStuckWorkflowRuns(
           ),
         );
 
+      // [APPROVAL-GATE-1224 사람 대기 면제] pending human_wait 단계의 엔진 카드가 pending/resolved 면
+      //   stuck 실패 처리에서 제외한다(카드 없으면 기존대로 실패 — 게이트 미도달).
+      if (await hasPendingHumanWaitEngineCard(db, { companyId: run.companyId, workflowRunId: run.id,
+        pendingSteps: pendingSteps.map((s) => ({ stepId: s.stepId, executionGeneration: s.executionGeneration })) })) {
+        results.push({ runId: run.id, action: "skipped", reason: "Run is waiting on a human decision" });
+        continue;
+      }
+
       // [run-terminal-boundary v1] 경계 종결과 선점평가가 같은 stepRun 사실을 소비한다(1회 적재).
       const boundaryStepRuns = boundaryEnabled
         ? await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id))
@@ -244,11 +253,14 @@ export async function reconcileWorkflow(
     workflowChildWaitsReconciled: number;
     gateAStallsEvaluated: number;
     decisionGateOutcomesSettled: number;
+    humanWaitRunsResumed: number;
   }> {
   const timeoutMinutes = options.timeoutMinutes ?? 60;
 
   const retryResults = await reconcileDueWorkflowStepRetries(db);
   const runnableWakeupResults = await reconcileRunnableWorkflowStepWakeups(db);
+  // [APPROVAL-GATE-1224] 사람 응답 반영/sweep 취소 run 을 deadlock·stuck 보다 먼저 이어준다(5b 재무장 선행).
+  const humanWaitResumeResults = await reconcileHumanWaitResumableRuns(db);
   const deadlockedResults = await reconcileDeadlockedWorkflowRuns(db);
   // [workflow child step] stuck-run 회복 "이전"에 자식 대기 회복을 실행한다(fix round P1-7):
   //   방금 종말한 자식은 stuck force-fail 보다 먼저 completion 으로 치유된다.
@@ -283,5 +295,6 @@ export async function reconcileWorkflow(
     workflowChildWaitsReconciled: workflowChildWaitResults.filter((r) => r.action === "recovered").length,
     gateAStallsEvaluated,
     decisionGateOutcomesSettled,
+    humanWaitRunsResumed: humanWaitResumeResults.synced,
   };
 }
