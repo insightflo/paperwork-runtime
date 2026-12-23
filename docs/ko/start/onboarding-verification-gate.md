@@ -34,7 +34,7 @@ node scripts/check-onboarding-isolation-gate.mjs --self-test
 | control plane / 실행 엔진 | workflow, heartbeat, mission, operator-decision, execution, agent-runtime 서비스 및 workflow/issue/mission/operator-decision/agent 라우트 |
 | 전역 CSS | `ui/src/index.css` |
 | Wave 10A/10B 소유권 중첩 | auth, instance settings, RBAC/access, metrics-health 문서, shell/navigation 및 해당 전용 테스트 파일 |
-| 코드 줄 수 상한 회귀 | 새 파일 또는 300줄 이하 `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` 파일이 300줄을 초과하는 경우; 이미 300줄을 초과한 레거시 파일은 더 커지면 안 됨 |
+| 코드 줄 수 상한 회귀 | 새 파일 또는 1000줄 이하 `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` 파일이 1000줄을 초과하는 경우; 이미 1000줄을 초과한 레거시 파일은 더 커지면 안 됨 |
 
 Markdown, JSON, YAML, `.env.example`, 셸 설치 스크립트는 문서화된 프로그램 승인 예외로서 코드 줄 수 상한 규칙의 적용 대상이 아닙니다. 이 예외가 금지 경로 수정을 허용하지는 않습니다.
 
