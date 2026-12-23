@@ -5,6 +5,8 @@ import type { ThinAdapterExecutionContext } from "@paperwork/adapter-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execute } from "./execute.js";
 import { resetPiModelsCacheForTests } from "./models.js";
+import { buildPiPerCallTimeFuseNotice } from "./per-call-time-fuse-notice.js";
+import { resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
 
 async function writeFakePi(commandPath: string): Promise<void> {
   const script = `#!/usr/bin/env node
@@ -180,7 +182,8 @@ describe("pi_local thin execute contract", () => {
       expect(captured.argv[captured.argv.indexOf("--append-system-prompt") + 1]).toBe("prepared system instructions");
       expect(captured.argv[captured.argv.indexOf("--skill") + 1]).toBe(skillsDir);
       expect(captured.argv[captured.argv.indexOf("--session") + 1]).toBe(session);
-      expect(JSON.parse(captured.input)).toMatchObject({ type: "prompt", message: "prepared prompt body" });
+      const promptLine = JSON.parse(captured.input) as { type: string; message: string };
+      expect(promptLine).toMatchObject({ type: "prompt", message: `prepared prompt body\n\n${buildPiPerCallTimeFuseNotice(resolvePiPerCallTimeFuseConfig({}))}` });
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
