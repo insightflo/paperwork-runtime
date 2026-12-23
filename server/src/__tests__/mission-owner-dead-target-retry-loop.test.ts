@@ -116,9 +116,13 @@ describeEP("mission owner dead-target retry loop prevention", () => {
       originKind: "workflow_execution", status: "done", title: "Terminal source",
     });
     await svc.runMainExecutorSupervision({ missionId: base.missionId, staleAfterMinutes: 1, now: new Date() });
+    // [DEAD-TARGET-LIVE-PROGRESS-1] owner action 은 in_progress 로 둔다 — settlement 이 todo/blocked
+    //   unblock 을 종결 소스에 same-tick 종결(done) 시키므로, “열린 owner action × 종결 소스”가
+    //   틱 간 지속되는 실제 형태는 in_progress(비-settleable)뿐이다. 종결된 쌍의 무조건 억제는
+    //   dead-target-live-progress.test.ts 가 담당한다.
     const ownerAction = await issueService(db).create(base.companyId, {
       assigneeAgentId: base.ownerAgentId, missionId: base.missionId,
-      originKind: "mission_main_executor_unblock", originId: source.id, status: "todo",
+      originKind: "mission_main_executor_unblock", originId: source.id, status: "in_progress",
       title: "Unblock for a terminal source",
     });
     await db.update(issues).set({ createdAt: new Date(Date.now() - 40 * 60 * 1000) })
