@@ -79,6 +79,9 @@ export function classifyWorkProductFailure(input: {
       cause: "run이 산출물 파일 경로를 보고했지만 issue에 공식 workProduct가 등록되지 않아 mission artifact gate가 해당 이슈를 block함.",
       solution: "산출물 파일을 지정된 출력 디렉터리에 만들고 Workflow API(POST /api/issues/:id/workflow/artifacts)로 등록한다. comment/stdout/[ARTIFACT] 마커는 등록 권한이 아니므로 의존하지 않는다.",
       errorCode: "workproduct_registration_missing",
+      // [S4-1] 이 교훈은 에이전트가 행동으로 실천 가능하다(등록 API 호출) — 주입 대상 audience='agent'.
+      //   audience 누락 시 기본값 'ops'로 저장돼 searchRelevant 주입 게이트에서 영구 제외된다.
+      audience: "agent",
     },
   };
 }
