@@ -6,6 +6,7 @@ import type { WorkflowExecutionContext, WorkflowStep } from "./dag-engine.js";
 import { logActivity } from "../activity-log.js";
 import { checkDependencyFreshness } from "./control-flow/structural-completion.js";
 import { loadWorkflowApiFindings } from "./validation-verdict-ledger.js";
+import { renderQaRecheckScopeDirective } from "./qa-review-intensity.js";
 import { wakeExistingWorkflowStepIssue } from "./workflow-step-wake.js";
 
 type ValidationIssueState = Pick<typeof issues.$inferSelect,
@@ -108,7 +109,7 @@ async function commentOnValidationRecheckQueued(input: {
       "",
       ...(input.priorFindings && input.priorFindings.length > 0
         ? [
-          "**Verify these previous REQUEST_CHANGES findings FIRST**, then continue the full checklist:",
+          `**Verify these previous REQUEST_CHANGES findings FIRST**, ${renderQaRecheckScopeDirective(input.step)}:`,
           ...input.priorFindings.map((finding) => `- [${finding.layer}] ${finding.id}: ${finding.summary}`),
           "",
         ]
