@@ -8,6 +8,7 @@ import { captureQaCorrectionExecutionIdentity, isClaimDiscoveryHold, QaCorrectio
 import { isC5PreInvocationRollback, QaRemediationAdmissionHold, readC5NotInvokedProof, type QaRemediationSharedAdmissionRuntime }
   from "./workflow/control-flow/qa-remediation-admission-root.js";
 import { conflict, HttpError } from "../errors.js";
+import { logger } from "../middleware/logger.js";
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
 import { budgetService } from "./budgets.js";
@@ -331,8 +332,10 @@ export type QueueClaims = {
   selectWakeCandidates: (slots: number) => Promise<MergedQueueWakeCandidate[]>;
   /** walk 위치의 wake 하나를 승격한다(승격 실패 시 null). */
   promoteWake: (wakeId: string) => Promise<Run | null>;
-  /** walk 뒤 꼬리: pause-resume 전달과 deferred owner wake, 오늘 순서 유지. */
-  promoteTail: (limit: number) => Promise<Run[]>;
+  /** walk 뒤 꼬리: pause-resume 전달과 deferred owner wake, 오늘 순서 유지.
+   *   readWindow 는 deferred owner wake 후보 읽기 상한(기본값: 오늘의 4×limit)이다 —
+   *   증분 승격( limit=1 )이 읽기 창까지 4행으로 줄이지 않게 호출자가 따로 전달한다. */
+  promoteTail: (limit: number, readWindow?: number) => Promise<Run[]>;
   claim: (run: Run) => Promise<ClaimOutcome>;
   publish: (run: Run) => void;
 };
@@ -355,6 +358,10 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
   let stopped = false;
   let refresh = false;
   let tailDone = false;
+  // [rework r2 item 3] wake 승격 중 던져진 첫 비-제어신호 오류. pass 나머지를 전부 실행한 뒤
+  //   그대로 재던진다 — 병합 순서로 wake 가 run 앞에 와도 하나의 실패 wake 가 뒤 항목을
+  //   막지 않게 하면서, 호출자가 오류를 기준처럼 그대로 보게 한다(객체 래핑으로 throw undefined 구분).
+  let wakePromotionFailure: { error: unknown } | null = null;
 
   const recordOutcome = (result: ClaimOutcome) => {
     if (result.kind === "claimed") { claimed.push(result.run); return; }
@@ -377,7 +384,21 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
   const tryPromoteWake = async (wakeId: string) => {
     if (wakeAttempted.has(wakeId) || promotions >= slots || waitingBlocked >= slots) return;
     wakeAttempted.add(wakeId);
-    const promoted = await deps.promoteWake(wakeId);
+    let promoted: Run | null;
+    try {
+      promoted = await deps.promoteWake(wakeId);
+    } catch (error) {
+      // [rework r2 item 3] 기준은 run 을 먼저 시도한 뒤 wake 승격 단계에서 예외가 전파됐다.
+      //   병합 순서로 wake 가 run 앞에 오므로 즉시 전파하면 하나의 반복 실패 wake(예: 교정
+      //   wake)가 그 agent 의 이후 모든 queued run 을 막는다. QaCorrectionRootOwnerRequired 는
+      //   의도적 제어 신호(세이브포인트는 교정 작업을 소유할 수 없다)이므로 기준처럼 즉시 전파하고,
+      //   나머지 오류는 경고를 남기고 pass 를 계속 진행한 뒤 끝에서 재던진다. 클레임 오류는
+      //   기준과 같이 여기서 잡지 않는다(claimQueuedRunWithRecoveryGuard 의 결과 계약이 관리한다).
+      if (isQaCorrectionRootOwnerRequired(error)) throw error;
+      logger.warn({ err: error, wakeupRequestId: wakeId }, "heartbeat_queue_wake_promotion_failed");
+      if (!wakePromotionFailure) wakePromotionFailure = { error };
+      return;
+    }
     if (!promoted) return;
     promotions += 1; // 시작하지 못한 승격 항목도 예산에 센다
     deps.publish(promoted);
@@ -404,10 +425,16 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
     }
     if (stopped || claimed.length >= slots) break;
     if (refresh) {
-      // correction_rejected/c5_held refresh: 오늘처럼 queued run 을 다시 읽어 계속 시도한다.
+      // [rework r2 item 1] correction_rejected/c5_held refresh: c5 opt-in 에서는 pass 시작 때 읽은
+      //   run 목록만이 이번 한 바퀴의 대상이다(기준 동작 — 스냅샷 필터). 병합 walk 는 그 목록을 전부
+      //   이미 시도했으므로 DB 재읽기는 pass 도중 생긴 run 을 잠금 안에 끌어들이기만 한다. c5
+      //   opt-in 이 꺼진 경우는 기준처럼 queued run 을 DB 에서 다시 읽는다.
+      const reRead = !c5QueueOptIn;
       refresh = false;
-      const fresh = (await deps.selectRuns()).filter((candidate) => !attempted.has(candidate.run.id));
-      if (fresh.length) { entries = fresh.map(toEntry); continue; }
+      if (reRead) {
+        const fresh = (await deps.selectRuns()).filter((candidate) => !attempted.has(candidate.run.id));
+        if (fresh.length) { entries = fresh.map(toEntry); continue; }
+      }
     }
     if (tailDone) break;
     tailDone = true;
@@ -422,7 +449,9 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
     //   보다 먼저라는 순서는 promoteTail 내부(heartbeat-queue-claim.ts)가 그대로 유지한다.
     for (;;) {
       if (stopped || claimed.length >= slots || promotions >= slots || waitingBlocked >= slots) break;
-      const [run] = await deps.promoteTail(1);
+      // [rework r2 item 2] 읽기 창은 기준처럼 4×남은 슬롯으로 유지한다(증분 승격 limit=1 과 별개).
+      //   창을 넘기지 않으면 막힌 deferred wake 4개 뒤의 claimable 5번째를 슬롯 2개에서 못 읽는다.
+      const [run] = await deps.promoteTail(1, (slots - claimed.length) * 4);
       if (!run) break;
       promotions += 1;
       deps.publish(run);
@@ -431,5 +460,6 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
     if (refresh) continue; // tail 클레임 중 refresh — 다시 run 을 읽어 마저 시도한다.
     break;
   }
+  if (wakePromotionFailure) throw wakePromotionFailure.error; // pass 나머지 실행 후 호출자에게 그대로
   return claimed;
 }

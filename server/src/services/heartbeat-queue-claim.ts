@@ -114,8 +114,10 @@ async function selectMergedQueuedRunCandidates(db: Db, agentId: string): Promise
   });
 }
 
-/** [WAKE-STARVATION-1224] 병합 walk 뒤 꼬리 승격: pause-resume 전달 후 deferred owner wake(오늘 순서). */
-async function promoteFollowupTailForAgent(deps: HeartbeatFollowupQueueDeps, agent: typeof agents.$inferSelect, limit: number) {
+/** [WAKE-STARVATION-1224] 병합 walk 뒤 꼬리 승격: pause-resume 전달 후 deferred owner wake(오늘 순서).
+ *   [rework r2] readWindow 는 deferred owner wake 후보 읽기 상한으로 승격 개수(limit)와 별개다 —
+ *   증분 승격 limit=1 이 기준의 4×남은 슬롯 읽기 창을 4행으로 줄이지 않게 호출자가 전달한다. */
+async function promoteFollowupTailForAgent(deps: HeartbeatFollowupQueueDeps, agent: typeof agents.$inferSelect, limit: number, readWindow?: number) {
   const { db } = deps;
   if (limit <= 0 || is(db, PgTransaction)) return [];
   const promoted: Array<typeof heartbeatRuns.$inferSelect> = [];
@@ -127,7 +129,7 @@ async function promoteFollowupTailForAgent(deps: HeartbeatFollowupQueueDeps, age
     if (child?.status === "queued") promoted.push(child);
   }
   if (promoted.length < limit && deps.promoteDeferredOwner) {
-    promoted.push(...await deps.promoteDeferredOwner(agent, limit - promoted.length));
+    promoted.push(...await deps.promoteDeferredOwner(agent, limit - promoted.length, readWindow));
   }
   return promoted;
 }
@@ -232,7 +234,7 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
           selectRuns: () => selectMergedQueuedRunCandidates(db, agentId),
           selectWakeCandidates: (slots) => selectQueuedWakeupRequestIds(db, agent, slots),
           promoteWake: (wakeId) => promoteQueuedWakeupRequest(followupQueueDeps, agent, wakeId),
-          promoteTail: (limit) => promoteFollowupTailForAgent(followupQueueDeps, agent, limit),
+          promoteTail: (limit, readWindow) => promoteFollowupTailForAgent(followupQueueDeps, agent, limit, readWindow),
           claim: run => claimQueuedRun(run, c5Notifications ?? undefined).then((result) => {
             if (result.kind === "claimed") claimedProbeRunIds.add(result.run.id);
             return result;
