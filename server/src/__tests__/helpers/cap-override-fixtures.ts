@@ -29,7 +29,7 @@ export const MAX_ITER = 1;
 const PRODUCER_COMPLETED = new Date("2026-07-10T00:00:00.000Z");
 const QA_RC_AT = new Date("2026-07-10T00:05:00.000Z");
 const DECISION_AT = new Date("2026-07-10T00:20:00.000Z");
-const RUN_STARTED = new Date("2026-07-09T00:00:00.000Z");
+export const RUN_STARTED = new Date("2026-07-09T00:00:00.000Z");
 const RUN_COMPLETED = new Date("2026-07-10T00:06:00.000Z");
 const PRODUCER_STARTED = new Date("2026-07-09T00:01:00.000Z");
 export const PRODUCER_ISSUE_UPDATED_AT = new Date("2026-07-10T00:07:00.000Z");
@@ -65,6 +65,10 @@ export interface SeedOpts {
   // [task5a2b] frozen variant: run via store.createWorkflowRun (real snapshot capture + creation marker), then restore test-state status/timestamps.
   frozenDefinition?: boolean;
   frozenStepsJson?: (agents: { producerAgentId: string; qaAgentId: string }) => unknown;
+  // [rework findings delivery S2] current official verdict reason/findings — the rework contract
+  //   for the over-cap retry is built from this verdict. Reason never contains finding summaries.
+  verdictReason?: string;
+  verdictFindings?: Array<{ id: string; summary: string; layer: "source_data" | "artifact" }>;
 }
 
 export interface Seed {
@@ -158,7 +162,7 @@ export async function seedCapExhaustedRun(db: Db, overrides: SeedOpts = {}): Pro
     companyId, missionId, workflowRunId, workflowStepRunId: qaStepRunId, issueId: qaIssueId, heartbeatRunId: overrides.heartbeatSeed === false ? null : heartbeatRunId,
     eventType: "workflow_validation_verdict", layer: "workflow_validation", verdict: "request_changes", decision: "request_changes",
     reason: overrides.verdictOrigin ?? "workflow_api", reasonCode: overrides.verdictOrigin ?? "workflow_api", createdAt: overrides.verdictObservedAt ?? QA_RC_AT,
-    payload: { kind: overrides.verdictKind ?? "workflow_validation_verdict", workflowRunId, stepRunId: qaStepRunId, issueId: qaIssueId, verdict: "request_changes", diagnostics: ["fix the gaps"] },
+    payload: { kind: overrides.verdictKind ?? "workflow_validation_verdict", workflowRunId, stepRunId: qaStepRunId, issueId: qaIssueId, verdict: "request_changes", diagnostics: ["fix the gaps"], ...(overrides.verdictReason ? { reason: overrides.verdictReason } : {}), ...(overrides.verdictFindings ? { findings: overrides.verdictFindings } : {}) },
   });
   const capKey = buildQaCapKey({ companyId, workflowRunId, producerStepId: PRODUCER, qaStepId: QA, producerIteration: overrides.producerIteration ?? MAX_ITER, producerCompletedAt: PRODUCER_COMPLETED });
   // owner-action issue: originKind=mission_main_executor_unblock, assignee=mission owner, marker in description.
