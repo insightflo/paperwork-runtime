@@ -8,6 +8,8 @@
 export const DEFAULT_PROVIDER_FAILURE_HOLD_MS = 10 * 60_000; // 10분
 export const DEFAULT_QUOTA_RESET_GRACE_MS = 30_000; // 30초
 export const DEFAULT_QUOTA_FALLBACK_HOLD_MS = 15 * 60_000; // resetsAt 을 모를 때의 기본 홀드 15분
+export const PROVIDER_UNAVAILABLE_KIND = "unavailable" as const;
+export const DEFAULT_PROVIDER_PROBE_LEASE_MS = 15 * 60_000; // 만료 후 1회 프로브의 리스 상한
 
 export type UsageLimitKey = {
   adapterType?: string | null;
@@ -17,10 +19,18 @@ export type UsageLimitKey = {
 
 export type UsageLimitBlockStatus = {
   blocked: boolean;
-  kind: "ready" | "limit" | "failed";
+  kind: "ready" | "limit" | "failed" | "unavailable";
   resetsAtMs: number | null;
   reason?: string;
 };
+
+export type ProviderUnavailableStatus = {
+  unavailable: boolean;
+  reason: string | null;
+  resetsAtMs: number | null;
+};
+
+export type ProviderProbeClaim = "open" | "admitted" | "wait" | "blocked";
 
 export type UsageLimitEntrySnapshot = {
   adapterType: string | null;
@@ -37,13 +47,18 @@ export type UsageLimitGateSnapshot = {
 };
 
 type UsageLimitEntry = {
-  kind: "limit" | "failed";
+  kind: "limit" | "failed" | "unavailable";
   holdUntilMs: number;
   reason: string | null;
   adapterType: string | null;
   provider: string | null;
   model: string | null;
 };
+
+// [provider-unavailable] 만료된 unavailable 항목은 즉시 지우지 않고 tombstone 으로 남겨
+// claimProviderProbe 가 "정확히 한 run 만 재입장" 판정에 쓰게 한다. tombstone 은
+// recordSuccess/재기록으로만 정리된다(키 수는 (adapter, provider, model) 조합 수로 유계).
+type ProviderProbeLease = { runId: string; leaseUntilMs: number };
 
 function normalizePart(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -70,21 +85,23 @@ function finiteMs(value: unknown): number | null {
 
 export function createUsageLimitGate() {
   const entries = new Map<string, UsageLimitEntry>();
+  const probeLeases = new Map<string, ProviderProbeLease>();
 
   function pruneExpired(nowMs: number): void {
     for (const [keyString, entry] of entries) {
+      if (entry.kind === "unavailable") continue; // probe tombstone 은 별도 수명 규칙을 따른다.
       if (entry.holdUntilMs <= nowMs) entries.delete(keyString);
     }
   }
 
   /** 기록한다. neverShorten 이 true 면 기존 홀드가 더 길 때 기존 항목을 유지한다(절대 단축 금지). */
-  function hold(keyString: string, parts: { adapterType: string | null; provider: string | null; model: string | null }, kind: "limit" | "failed", holdUntilMs: number, reason: string | null, neverShorten: boolean): void {
+  function hold(keyString: string, parts: { adapterType: string | null; provider: string | null; model: string | null }, kind: "limit" | "failed" | "unavailable", holdUntilMs: number, reason: string | null, neverShorten: boolean): void {
     const existing = entries.get(keyString);
     if (neverShorten && existing && existing.holdUntilMs > holdUntilMs) return;
     entries.set(keyString, { kind, holdUntilMs, reason, ...parts });
   }
 
-  function snapshotEntry(keyString: string, entry: UsageLimitEntry): UsageLimitEntrySnapshot {
+  function snapshotEntry(keyString: string, entry: UsageLimitEntry & { kind: "limit" | "failed" }): UsageLimitEntrySnapshot {
     const parts = keyPartsFrom(keyString);
     return {
       adapterType: parts.adapterType,
@@ -118,17 +135,75 @@ export function createUsageLimitGate() {
       hold(keyString, keyPartsFrom(keyString), "failed", holdUntilMs, opts?.reason ?? null, false);
     },
 
-    /** 성공 시 이 키의 limit/failed 항목을 즉시 모두 지운다. */
-    recordSuccess(key: UsageLimitKey): void {
-      entries.delete(usageLimitKeyToString(key));
+    /**
+     * [provider-unavailable] 계정 수준 장애 홀드. resetsAtMs 가 미래면 resetsAtMs + grace 까지,
+     * 아니면 now + 기본 홀드(15분)까지 유지하고 절대 짧아지지 않는다. 프로브 lease 도
+     * 정리한다(프로브가 결론났다 — 새 홀드가 다시 막는다). kind 는 "unavailable" 이며
+     * 스냅샷(limit/failed) 표면에는 노출하지 않는다(운영 표면은 기존 계약 유지).
+     */
+    recordProviderUnavailable(key: UsageLimitKey, opts?: { reason?: string | null; resetsAtMs?: number | null; nowMs?: number }): void {
+      const nowMs = opts?.nowMs ?? Date.now();
+      const resetsAtMs = finiteMs(opts?.resetsAtMs);
+      const holdUntilMs =
+        resetsAtMs !== null && resetsAtMs > nowMs
+          ? resetsAtMs + DEFAULT_QUOTA_RESET_GRACE_MS
+          : nowMs + DEFAULT_QUOTA_FALLBACK_HOLD_MS;
+      const keyString = usageLimitKeyToString(key);
+      hold(keyString, keyPartsFrom(keyString), PROVIDER_UNAVAILABLE_KIND, holdUntilMs, opts?.reason ?? null, true);
+      probeLeases.delete(keyString);
     },
 
-    /** 만료 항목을 정리한 뒤 이 키의 차단 상태를 반환한다. */
+    /** [provider-unavailable] 이 키가 계정 수준 장애로 차단 중인지. 만료 tombstone 은 unavailable=false. */
+    isProviderUnavailable(key: UsageLimitKey, nowMs?: number): ProviderUnavailableStatus {
+      const entry = entries.get(usageLimitKeyToString(key));
+      if (!entry || entry.kind !== PROVIDER_UNAVAILABLE_KIND) return { unavailable: false, reason: null, resetsAtMs: null };
+      if (entry.holdUntilMs <= (nowMs ?? Date.now())) return { unavailable: false, reason: entry.reason, resetsAtMs: entry.holdUntilMs };
+      return { unavailable: true, reason: entry.reason, resetsAtMs: entry.holdUntilMs };
+    },
+
+    /**
+     * [provider-unavailable] 만료된 unavailable tombstone 에 대해 정확히 한 run 만 재입장시킨다.
+     *   - 활성 홀드 → "blocked", 한 번도 차단된 적 없는 키 → "open"(lease 를 만들지 않는다).
+     *   - 리스는 이 run 이 release 되거나(PROVIDER_UNAVAILABLE probe lease) 1 바운드 홀드 후 소멸한다.
+     *   - 다른 run 의 라이브 리스 → "wait". 같은 run 의 재클레임 → "admitted".
+     */
+    claimProviderProbe(key: UsageLimitKey, runId: string, opts?: { nowMs?: number; leaseMs?: number }): ProviderProbeClaim {
+      const nowMs = opts?.nowMs ?? Date.now();
+      const keyString = usageLimitKeyToString(key);
+      const lease = probeLeases.get(keyString);
+      if (lease && lease.leaseUntilMs > nowMs) return lease.runId === runId ? "admitted" : "wait";
+      const entry = entries.get(keyString);
+      if (!entry || entry.kind !== PROVIDER_UNAVAILABLE_KIND) return "open";
+      if (entry.holdUntilMs > nowMs) return "blocked";
+      probeLeases.set(keyString, {
+        runId,
+        leaseUntilMs: nowMs + (finiteMs(opts?.leaseMs) ?? DEFAULT_PROVIDER_PROBE_LEASE_MS),
+      });
+      return "admitted";
+    },
+
+    /** [provider-unavailable] 이 run 이 잡은 프로브 리스를 모두 놓아준다(클레임 거부/비-성공 종결 시). */
+    releaseProviderProbeForRun(runId: string): void {
+      for (const [keyString, lease] of probeLeases) {
+        if (lease.runId === runId) probeLeases.delete(keyString);
+      }
+    },
+
+    /** 성공 시 이 키의 limit/failed/unavailable 항목과 프로브 리스를 즉시 모두 지운다. */
+    recordSuccess(key: UsageLimitKey): void {
+      const keyString = usageLimitKeyToString(key);
+      entries.delete(keyString);
+      probeLeases.delete(keyString);
+    },
+
+    /** 만료 항목을 정리한 뒤 이 키의 차단 상태를 반환한다. unavailable 홀드도 차단한다(만료 tombstone 제외). */
     isBlocked(key: UsageLimitKey, nowMs?: number): UsageLimitBlockStatus {
       const atMs = nowMs ?? Date.now();
       pruneExpired(atMs);
       const entry = entries.get(usageLimitKeyToString(key));
-      if (!entry) return { blocked: false, kind: "ready", resetsAtMs: null };
+      if (!entry || (entry.kind === PROVIDER_UNAVAILABLE_KIND && entry.holdUntilMs <= atMs)) {
+        return { blocked: false, kind: "ready", resetsAtMs: null };
+      }
       return {
         blocked: true,
         kind: entry.kind,
@@ -144,7 +219,10 @@ export function createUsageLimitGate() {
       const limitedModels: UsageLimitEntrySnapshot[] = [];
       const failedModels: UsageLimitEntrySnapshot[] = [];
       for (const [keyString, entry] of entries) {
-        (entry.kind === "limit" ? limitedModels : failedModels).push(snapshotEntry(keyString, entry));
+        // unavailable 항목은 게이트 내부 수명(probe tombstone)으로만 존재하고 스냅샷 표면에 노출하지 않는다.
+        if (entry.kind === PROVIDER_UNAVAILABLE_KIND) continue;
+        (entry.kind === "limit" ? limitedModels : failedModels)
+          .push(snapshotEntry(keyString, entry as UsageLimitEntry & { kind: "limit" | "failed" }));
       }
       return { limitedModels, failedModels };
     },
@@ -152,6 +230,7 @@ export function createUsageLimitGate() {
     /** 테스트 격리용: 모든 상태를 지운다. */
     clear(): void {
       entries.clear();
+      probeLeases.clear();
     },
   };
 }
