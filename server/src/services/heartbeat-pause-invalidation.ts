@@ -27,6 +27,7 @@ import { validateQaRemediationCompletionEvidence, type QaRemediationCompletion }
 import { qaRemediationQualityBindingHash } from "./workflow/control-flow/qa-remediation-quality-binding.js";
 import { QA_REMEDIATION_PREPARATION_EVENT_TYPE, QA_REMEDIATION_PREPARATION_SCHEMA_VERSION_V3,
   parseQaRemediationPreparation, type QaRemediationPreparation } from "./workflow/control-flow/qa-remediation-preparation-contract.js";
+import { isQaRemediationPreparationSuperseded } from "./workflow/control-flow/qa-remediation-superseded.js";
 import { readQaRemediationPreparation } from "./workflow/control-flow/qa-remediation-preparation-reader.js";
 import { createQaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
 import { loadLatestQaRemediations } from "./workflow/validation-verdict-ledger.js";
@@ -150,6 +151,11 @@ async function discoverRevocationPreparations(db: Db, targets: readonly Run[]): 
       || !workflowRunIds.includes(p.workflowRunId)) {
       return holdUnproven();
     }
+    // [STUCK-RESERVATION-AND-RUNTIME Stage 1a] superseded 예약은 이 판독에서 건너뛴다 — 그렇지 않으면
+    //   아래 버전 불일치가 holdUnproven(heartbeat_pause_revocation_scope_unproven)을 내서 mission cancel /
+    //   agent pause / budget cancel 이 죽은 예약에 영구 붙잡힌다(사고 A). 잠금 밖 판독이므로 표지는
+    //   쓰지 않고 조건만 평가한다(표지 없이도 판정이 유효해야 resume 직후 cancel 이 성공한다).
+    if (await isQaRemediationPreparationSuperseded(db, p, { writeMarker: false })) continue;
     const [producerStep] = await db.select().from(workflowStepRuns).where(and(
       eq(workflowStepRuns.id, p.producer.stepRunId), eq(workflowStepRuns.workflowRunId, p.workflowRunId),
     ));

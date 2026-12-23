@@ -46,6 +46,9 @@ export type QaReworkFeedback = {
   readonly qaStepId: string;
   readonly qaIssueId: string | null;
   readonly feedback: string | null;
+  /** [rework findings delivery] 구조화 QA 판정 findings(선언 계층 원본). 표시·지시용 데이터일 뿐
+   *    실행 권위가 아니다. null = 미제출/구버전 판정 — 기존 출력과 동일하게 렌더된다. */
+  readonly findings?: readonly WorkflowVerdictFinding[] | null;
 };
 export type ProducerWorkProductRef = {
   readonly title: string;
@@ -139,6 +142,23 @@ export function renderWorkflowReworkComment(contract: WorkflowReworkContract, la
       return `${sectionHeader}${sectionHeader ? "\n" : ""}${body}`;
     })
     .join("\n");
+  // [rework findings delivery] 모든 반려 QA 의 구조 findings 를 계층별로 분리해 한 번만 나열한다.
+  //   source_data 는 renderSourceScopeTag 의 범위 밖 섹션으로만 나온다(생산자 작업 아님),
+  //   findings 가 없는 QA 는 기존 렌더를 그대로 둔다(레거시 계약 바이트 동일 출력).
+  const findingsSections = contract.qaFeedbacks.flatMap((feedback, index) => {
+    const findings = feedback.findings ?? [];
+    if (findings.length === 0) return [];
+    const artifactFindings = findings.filter((finding) => finding.layer === "artifact");
+    const sourceScopeFindings = findings.filter((finding) => finding.layer === "source_data");
+    const header = multi
+      ? t(`#### 검증 ${index + 1}(\`${feedback.qaStepId}\`)의 지적 항목 — [artifact] 항목은 모두 수정`, `#### Findings from QA ${index + 1}: \`${feedback.qaStepId}\` — fix every [artifact] item`)
+      : t("#### 검증 지적 항목 — [artifact] 항목은 모두 수정", "#### QA findings — fix every [artifact] item");
+    return [
+      header,
+      ...artifactFindings.map((finding) => `- [artifact] (${finding.id}) ${finding.summary}`),
+      ...(sourceScopeFindings.length > 0 ? [renderSourceScopeTag(sourceScopeFindings)] : []),
+    ];
+  });
   const instructionSection = contract.producerIssueInstruction
     ? `### Original producer issue instruction (the task this step implements):\n${contract.producerIssueInstruction}`
     : null;
@@ -164,6 +184,7 @@ export function renderWorkflowReworkComment(contract: WorkflowReworkContract, la
     t(`생산 단계 \`${contract.producerStepId}\`를 재작업 상태로 되돌렸습니다. 아래 검증 단계에서 수정을 요청했기 때문입니다. 다음 행동: 기존 산출물에서 지적된 부분과 직접 영향받는 부분만 수정하고, 등록 후 재검을 요청해 주세요. 이 기록은 재실행 완료를 뜻하지 않습니다.`, `Producer step \`${contract.producerStepId}\` was reset for rework because the following QA validator(s) requested changes. Next action: revise the flagged and directly affected parts of prior work products, register them, then request recheck. This record does not confirm re-execution.`),
     qaList,
     t(`- 재작업 회차: ${contract.iterationLabel}`, `- Rework iteration: ${contract.iterationLabel}`),
+    ...findingsSections,
     instructionSection,
     ownProductsSection,
     surgicalSection,
@@ -204,7 +225,27 @@ function readQaFeedback(value: unknown): QaReworkFeedback | null {
     qaStepId,
     qaIssueId: readString(record.qaIssueId),
     feedback: readString(record.feedback),
+    // [rework findings delivery] 항목 단위로 걸러낸다 — 한 항목이 깨져도 나머지 계약/유효 항목을
+    //   잃지 않는다(Gate 1: readQaFeedback filters findings item by item, never the whole array).
+    findings: readFindings(record.findings),
   };
+}
+
+/** 저장된 findings 읽기 — 유효 항목이 하나도 없으면 null(레거시 계약과 동일 취급). */
+function readFindings(value: unknown): readonly WorkflowVerdictFinding[] | null {
+  if (!Array.isArray(value)) return null;
+  const findings = value.map(readFinding).filter((entry): entry is WorkflowVerdictFinding => entry !== null);
+  return findings.length > 0 ? findings : null;
+}
+
+function readFinding(value: unknown): WorkflowVerdictFinding | null {
+  const record = readRecord(value);
+  if (!record) return null;
+  const id = readString(record.id);
+  const summary = readString(record.summary);
+  if (!id || !summary) return null;
+  if (record.layer !== "source_data" && record.layer !== "artifact") return null;
+  return { id, summary, layer: record.layer };
 }
 
 function readWorkProductRefs(value: unknown): readonly ProducerWorkProductRef[] {
