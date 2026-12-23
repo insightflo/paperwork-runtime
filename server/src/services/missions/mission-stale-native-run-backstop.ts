@@ -8,6 +8,7 @@ import {
   type Db,
 } from "@paperwork/db";
 import { liveStepRunClause } from "../workflow/step-run-liveness.js";
+import { hasPendingHumanWaitEngineCard } from "../workflow/human-wait-engine-card.js";
 import {
   ensureDeadTargetHumanEscalation,
   OWNER_DEAD_TARGET_ESCALATION_EVENT,
@@ -197,6 +198,12 @@ export async function ensureStaleNativeRunBackstop(db: Db, input: {
   const liveStep = await db.select({ id: workflowStepRuns.id }).from(workflowStepRuns)
     .where(and(eq(workflowStepRuns.workflowRunId, input.runId), await liveStepRunClause(db))).limit(1);
   if (liveStep.length > 0) return;
+  // [APPROVAL-GATE-1224] 사람 응답 대기 run 은 backstop 예외 — pending human_wait 단계의 엔진 카드가
+  //   pending|resolved 면 재계획/종결 에스컬레이션 카드를 만들지 않는다(같은 공용 면제 조각).
+  if (await hasPendingHumanWaitEngineCard(db, { companyId: input.companyId, workflowRunId: input.runId,
+    pendingSteps: await db.select({ stepId: workflowStepRuns.stepId, executionGeneration: workflowStepRuns.executionGeneration })
+      .from(workflowStepRuns)
+      .where(and(eq(workflowStepRuns.workflowRunId, input.runId), eq(workflowStepRuns.status, "pending"))) })) return;
   if (await isStaleRunWaitingOnBusyExecution(db, { companyId: input.companyId, runId: input.runId, now })) return;
   const staleSince = (latestActivityAt ?? input.lastObservedAt).toISOString();
   const perStep = input.stepRows.filter((row) => row.stepRun.workflowRunId === input.runId)

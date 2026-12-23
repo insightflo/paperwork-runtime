@@ -24,6 +24,7 @@ import {
 import { accessService } from "../services/access.js";
 import { cardSummaryService } from "../services/card-summaries.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../services/operator-decision-currentness.js";
+import { resumeHumanWaitRunAfterResolve } from "../services/workflow/human-wait-engine-card.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
 function requestActor(req: Request): OperatorDecisionActor {
@@ -144,6 +145,8 @@ export function operatorDecisionRoutes(db: Db) {
       await assertCompanyAdminAccess(access, req, decision.companyId);
       const userId = boardUserId(req);
       const result = await write.resolve(decision.id, req.body, userId);
+      // [APPROVAL-GATE-1224] human_wait 엔진 카드는 resolve 뒤(트랜잭션 외부) 대기 run 을 이어준다(동기화 오류는 로그, 200 유지).
+      await resumeHumanWaitRunAfterResolve(db, result.decision);
       // C08 continuation 관리 대상(mission_owner_human_input)은 leased continuation 계약(resolutionRef,
       // reason='operator_decision_resolved', idempotencyKey='...:gN:aM')만 허용한다.
       // 여기서 ad-hoc wakeup을 호출하면 assertOwnerHumanResponseDelivery가 100% 409로 거부하므로

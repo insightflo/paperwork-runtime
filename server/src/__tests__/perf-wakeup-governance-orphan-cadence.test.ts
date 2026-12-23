@@ -25,6 +25,9 @@ const reconcilerMocks = vi.hoisted(() => ({
   settleStuck: vi.fn(async () => ({ runId: "", action: "skipped" })),
   gateA: vi.fn(async () => ({ evaluated: 0, executed: 0, skipped: 0 })),
   decisionGateOutcomes: vi.fn(async () => 0),
+  // [APPROVAL-GATE-1224] reconcileWorkflow 의 새 주기 재개 패스도 다른 패스와 같은 방식으로 목킹한다.
+  humanWaitResume: vi.fn(async () => ({ synced: 0, failed: 0 })),
+  humanWaitExempt: vi.fn(async () => false),
 }));
 
 vi.mock("../services/workflow/retry-reconciler.js", () => ({ reconcileDueWorkflowStepRetries: reconcilerMocks.retry }));
@@ -39,6 +42,10 @@ vi.mock("../services/workflow/rework-liveness.js", () => ({ hasActiveWorkflowRew
 vi.mock("../services/workflow/failure-cascade-finalization.js", () => ({ settleStuckFailureCascade: reconcilerMocks.settleStuck }));
 vi.mock("../services/workflow/decision-gate-a-evaluator.js", () => ({ reconcileGateACheckpointStalls: reconcilerMocks.gateA }));
 vi.mock("../services/workflow/decision-gate-outcome-backprop.js", () => ({ reconcilePendingDecisionGateOutcomes: reconcilerMocks.decisionGateOutcomes }));
+vi.mock("../services/workflow/human-wait-engine-card.js", () => ({
+  reconcileHumanWaitResumableRuns: reconcilerMocks.humanWaitResume,
+  hasPendingHumanWaitEngineCard: reconcilerMocks.humanWaitExempt,
+}));
 
 import {
   buildMissionScopedWakeupRequestQuery,
