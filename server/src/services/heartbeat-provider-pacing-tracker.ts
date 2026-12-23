@@ -98,6 +98,12 @@ export function resolveProviderPacingTarget(
   };
 }
 
+/** [rework r5] 완료 시점 outcome pacing 키: 상속 폴백 필드 + 유효 폴백 run 아님 → 실제 실행 키(gateKey), 그 외엔 오늘의 pacingKey. */
+export function resolveProviderOutcomePacingKey(input: { context: Record<string, unknown>; fallbackRetryRun: boolean; executedTargetKey: ProviderPacingKey; pacingKey: ProviderPacingKey }): ProviderPacingKey {
+  const inheritedFallbackTarget = normalizePart(input.context.fallbackAdapterType) ?? normalizePart(input.context.fallbackProvider) ?? normalizePart(input.context.fallbackModel);
+  return inheritedFallbackTarget !== null && !input.fallbackRetryRun ? input.executedTargetKey : input.pacingKey;
+}
+
 export function createProviderPacingTracker() {
   const rateLimitEvents = new Map<string, number[]>();
   const cooldownUntilByKey = new Map<string, number>();

@@ -98,7 +98,7 @@ import {
   recordProviderUnavailableHold,
   resolveProviderUnavailableFromFailure,
 } from "./provider-unavailable.js";
-import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
+import { globalProviderPacingTracker, resolveProviderOutcomePacingKey, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
 import { abortRunHarnessFanouts } from "./run-harness-executor.js";
 import { isRunHarnessEnabled } from "./run-harness-policy.js";
 import { fireAndForgetRunHarnessTerminalOutcome } from "./run-harness-store.js";
@@ -2711,8 +2711,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       // [s27-w2 usage-limit gate 기록] 완료 런의 실효 (adapterType, provider, model) 로 게이트를 갱신한다.
       //   성공은 해당 키 홀드를 즉시 해제하고, 실패 코드가 쿼터/레이트리밇(limit)이면 쿼터 홀드,
       //   과부하/어댑터 실패(failed)면 프로바이더 실패 홀드를 건다. 종료 인터럽트 런은 기존 계약대로
-      //   실패 후처리 대상이 아니므로 기록하지 않는다. provider/model 은 폴백 오버레이가 반영된
-      //   runtimeConfig 우선, 없으면 폴백 컨텍스트를 본다(결과 모델은 키로 쓰지 않는다).
+      //   실패 후처리 대상이 아니므로 기록하지 않는다. provider/model 은 이 run 이 실제 실행한
+      //   runtimeConfig 만 본다. [rework r5] 상속 폴백 필드(스탬프 불일치 재시도 child)는 게이트/페이싱
+      //   outcome 키를 덮어쓰지 못한다 — 유효한 폴백 run 의 오버레이는 이미 runtimeConfig 에 반영된다.
       // [PROVIDER-OUTAGE-FAILOVER S1b] 계정 수준 provider 장애(quota/entitlement/auth)는 먼저
       //   typed reason 으로 판정해 unavailable 홀드로 게이트에 기록한다. 게이트 기록은 아래
       //   폴백 후보 선택보다 먼저 일어나므로 막힌 1차/후보가 선택에서 제외된다.
@@ -2728,18 +2729,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       {
         const gateKey = buildProviderUnavailableTargetKey({
           adapterType: effectiveAdapterType,
-          entry: {
-            provider: readNonEmptyString(context.fallbackProvider),
-            model: readNonEmptyString(context.fallbackModel),
-          },
           config: {
             provider: readNonEmptyString(runtimeConfig.provider),
             model: readNonEmptyString(runtimeConfig.model),
           },
         });
+        const outcomePacingKey = resolveProviderOutcomePacingKey({ context, fallbackRetryRun: isValidAdapterFallbackRetryRun({ run, context }), executedTargetKey: gateKey, pacingKey });
         if (outcome === "succeeded") {
           globalUsageLimitGate.recordSuccess(gateKey);
-          globalProviderPacingTracker.recordSuccess(pacingKey);
+          globalProviderPacingTracker.recordSuccess(outcomePacingKey);
         } else if (outcome === "failed" && !shutdownInterruptedExit) {
           const gateErrorCode = adapterResult.errorCode ?? null;
           if (providerUnavailableFailure) {
@@ -2755,7 +2753,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           } else if (gateErrorCode === "provider_overloaded" || gateErrorCode === "adapter_failed") {
             globalUsageLimitGate.recordProviderFailure(gateKey, { reason: gateErrorCode });
           }
-          globalProviderPacingTracker.recordAdapterFailure(pacingKey, adapterResult);
+          globalProviderPacingTracker.recordAdapterFailure(outcomePacingKey, adapterResult);
         }
       }
       const codexAuthAutoBlock =
