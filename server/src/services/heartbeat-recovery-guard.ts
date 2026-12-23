@@ -358,9 +358,10 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
   let stopped = false;
   let refresh = false;
   let tailDone = false;
-  // [rework r2 item 3] wake 승격 중 던져진 첫 비-제어신호 오류. pass 나머지를 전부 실행한 뒤
-  //   그대로 재던진다 — 병합 순서로 wake 가 run 앞에 와도 하나의 실패 wake 가 뒤 항목을
-  //   막지 않게 하면서, 호출자가 오류를 기준처럼 그대로 보게 한다(객체 래핑으로 throw undefined 구분).
+  // [rework r2 item 3 / rework r3] wake 승격 중 던져진 첫 비-제어신호 오류(객체 래핑으로 throw undefined 구분).
+  //   재던짐은 클레임된 run 이 없을 때만 한다 — claimed run 이 있는 채로 던지면 호출자의
+  //   catch 경로가 run 을 running 인 채 실행 없이 버리고 pacing 자리까지 샌다. 병합 순서로
+  //   wake 가 run 앞에 와도 하나의 실패 wake 가 뒤 항목을 막지 않게 하는 취지(r2)는 유지된다.
   let wakePromotionFailure: { error: unknown } | null = null;
 
   const recordOutcome = (result: ClaimOutcome) => {
@@ -392,8 +393,9 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
       //   병합 순서로 wake 가 run 앞에 오므로 즉시 전파하면 하나의 반복 실패 wake(예: 교정
       //   wake)가 그 agent 의 이후 모든 queued run 을 막는다. QaCorrectionRootOwnerRequired 는
       //   의도적 제어 신호(세이브포인트는 교정 작업을 소유할 수 없다)이므로 기준처럼 즉시 전파하고,
-      //   나머지 오류는 경고를 남기고 pass 를 계속 진행한 뒤 끝에서 재던진다. 클레임 오류는
-      //   기준과 같이 여기서 잡지 않는다(claimQueuedRunWithRecoveryGuard 의 결과 계약이 관리한다).
+      //   나머지 오류는 경고를 남기고 pass 를 계속 진행한 뒤 끝에서 클레임된 run 이 없을 때만
+      //   재던진다(r3). 클레임 오류는 기준과 같이 여기서 잡지 않는다(claimQueuedRunWithRecoveryGuard
+      //   의 결과 계약이 관리한다).
       if (isQaCorrectionRootOwnerRequired(error)) throw error;
       logger.warn({ err: error, wakeupRequestId: wakeId }, "heartbeat_queue_wake_promotion_failed");
       if (!wakePromotionFailure) wakePromotionFailure = { error };
@@ -460,6 +462,11 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
     if (refresh) continue; // tail 클레임 중 refresh — 다시 run 을 읽어 마저 시도한다.
     break;
   }
-  if (wakePromotionFailure) throw wakePromotionFailure.error; // pass 나머지 실행 후 호출자에게 그대로
+  // [rework r3] claimed run 이 있으면 재던지지 않고 정상 반환한다: 호출자(startNextQueuedRunForAgent)
+  //   의 catch 는 프로브만 반납하고 executeRun 루프에 도달하지 않으므로, 재던지면 이미 running 으로
+  //   클레임된 run 이 실행 없이 버려지고 실행 경로에서만 놓아주는 pacing 자리(만료 없음)까지 샌다.
+  //   경고는 tryPromoteWake 에서 이미 기록했다. 클레임된 run 이 없을 때만 기준처럼 재던져,
+  //   호출자가 실패 wake 를 failed 로 처리하는 기존 보호(promoteOrphanCandidates 등)를 유지한다.
+  if (wakePromotionFailure && claimed.length === 0) throw wakePromotionFailure.error;
   return claimed;
 }

@@ -4,8 +4,10 @@
 // 2) deferred owner wake 읽기 창: promoteTail(1) 증분 승격이 읽기 창(4×남은 슬롯)을 4행으로
 //    줄이지 않게 창을 별도 인자로 전달한다 — 막힌 4개 뒤 claimable 5번째도 슬롯 2개면 도달.
 // 3) wake 승격 예외 격리: 병합 순서로 wake 가 run 앞에 오므로 승격이 던지면 뒤 run 이 전부
-//    막힌다(기준은 run 을 먼저 시도). wake별 catch + 구조화 경고 + pass 나머지 실행 후 첫 오류
-//    재던짐. QaCorrectionRootOwnerRequired 는 의도적 제어 신호라 기준처럼 즉시 전파한다.
+//    막힌다(기준은 run 을 먼저 시도). wake별 catch + 구조화 경고. [rework r3] 클레임된 run 이
+//    있으면 pass 는 정상 반환해 그 run 을 실행하고, 아무것도 클레임하지 못했을 때만 첫 오류를
+//    재던진다(전부 삼키면 실패 wake 의 기존 failed 보호가 사라진다).
+//    QaCorrectionRootOwnerRequired 는 의도적 제어 신호라 기준처럼 즉시 전파한다.
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
@@ -231,7 +233,7 @@ describe("merged heartbeat queue pass contracts (rework r2)", () => {
     for (const wakeId of blocked) expect(await wakeRunId(wakeId)).toBeNull();
   }, 30_000);
 
-  it("[3 model] a throwing oldest wake does not stop the later claimable run; the error surfaces after the rest of the pass", async () => {
+  it("[3 model] a throwing oldest wake does not stop the later claimable run; the pass returns it for execution", async () => {
     const warn = vi.spyOn(logger, "warn");
     const runLater = { id: randomUUID() } as unknown as RunRow;
     const claim = vi.fn(async (): Promise<{ kind: "claimed"; run: RunRow }> => ({ kind: "claimed", run: runLater }));
@@ -244,16 +246,19 @@ describe("merged heartbeat queue pass contracts (rework r2)", () => {
       promoteTail, claim, publish: () => {},
     };
 
-    await expect(claimAvailableHeartbeatRuns(deps, 2)).rejects.toThrow("wake promotion exploded");
+    // [rework r3] claimed run 이 있으면 끝에서 재던지지 않는다 — 호출자의 catch 는 run 을
+    //   running 인 채 실행 없이 버리고 pacing 자리(만료 없음)까지 샌다(경고는 이미 기록됨).
+    const claimed = await claimAvailableHeartbeatRuns(deps, 2);
 
     expect(claim).toHaveBeenCalledTimes(1);         // 뒤의 claimable run 은 시도되었다(막히지 않는다)
     expect(claim).toHaveBeenCalledWith(runLater);
-    expect(promoteTail).toHaveBeenCalledTimes(1);   // pass 나머지(꼬리)까지 실행된 뒤 재던진다
+    expect(claimed).toEqual([runLater]);            // 정상 반환 — 호출자가 이 run 을 실행한다
+    expect(promoteTail).toHaveBeenCalledTimes(1);   // pass 나머지(꼬리)까지 그대로 실행된다
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ wakeupRequestId: "wake-throw" }), "heartbeat_queue_wake_promotion_failed");
     warn.mockRestore();
   }, 30_000);
 
-  it("[3] a throwing correction wake lets the later queued run be claimed and the error still rejects the caller", async () => {
+  it("[3] a throwing correction wake lets the later queued run be claimed and executed; the pass returns normally", async () => {
     const { companyId, agentId, agent } = await seedAgent({ maxConcurrentRuns: 1 });
     const wakeIssue = await seedMissionIssue(companyId, agentId);
     const laterIssue = await seedMissionIssue(companyId, agentId);
@@ -265,10 +270,61 @@ describe("merged heartbeat queue pass contracts (rework r2)", () => {
       onExecute: (runId) => { executed.push(runId); },
     });
 
-    await expect(claimer.startNextQueuedRunForAgent(agentId)).rejects.toThrow("correction delivery exploded");
+    // [rework r3] claimed run 이 있으므로 pass 는 정상 반환한다 — 재던지면 startNextQueuedRunForAgent
+    //   의 catch 가 프로브만 반납하고 executeRun 루프에 도달하지 않아 run 이 running 인 채 실행되지
+    //   않고 pacing 자리까지 샌다(구조화 경고는 tryPromoteWake 에서 이미 기록된다).
+    const pass = await claimer.startNextQueuedRunForAgent(agentId);
 
     expect(claims).toContain(runLater);             // 교정 wake 예외가 뒤 run 클레임을 막지 않는다
-    expect(executed).toEqual([]);                   // pass 재던짐 시 claimed run 은 실행되지 않는다(기존 r4 row 13 계약: 프로브는 claimedProbeRunIds 로 반납)
+    expect(pass.map((run) => run.id)).toEqual([runLater]);
+    await vi.waitFor(() => expect(executed).toEqual([runLater])); // claimed run 은 실행된다
+    expect(await runStatus(runLater)).toBe("running");
+  }, 30_000);
+
+  it("[3 zero] nothing claimed and a throwing wake: the pass still rejects the caller", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const claim = vi.fn(async (): Promise<{ kind: "not_claimed" }> => ({ kind: "not_claimed" }));
+    const deps: QueueClaims = {
+      c5QueueOptIn: true,
+      selectRuns: async () => [],
+      selectWakeCandidates: async () => [{ id: "wake-throw-only", queueClass: 1, queueRequestedAt: minutesAgo(30) }],
+      promoteWake: vi.fn(async (): Promise<RunRow | null> => { throw new Error("wake promotion exploded"); }),
+      promoteTail: vi.fn(async (): Promise<RunRow[]> => []),
+      claim, publish: () => {},
+    };
+
+    // [rework r3 guard] 클레임된 run 이 없을 때만 기준처럼 재던진다 — 전부 삼키면 호출자가
+    //   실패 wake 를 failed 로 처리하는 기존 보호(promoteOrphanCandidates 등)가 사라진다.
+    await expect(claimAvailableHeartbeatRuns(deps, 1)).rejects.toThrow("wake promotion exploded");
+
+    expect(claim).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ wakeupRequestId: "wake-throw-only" }), "heartbeat_queue_wake_promotion_failed");
+    warn.mockRestore();
+  }, 30_000);
+
+  it("[3 once] one slot: the claimed run is executed exactly once", async () => {
+    const { companyId, agentId, agent } = await seedAgent({ maxConcurrentRuns: 1 });
+    const wakeIssue = await seedMissionIssue(companyId, agentId);
+    const laterIssue = await seedMissionIssue(companyId, agentId);
+    await insertCorrectionWake(companyId, agentId, { ...wakeIssue, requestedAt: minutesAgo(30) });
+    const runLater = await insertHeartbeatRun(companyId, agentId, { ...laterIssue, createdAt: minutesAgo(10), status: "queued" });
+    const executed: string[] = [];
+    const claimer = makeQueueClaim(agent, {
+      deliverCorrection: async () => { throw new Error("correction delivery exploded"); },
+      onExecute: (runId) => { executed.push(runId); },
+    });
+
+    const pass = await claimer.startNextQueuedRunForAgent(agentId);
+    await vi.waitFor(() => expect(executed).toEqual([runLater]));
+
+    expect(pass.map((run) => run.id)).toEqual([runLater]);
+    expect(claims.filter((id) => id === runLater)).toHaveLength(1); // 정확히 한 번만 클레임된다
+    expect(await runStatus(runLater)).toBe("running");
+    // 이후 pass: run 이 running 이라 다시 클레임/실행되지 않고, 클레임된 run 이 없으므로 재던진다.
+    //   실행은 그대로 정확히 한 번이다(드레인 재실행·재클레임 없음).
+    await expect(claimer.startNextQueuedRunForAgent(agentId)).rejects.toThrow("correction delivery exploded");
+    await waitForHeartbeatExecutionsToDrain(db, 20_000).catch(() => undefined);
+    expect(executed).toEqual([runLater]);
   }, 30_000);
 
   it("[3 guard] QaCorrectionRootOwnerRequired from a wake propagates immediately and aborts the pass (base control signal)", async () => {
