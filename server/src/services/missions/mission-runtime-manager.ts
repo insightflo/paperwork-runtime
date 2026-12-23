@@ -19,6 +19,8 @@ import { truncateHandoffText } from "./handoff-text-cap.js";
 import { applyMissionDecisionEvidenceStaleness } from "./mission-decision-evidence-staleness.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { isProvablyDeadPid } from "../heartbeat-finalization/dead-terminal-drain-backfill.js";
+import { sharedActiveRunExecutions } from "../heartbeat-execution-state.js";
+import { runningProcesses } from "@paperwork/adapter-utils/server-utils";
 import type { SessionHandoffDecisionLogPointer } from "../session-handoff-artifact.js";
 
 export { MISSION_RUNTIME_WORK_BLOCKING_STATUSES, buildMissionRuntimeKey, assertMissionRuntimeAcceptsWork, ensureMissionAgentRuntime } from "./mission-runtime-admission.js";
@@ -692,11 +694,42 @@ export const MISSION_RUNTIME_BUSY_REAP_GRACE_MS_DEFAULT = 5 * 60 * 1000;
 export const MISSION_RUNTIME_BUSY_REAP_SWEEP_LIMIT = 50;
 
 /**
+ * [STUCK-RESERVATION-AND-RUNTIME Stage 2] process_lost 로 «어댑터 시작 전»에 끝난 own last run 이
+ * busy 를 더 이상 뒷받침하지 않는 조건. 모든 조건이 구조적으로 입증될 때만 면제한다(fail-closed):
+ * - status='failed' AND error_code='process_lost': 오케스트레이터가 어댑터 자식 상실을 확정 판정.
+ *   shadow-terminal-hook 는 모든 종료 기록에 owner 해제를 남기므로 해제만으로는 증명이 아니다.
+ * - process_pid IS NULL: 어댑터가 시작된 적 없음(persistRunProcessMetadata 는 시작 시에만 기록).
+ * - executor_owner_released_at IS NOT NULL: 소유자 해제 완료(quiescence-probe isExecutorProcessAbsent 와 동일 규칙).
+ * - settled_at IS NULL + cutoff 경과: 미정산 종료 run 이 grace 넘게 방치(정상 정산 경로가 이미 죽은 상태).
+ * - in-memory 실행 부재: sharedActiveRunExecutions/runningProcesses 에 없어야 실제로 실행이 아니라고 본다.
+ * 한 조건이라도 아니면 면제 없음 — 살아 있을 가능성이 남으면 busy 는 그대로 보호된다.
+ * pid 가 null 이더라도 owner 미해제면 backing 을 유지한다(isProvablyDeadPid 는 건드리지 않는다).
+ */
+function isProcessLostPreStartRunNotBacking(db: Db, run: {
+  id: string; status: string; errorCode: string | null; settledAt: Date | null;
+  processPid: number | null; executorOwnerReleasedAt: Date | null;
+  finishedAt: Date | null; updatedAt: Date;
+}, lastRunId: string | null | undefined, cutoff: Date | undefined): boolean {
+  if (!cutoff || !lastRunId || run.id !== lastRunId) return false;
+  if (run.status !== "failed" || run.errorCode !== "process_lost") return false;
+  if (run.settledAt !== null) return false;
+  if (run.processPid !== null) return false;
+  if (run.executorOwnerReleasedAt === null) return false;
+  if ((run.finishedAt ?? run.updatedAt).getTime() >= cutoff.getTime()) return false;
+  // 메모리 실행 집합은 DB 가 아니라 프로세스 내 상태다 — 이 서버가 지금 실제로 실행 중이면 면제 불가.
+  if (sharedActiveRunExecutions(db).has(run.id)) return false;
+  if (runningProcesses.has(run.id)) return false;
+  return true;
+}
+
+/**
  * [백킹 런 판정 — 회수기·라이브니스 표시 공용 원천]
  * runtime의 busy를 뒷받침하는 비종료(queued/running) heartbeat run 존재 여부.
  * 1) runtime.currentIssueId와 같은 이슈의 런
  * 2) 같은 미션 소속 이슈의 런(미션 중복 실행 방지와 정합 유지)
  * 3) 이슈 없는 런만 있을 때: currentIssueId가 없는 busy는 이 런일 수 있으므로 보호
+ * 4) [Stage 2] runtime 자신의 last run 이 process_lost 사전호출 종료(위 면제 조건 충족)면
+ *    backing 에서 제외 — run 과 runtime 이 서로를 영구 붙잡는 교착(65f950c1 사고)을 해소한다.
  */
 export async function hasBackingHeartbeatRun(db: Db, runtime: {
   agentId: string;
@@ -705,7 +738,7 @@ export async function hasBackingHeartbeatRun(db: Db, runtime: {
   lastRunId?: string | null;
 }, opts?: { cutoff?: Date }): Promise<boolean> {
   const rows = await db
-    .select({ id: heartbeatRuns.id, status: heartbeatRuns.status, issueId: heartbeatRuns.issueId, processPid: heartbeatRuns.processPid, finishedAt: heartbeatRuns.finishedAt, updatedAt: heartbeatRuns.updatedAt, settledAt: heartbeatRuns.settledAt })
+    .select({ id: heartbeatRuns.id, status: heartbeatRuns.status, issueId: heartbeatRuns.issueId, processPid: heartbeatRuns.processPid, finishedAt: heartbeatRuns.finishedAt, updatedAt: heartbeatRuns.updatedAt, settledAt: heartbeatRuns.settledAt, errorCode: heartbeatRuns.errorCode, executorOwnerReleasedAt: heartbeatRuns.executorOwnerReleasedAt })
     .from(heartbeatRuns)
     .where(and(
       eq(heartbeatRuns.agentId, runtime.agentId),
@@ -714,8 +747,12 @@ export async function hasBackingHeartbeatRun(db: Db, runtime: {
     .limit(20);
   const activeRuns = rows.filter((run) => {
     if (run.status === "queued" || run.status === "running") return true;
-    return !(opts?.cutoff && run.id === runtime.lastRunId && run.settledAt === null
-      && (run.finishedAt ?? run.updatedAt).getTime() < opts.cutoff.getTime() && isProvablyDeadPid(run.processPid));
+    if (opts?.cutoff && run.id === runtime.lastRunId && run.settledAt === null
+      && (run.finishedAt ?? run.updatedAt).getTime() < opts.cutoff.getTime() && isProvablyDeadPid(run.processPid)) {
+      return false;
+    }
+    if (isProcessLostPreStartRunNotBacking(db, run, runtime.lastRunId, opts?.cutoff)) return false;
+    return true;
   });
 
   if (activeRuns.length === 0) return false;

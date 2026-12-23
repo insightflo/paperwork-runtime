@@ -43,11 +43,12 @@ import { currentReplacementRootNotifications } from "../../issue-assignment-wake
 import { captureMechanicalReworkPatterns, computeDefectSignature } from "./knowledge-draft-capture.js";
 import { loadLatestQaRemediations } from "../validation-verdict-ledger.js";
 import type { QaRemediationCompletion } from "./qa-remediation-completion.js";
-import { QA_REMEDIATION_PREPARATION_EVENT_TYPE } from "./qa-remediation-preparation-contract.js";
+import { QA_REMEDIATION_PREPARATION_EVENT_TYPE, parseQaRemediationPreparation, type QaRemediationPreparation } from "./qa-remediation-preparation-contract.js";
 import { hashQaCorrectionPayload } from "./qa-correction-contract.js";
 import { collectQualifiableQaRemediations } from "./qa-remediation-qualification.js";
 import { readQaCorrectionWakeRef } from "../../work-products/qa-correction-producer-attempt.js";
 import { isSettledRemediationSupersededByNonMechanicalRejection } from "./qa-remediation-settled-history.js";
+import { readQaRemediationSupersededMarker } from "./qa-remediation-superseded.js";
 
 export {
   QA_REMEDIATION_EVENT_TYPE,
@@ -130,6 +131,15 @@ export async function tryQaRemediationPass(input: TryQaRemediationInput): Promis
         qaRuns: input.rejectedQas.map(({ qaRun }) => qaRun!) })) {
       return { outcome: "not_applicable", detail: "guarded root and current history re-read found no applicable or attempted effect, or settled mechanical remediation was superseded by a non-mechanical rejection" };
     }
+  }
+  // [STUCK-RESERVATION-AND-RUNTIME Stage 1b] 예약 키(qaRemediationPreparationKey) 에 권한 버전이 없어서,
+  //   producer 재실행 없이 resume 만 한 경우 변하지 않은 QA verdict 로 새 예약을 시도하면 superseded
+  //   행과 같은 키로 충돌해 held/unresolved_conflict 로 끝난다. 현재 요청과 verdict 집합의 키가
+  //   표지 붙은 superseded 예약과 정확히 일치하면 not_applicable 로 통과시켜 일반 producer rework
+  //   경로가 돌아가게 한다(표지는 구조 레코드 — 준비 로직은 건드리지 않고 여기서만 판정한다).
+  if (await hasSupersededMarkerPreparationForCurrentVerdicts(db, request, input.rejectedQas)) {
+    return { outcome: "not_applicable",
+      detail: "a superseded reservation with the exact current preparation key exists; the ordinary producer rework path owns the next cycle" };
   }
   throw new QaRemediationReconcileRequired(request, syncIdentity);
 }
@@ -249,6 +259,40 @@ async function hasRemediationHistory(db: Db, request: {
       eq(workflowTransitionEvents.eventType, QA_REMEDIATION_EVENT_TYPE))),
   ]);
   return preparations.length > 0 || legacy.length > 0;
+}
+
+/**
+ * [Stage 1b] 현재 요청(company/run/producer step)과 현재 verdict 집합의 예약 키와 정확히 같은 키를
+ * 가진 superseded(표지 붙은) 예약이 존재하는가 — qaRemediationPreparationKey 의 구성 요소 대조로
+ * 키 동등성을 판정한다(키 형식은 변경하지 않는다). 현재 verdict 원천을 확정할 수 없으면 일치 불가다.
+ */
+async function hasSupersededMarkerPreparationForCurrentVerdicts(db: Db, request: {
+  companyId: string; workflowRunId: string; producerStepRunId: string; qaStepRunIds: readonly string[];
+}, rejectedQas: TryQaRemediationInput["rejectedQas"]): Promise<boolean> {
+  const currentVerdictEventIds: string[] = [];
+  for (const { qaRun } of rejectedQas) {
+    if (!qaRun?.issueId) return false;
+    const loaded = await loadLatestQaRemediations({ db, companyId: request.companyId, issueId: qaRun.issueId });
+    if (!loaded) return false;
+    currentVerdictEventIds.push(loaded.sourceVerdictEventId);
+  }
+  if (currentVerdictEventIds.length !== request.qaStepRunIds.length) return false;
+  const expectedVerdictKey = [...currentVerdictEventIds].sort().join("+");
+  const rows = await db.select().from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, request.companyId),
+    eq(workflowTransitionEvents.workflowRunId, request.workflowRunId),
+    eq(workflowTransitionEvents.workflowStepRunId, request.producerStepRunId),
+    eq(workflowTransitionEvents.eventType, QA_REMEDIATION_PREPARATION_EVENT_TYPE),
+  ));
+  for (const row of rows) {
+    let preparation: QaRemediationPreparation;
+    try { preparation = parseQaRemediationPreparation(row.payload); } catch { continue; }
+    if (preparation.companyId !== request.companyId || preparation.workflowRunId !== request.workflowRunId
+      || preparation.producer.stepRunId !== request.producerStepRunId) continue;
+    if (preparation.verdicts.map((verdict) => verdict.eventId).sort().join("+") !== expectedVerdictKey) continue;
+    if (await readQaRemediationSupersededMarker(db, preparation)) return true;
+  }
+  return false;
 }
 
 async function captureCompletedRemediationPatterns(input: TryQaRemediationInput, completion: QaRemediationCompletion): Promise<void> {
