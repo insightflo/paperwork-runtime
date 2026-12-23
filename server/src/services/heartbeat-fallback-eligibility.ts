@@ -29,6 +29,36 @@ export const ADAPTER_FALLBACK_ELIGIBLE_FAILURE_CLASSES = Object.freeze({
     recoveryOrder: "fallback_directly",
     note: "truncated length-limited output; fallback directly to the next configured target",
   },
+  provider_quota_exhausted: {
+    eligible: true,
+    recoveryOrder: "provider_unavailable_fallback_directly",
+    note: "account-level quota exhaustion with an explicit reset; provider-unavailable typed path owns the decision",
+  },
+  provider_entitlement_required: {
+    eligible: true,
+    recoveryOrder: "provider_unavailable_fallback_directly",
+    note: "plan/entitlement refusal; provider-unavailable typed path owns the decision",
+  },
+  provider_auth_required: {
+    eligible: true,
+    recoveryOrder: "provider_unavailable_fallback_directly",
+    note: "typed provider auth refusal; provider-unavailable typed path owns the decision",
+  },
+  codex_auth_required: {
+    eligible: true,
+    recoveryOrder: "provider_unavailable_fallback_directly",
+    note: "typed auth code; codex_auth_401_* keeps the existing agent auto-block rule (see provider-unavailable.ts)",
+  },
+  auth_failed: {
+    eligible: true,
+    recoveryOrder: "provider_unavailable_fallback_directly",
+    note: "typed auth failure; provider-unavailable typed path owns the decision",
+  },
+  unauthorized: {
+    eligible: true,
+    recoveryOrder: "provider_unavailable_fallback_directly",
+    note: "typed unauthorized refusal; provider-unavailable typed path owns the decision",
+  },
 } as const);
 
 export const ADAPTER_FALLBACK_INELIGIBLE_FAILURE_CLASSES = Object.freeze({
@@ -70,6 +100,8 @@ export function isConsecutiveNonExecutableFailureCode(
 export type AdapterFallbackEligibilityContext = {
   readonly consecutivePerCallTimeFuseCount?: number;
   readonly consecutiveNonExecutableFailureCount?: number;
+  /** [PROVIDER-OUTAGE-FAILOVER] 계정 수준 provider 장애의 typed reason(하위 코드 테이블 우선). */
+  readonly providerUnavailableReason?: string;
 };
 
 export type AdapterFallbackEligibleFailureClass = keyof typeof ADAPTER_FALLBACK_ELIGIBLE_FAILURE_CLASSES;
@@ -77,7 +109,8 @@ export type AdapterFallbackIneligibleFailureClass = keyof typeof ADAPTER_FALLBAC
 export type AdapterFallbackPromotedFailureClass =
   | AdapterFallbackEligibleFailureClass
   | "per_call_time_fuse_exceeded"
-  | "turn_budget_exceeded";
+  | "turn_budget_exceeded"
+  | "provider_unavailable";
 
 function normalizeEligibilityCount(raw: number | undefined): number {
   return typeof raw === "number" && Number.isFinite(raw) ? Math.floor(raw) : 0;
@@ -90,6 +123,16 @@ export function adapterFallbackEligibility(
   | { eligible: true; failureClass: AdapterFallbackPromotedFailureClass; recoveryOrder: string }
   | { eligible: false; reason: string } {
   if (!errorCode) return { eligible: false, reason: "missing_failure_class" };
+  // [PROVIDER-OUTAGE-FAILOVER] unavailable typed reason 이 있으면 같은 모델 재시도 없이 곧바로
+  // 다음 healthy 폴백으로 간다. 단, 아래 ineligible 표가 의도적으로 금지한 클래스(예산·취소·QA)
+  // 는 이 경로로도 절대 폴백되지 않는다(기존 규칙이 우선한다).
+  if (context?.providerUnavailableReason && !Object.hasOwn(ADAPTER_FALLBACK_INELIGIBLE_FAILURE_CLASSES, errorCode)) {
+    return {
+      eligible: true,
+      failureClass: "provider_unavailable",
+      recoveryOrder: "provider_unavailable_fallback_directly",
+    };
+  }
   const nonExecCount = normalizeEligibilityCount(context?.consecutiveNonExecutableFailureCount);
   if (errorCode === "per_call_time_fuse_exceeded") {
     const count = Math.max(nonExecCount, normalizeEligibilityCount(context?.consecutivePerCallTimeFuseCount));

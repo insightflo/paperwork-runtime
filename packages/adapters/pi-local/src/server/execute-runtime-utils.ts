@@ -24,6 +24,10 @@ const RATE_LIMIT_429_1302_RE = /\b429\b[^\r\n]{0,300}?\b1302\b/i;
 const RATE_LIMIT_429_RE = /\b429\b/i;
 const RATE_LIMIT_TEXT_RE = /(rate limit reached for requests|rate_limit|too many requests)/i;
 const OVERLOAD_RE = /(?:\b(?:503|529)\b|overloaded|service unavailable|temporarily unavailable)/i;
+// [PROVIDER-OUTAGE-FAILOVER S1c] 계정 수준(자격/인증) 오류 패턴. 구조화된 parsed.errors 와
+// 실패 run 의 stderr 에만 적용한다 — 모델 출력/stdout 산문에는 절대 적용하지 않는다.
+const AUTH_REQUIRED_RE = /(?:invalid api key|api key (?:invalid|expired|missing|revoked)|unauthorized|authentication (?:failed|required)|\b401\b[^\r\n]{0,160}?(?:unauthorized|api key|authentication)|\b403\b[^\r\n]{0,160}?(?:forbidden|api key|authentication))/i;
+const ENTITLEMENT_REQUIRED_RE = /(?:upgrade to pro to access this model|plan upgrade required|upgrade your (?:plan|subscription)|subscription (?:required|inactive)|plan (?:upgrade|required) to access)/i;
 
 export function buildPiRuntimeResourceArgs(extensionPath?: string): string[] {
   const compiledExtensionPath = path.join(moduleDir, "tool-output-budget-extension.js");
@@ -81,12 +85,45 @@ export function detectPiRateLimit1302(evidence: { errors: readonly string[]; std
   return classifyPiProviderErrorCode(evidence) === "provider_rate_limited";
 }
 
+export type PiProviderErrorCode =
+  | "provider_rate_limited"
+  | "provider_overloaded"
+  | "provider_auth_required"
+  | "provider_entitlement_required";
+
+/** 계정 수준 오류는 parsed.errors(구조화 CLI 오류 이벤트)와 실패 run 의 stderr 에서만 판정한다. */
+function classifyPiAccountErrorCode(text: string): "provider_auth_required" | "provider_entitlement_required" | undefined {
+  if (AUTH_REQUIRED_RE.test(text)) return "provider_auth_required";
+  if (ENTITLEMENT_REQUIRED_RE.test(text)) return "provider_entitlement_required";
+  return undefined;
+}
+
+function classifyPiAccountErrorFromEvidence(evidence: {
+  errors: readonly string[];
+  stderr: string;
+  exitCode?: number | null;
+}): "provider_auth_required" | "provider_entitlement_required" | undefined {
+  for (const err of evidence.errors) {
+    const code = classifyPiAccountErrorCode(err);
+    if (code) return code;
+  }
+  if (evidence.exitCode == null || evidence.exitCode === 0) return undefined;
+  for (const line of evidence.stderr.split(/\r?\n/)) {
+    const code = classifyPiAccountErrorCode(line);
+    if (code) return code;
+  }
+  return undefined;
+}
+
 export function classifyPiProviderErrorCode(evidence: {
   errors: readonly string[];
   stdout: string;
   stderr: string;
   exitCode?: number | null;
-}): "provider_rate_limited" | "provider_overloaded" | undefined {
+}): PiProviderErrorCode | undefined {
+  // [PROVIDER-OUTAGE-FAILOVER S1c] 계정 수준 코드를 먼저 본다(stdout 스캔 경로를 재사용하지 않는다).
+  const accountCode = classifyPiAccountErrorFromEvidence(evidence);
+  if (accountCode) return accountCode;
   const match = (text: string): "provider_rate_limited" | "provider_overloaded" | undefined =>
     matchesRateLimit1302(text) ? "provider_rate_limited" : OVERLOAD_RE.test(text) ? "provider_overloaded" : undefined;
   for (const err of evidence.errors) {

@@ -6,6 +6,7 @@ import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active
 import { createQueuedStalePromotionFirst } from "./heartbeat-queued-stale-promotion.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { readProviderBackoffContract } from "./heartbeat-overload-backoff.js";
+import { isRunWaitingOnBlockedPrimary } from "./heartbeat-blocked-primary.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Agent = typeof agents.$inferSelect;
@@ -71,14 +72,8 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
     const liveIds = new Set<string>();
     const observedAt = new Date();
     for (const run of runs) {
-      if (deps.hasLiveTrackedChild(run.id)) {
-        liveIds.add(run.id);
-        continue;
-      }
-      if (isWithinFreshPromotionHandoff(run, observedAt)) {
-        liveIds.add(run.id);
-        continue;
-      }
+      if (deps.hasLiveTrackedChild(run.id)) { liveIds.add(run.id); continue; }
+      if (isWithinFreshPromotionHandoff(run, observedAt)) { liveIds.add(run.id); continue; }
       if (!deps.hasActiveExecution(run.id)) continue;
       const timeoutMs = await deps.resolveActiveExecutionTimeoutMs(run, deps.activeExecutionTimeoutMs);
       if (timeoutMs > 0 && observedAt.getTime() - run.updatedAt.getTime() <= timeoutMs) liveIds.add(run.id);
@@ -139,6 +134,10 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       if (current.issueId && (await operatorApprovalWaitService(conn).markerForIssue(current.issueId)).waiting) return null;
       const [agent] = await tx.select().from(agents).where(and(eq(agents.id, current.agentId), eq(agents.companyId, current.companyId))).limit(1);
       if (!agent) return null;
+      // [PROVIDER-OUTAGE-FAILOVER S2b] blocked-primary 대기(모든 target 차단/오버라이드 핀/프로브 대기)는
+      //   stale_queued 실패로 정산하지 않는다. 블록이 끝나면 클레임 판정이 스스로 대체/재입장하고,
+      //   이 판정은 후계 run/unblock 액션을 스스로 만들지 않는다.
+      if (await isRunWaitingOnBlockedPrimary({ db: conn, run: current, agent })) return null;
       if (await capacityIsPositivelyFull(conn, current.companyId, agent)) return null;
 
       const now = new Date();
@@ -210,10 +209,9 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
 
     for (const snapshot of staleRuns) {
       try {
-        // [promote-first] capacity 가 비어 있으면 실패 전환 전에 승격을 먼저 시도한다(lock 밖).
-        // promoter 가 실제로 run 을 시작하면 여기서 종료하고, 못 시작했으면 그 이유를 outcome 으로
-        // 받아 아래 구조화 이벤트에 기록한다. agent-start-lock 내부에서 promoter 를 부르면
-        // deadlock 위험이 있으므로 반드시 failStaleRun 이전 lock 밖에서 실행한다.
+        // [promote-first] capacity 가 비어 있으면 실패 전환 전에 승격을 먼저 시도한다(lock 밖 —
+        // agent-start-lock 안에서 promoter 를 부르면 deadlock 위험이 있다). 승격 결과는 outcome 으로
+        // 아래 구조화 이벤트에 기록한다.
         const promoteFirst = await promoteStaleQueuedRunBeforeFailure(snapshot, queueStartAttempted);
         if (promoteFirst.outcome === "promoted_started") continue;
         const failedRun = await failStaleRun(snapshot, thresholdMs);
@@ -235,8 +233,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
           eventType: "lifecycle", stream: "system", level: "error", message,
           payload: { queuedStaleThresholdMs: thresholdMs, promoteFirst: promoteFirst.outcome },
         });
-        // [structured metadata] 승격 우선 시도 결과를 포함한 queue 전이 기록. 자연어 파싱 없이
-        // 구조화 payload 로만 남긴다(재발 탐지/운영 관측용; 실행 권한은 이 이벤트에 없다).
+        // [structured metadata] 승격 우선 시도 결과를 포함한 queue 전이 기록(구조화 payload 전용, 실행 권한 없음).
         await deps.recordQueueTransitionEvent({
           companyId: failedRun.companyId,
           issueId: failedRun.issueId,

@@ -232,6 +232,27 @@ export async function writeHeartbeatRunContextSnapshot(
   await db.update(heartbeatRuns).set({ contextSnapshot, updatedAt }).where(eq(heartbeatRuns.id, runId));
 }
 
+/**
+ * Metadata-only queued-fenced context write in the designated heartbeat write module.
+ * Same values as writeHeartbeatRunContextSnapshot, but the WHERE keeps status = 'queued' so a run
+ * that already left the queue is never stamped; returns the updated row (undefined when no queued
+ * row matched). [PROVIDER-OUTAGE-FAILOVER-1 CI conformity] persistOrReleaseProbe routes its
+ * substitution/strip stamp through here so heartbeat_runs writes stay in the chokepoint layer.
+ */
+export async function writeQueuedHeartbeatRunContextSnapshot(
+  db: Db,
+  runId: string,
+  contextSnapshot: Record<string, unknown>,
+  updatedAt: Date,
+): Promise<typeof heartbeatRuns.$inferSelect | undefined> {
+  const [updated] = await db
+    .update(heartbeatRuns)
+    .set({ contextSnapshot, updatedAt })
+    .where(and(eq(heartbeatRuns.id, runId), eq(heartbeatRuns.status, "queued")))
+    .returning();
+  return updated;
+}
+
 /** Activity keepalive for an in-flight running heartbeat run (no status transition). */
 export async function touchHeartbeatRunUpdatedAt(
   db: Db,

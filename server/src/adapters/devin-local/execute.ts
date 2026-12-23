@@ -30,6 +30,14 @@ function firstNonEmptyLine(text: string): string {
   return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 }
 
+// [PROVIDER-OUTAGE-FAILOVER S1a] 계정 수준 자격 오류(요금제 업그레이드 필요)는 실패 run 의
+// stderr 에서만 판정한다. stdout 은 모델 출력이므로 절대 스캔하지 않는다.
+const DEVIN_ENTITLEMENT_REQUIRED_RE = /upgrade to pro to access this model/i;
+
+export function isDevinLocalEntitlementRequiredStderr(stderr: string): boolean {
+  return typeof stderr === "string" && DEVIN_ENTITLEMENT_REQUIRED_RE.test(stderr);
+}
+
 function resolveExtraArgs(config: Record<string, unknown>): string[] {
   const extraArgs = asStringArray(config.extraArgs);
   return extraArgs.length > 0 ? extraArgs : asStringArray(config.args);
@@ -165,13 +173,14 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   const exitCode = proc.exitCode;
   const failed = (exitCode ?? 0) !== 0 || Boolean(proc.signal);
   const unknownSession = Boolean(resumeSessionId && failed && isDevinLocalUnknownSessionError(proc.stdout, proc.stderr));
+  const entitlementRequired = failed && !unknownSession && isDevinLocalEntitlementRequiredStderr(proc.stderr);
   const sessionId = unknownSession ? null : (parsed.sessionId ?? resumeSessionId);
   const sessionParams = sessionId ? { sessionId, cwd } : null;
   const stderrLine = firstNonEmptyLine(proc.stderr);
   return {
     exitCode, signal: proc.signal, timedOut: false,
     errorMessage: failed ? stderrLine || `Devin exited with code ${exitCode ?? -1}` : null,
-    errorCode: unknownSession ? "unknown_session" : null,
+    errorCode: unknownSession ? "unknown_session" : entitlementRequired ? "provider_entitlement_required" : null,
     usage: parsed.usage, sessionId, sessionParams, sessionDisplayId: sessionId,
     provider: "devin", biller: "devin", model, billingType: billing.billingType, costUsd: billing.costUsd,
     resultJson: { stdout: proc.stdout, stderr: proc.stderr },
