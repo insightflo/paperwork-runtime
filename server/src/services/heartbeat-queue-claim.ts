@@ -113,7 +113,10 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     const result = await claimQueuedRunWithRecoveryGuard({
       db, sharedAdmission, cancelRun, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
     }, claimRun);
-    if (result.kind !== "claimed" && result.kind !== "c5_held" && result.kind !== "root_deferred") {
+    // [PROVIDER-OUTAGE-FAILOVER rework r3] "claimed" 가 아니면 프로브 리스를 항상 반납한다: run 이
+    //   시작되지 않고 queued 로 남는 c5_held/root_deferred 도 executeRun 경로를 타지 않으므로
+    //   heartbeat.ts 의 반납은 절대 일어나지 않고 리스가 15분 붙잡힌다(검증자 D1 잔건).
+    if (result.kind !== "claimed") {
       releaseBlockedPrimaryProbe();
     }
     if (result.kind === "claimed") globalProviderPacingTracker.acquire(result.run.id, pacingTarget.key, result.run.agentId);

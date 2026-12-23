@@ -196,7 +196,10 @@ export function createUsageLimitGate() {
       if (entry && entry.kind === PROVIDER_UNAVAILABLE_KIND && entry.holdUntilMs > nowMs) return "blocked";
       // [rework r2] tombstone 은 entries 의 만료 unavailable 항목 또는 대체된 unavailableTombstones
       //   둘 다에서 온다 — 어느 쪽이든 정확히 한 run 만 재입장시킨다(없으면 open).
-      if (!entry || (entry.kind !== PROVIDER_UNAVAILABLE_KIND && !unavailableTombstones.has(keyString))) return "open";
+      // [rework r3] ordinary limit/failed 가 tombstone 을 대체한 뒤 만료되어 pruneExpired(isBlocked/
+      //   getSnapshot) 로 entry 자체가 지워져도 `!entry` 로 open 을 내면 안 된다 — 보장은
+      //   recordSuccess 까지 entry 존재 여부와 무결하게 살아 있어야 한다.
+      if ((!entry || entry.kind !== PROVIDER_UNAVAILABLE_KIND) && !unavailableTombstones.has(keyString)) return "open";
       probeLeases.set(keyString, {
         runId,
         leaseUntilMs: nowMs + (finiteMs(opts?.leaseMs) ?? DEFAULT_PROVIDER_PROBE_LEASE_MS),
