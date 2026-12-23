@@ -62,14 +62,16 @@ describe('PAQO agent artifact tools', () => {
   it('keeps ordinary non-artifact legacy fields byte-identical to pre-314 plus validated additive binding', () => {
     const units = [{ id: 'build', title: 'Build', toolNames: ['search'], toolArgs: { query: 'paper' } },
       { id: 'qa', title: 'Review', type: 'qa', qaType: 'action' }];
-    // revisionDescriptionBinding and autoSplitEvaluation are additive keys of this revision: project exactly
-    // those keys away (shallow copy + delete, key order preserved) so the remaining legacy structure still hashes
-    // to the original pre-314 guard. No other field is hidden, deleted or weakened.
-    type StepMaybeBinding = ReturnType<typeof build>[number] & { revisionDescriptionBinding?: unknown; autoSplitEvaluation?: unknown };
+    // revisionDescriptionBinding, autoSplitEvaluation and reviewIntensity are additive keys of this
+    // revision: project exactly those keys away (shallow copy + delete, key order preserved) so the
+    // remaining legacy structure still hashes to the original pre-314 guard. reviewIntensity is set
+    // only on the mission-final QA step. No other field is hidden, deleted or weakened.
+    type StepMaybeBinding = ReturnType<typeof build>[number] & { revisionDescriptionBinding?: unknown; autoSplitEvaluation?: unknown; reviewIntensity?: unknown };
     const legacySteps = (steps: ReturnType<typeof build>) => steps.map((step): StepMaybeBinding => {
       const legacy: StepMaybeBinding = { ...step };
       delete legacy.revisionDescriptionBinding;
       delete legacy.autoSplitEvaluation;
+      delete legacy.reviewIntensity;
       return legacy;
     });
     const ordinary = build(units, []);
@@ -85,5 +87,11 @@ describe('PAQO agent artifact tools', () => {
     const unbound = ordinary.filter((step) => !('revisionDescriptionBinding' in step));
     expect(unbound.map((step) => step.type)).toEqual(['qa']);
     for (const step of unbound) expect(typeof step.description).toBe('string');
+    // The additive reviewIntensity key must land on exactly one generated step: the mission-final
+    // QA step (the unbound one), and its value must be pinned to "strict".
+    const withIntensity = ordinary.filter((step): step is StepMaybeBinding => 'reviewIntensity' in step);
+    expect(withIntensity).toHaveLength(1);
+    expect(withIntensity[0]).toBe(unbound[0]);
+    expect(withIntensity[0]?.reviewIntensity).toBe('strict');
   });
 });
