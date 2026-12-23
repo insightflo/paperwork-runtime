@@ -7,6 +7,7 @@ import { createQueuedStalePromotionFirst } from "./heartbeat-queued-stale-promot
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { readProviderBackoffContract } from "./heartbeat-overload-backoff.js";
 import { isRunWaitingOnBlockedPrimary } from "./heartbeat-blocked-primary.js";
+import { unsettledFinalizationHolderRunIds } from "./heartbeat-queued-stale-unsettled-holder.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Agent = typeof agents.$inferSelect;
@@ -64,7 +65,7 @@ function isWithinFreshPromotionHandoff(run: Run, observedAt: Date) {
 function isPreStart(run: Run) { return run.startedAt === null && run.processPid === null && run.processStartedAt === null && run.externalRunId === null; }
 
 export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRecoveryDeps) {
-  async function liveOccupiedSlots(conn: Db, companyId: string, agentId: string) {
+  async function liveOccupiedRunIds(conn: Db, companyId: string, agentId: string) {
     const activeClause = await lifecycleActiveClause(conn);
     const runs = await conn.select().from(heartbeatRuns).where(and(
       eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.agentId, agentId), activeClause,
@@ -78,7 +79,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       const timeoutMs = await deps.resolveActiveExecutionTimeoutMs(run, deps.activeExecutionTimeoutMs);
       if (timeoutMs > 0 && observedAt.getTime() - run.updatedAt.getTime() <= timeoutMs) liveIds.add(run.id);
     }
-    return liveIds.size;
+    return liveIds;
   }
 
   async function hasCurrentExecution(run: Run) {
@@ -88,9 +89,11 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
     return timeoutMs > 0 && Date.now() - run.updatedAt.getTime() <= timeoutMs;
   }
 
-  async function capacityIsPositivelyFull(conn: Db, companyId: string, agent: Agent) {
-    const occupied = await liveOccupiedSlots(conn, companyId, agent.id);
-    return occupied >= deps.maxConcurrentRuns(agent);
+  async function capacityIsPositivelyFull(conn: Db, companyId: string, agent: Agent, thresholdMs: number) {
+    // [WAKE-STARVATION-1224] 시작 쪽 계수가 점유로 보는 미정산 종료 run 을 합집합한다(규칙·근거: heartbeat-queued-stale-unsettled-holder.ts).
+    const occupied = new Set([...await liveOccupiedRunIds(conn, companyId, agent.id),
+      ...await unsettledFinalizationHolderRunIds(conn, { companyId, agentId: agent.id, thresholdMs })]);
+    return occupied.size >= deps.maxConcurrentRuns(agent);
   }
 
   async function promoteOrphanCandidates(
@@ -138,7 +141,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       //   stale_queued 실패로 정산하지 않는다. 블록이 끝나면 클레임 판정이 스스로 대체/재입장하고,
       //   이 판정은 후계 run/unblock 액션을 스스로 만들지 않는다.
       if (await isRunWaitingOnBlockedPrimary({ db: conn, run: current, agent })) return null;
-      if (await capacityIsPositivelyFull(conn, current.companyId, agent)) return null;
+      if (await capacityIsPositivelyFull(conn, current.companyId, agent, thresholdMs)) return null;
 
       const now = new Date();
       const message = `Queued heartbeat run exceeded ${Math.round(thresholdMs / 1000)}s without starting`;
@@ -162,7 +165,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       if (current.issueId && (await operatorApprovalWaitService(conn).markerForIssue(current.issueId)).waiting) return null;
       const [agent] = await tx.select().from(agents).where(and(eq(agents.id, current.agentId), eq(agents.companyId, current.companyId))).limit(1);
       if (!agent) return null;
-      if (await capacityIsPositivelyFull(conn, current.companyId, agent)) return null;
+      if (await capacityIsPositivelyFull(conn, current.companyId, agent, thresholdMs)) return null;
 
       const cutoff = new Date(Date.now() - thresholdMs);
       const message = `stale_queued: queued wakeup exceeded ${Math.round(thresholdMs / 1000)}s without a heartbeat run (mission dedup without heartbeatRuns)`;
