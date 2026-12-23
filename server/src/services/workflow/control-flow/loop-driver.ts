@@ -53,7 +53,7 @@ import { filterFreshRejectedQas } from "./stale-verdict-guard.js";
 import { logActivity } from "../../activity-log.js";
 import { isDeliveryReadbackStep, isDeliveryRelevantStep } from "../delivery-verification-gate.js";
 import { writeQualityFinding } from "../../quality-finding-writer.js";
-import { buildWorkflowReworkContract, renderSourceScopeTag, renderWorkflowReworkComment, applyRecurrencePromotion } from "./rework-contract.js"; import { normalizeSystemLanguage } from "../../missions/system-language.js";
+import { buildWorkflowReworkContract, renderWorkflowReworkComment, applyRecurrencePromotion } from "./rework-contract.js"; import { normalizeSystemLanguage } from "../../missions/system-language.js";
 import { loadProducerDependencyArtifacts, loadProducerOwnReworkContext } from "./rework-producer-context.js";
 import { applyCapAcceptancePass } from "./qa-cap-acceptance.js";
 import { loadWorkflowApiFeedback, loadWorkflowApiFindings, loadPriorRejectedFindings } from "../validation-verdict-ledger.js";
@@ -443,23 +443,17 @@ export async function applyBackEdgeReworkPass(
     const producerOwnContext = await loadProducerOwnReworkContext({ db, companyId: run.companyId, missionId: run.missionId ?? null, workflowRunId: run.id, producerStepId: step.id, producerIssueId: stepRun.issueId ?? null });
 
     // 모든 반려 QA 의 feedback 을 합쳐 하나의 rework comment 로 생산자에게 전달.
-    //   [qa defect layer] 혼재 경로에서 source_data 항목은 '생산자 범위 밖' 태그로 병기된다(표시 전용 —
-    //   라우팅 권위는 아니고, 생산자가 원천 결함을 자기 탓으로 재작업하지 않게 안내한다).
+    //   [rework findings delivery] 각 QA 의 구조 findings(이미 로드한 공식 판정 원본 — 새 쿼리/새 권위 없음)을
+    //   계약에 실는다. source_data 범위 표시는 feedback 문자열에 중복 병기하지 않고 계약 렌더링(코멘트/
+    //   브리프 의 out-of-scope 섹션)이 담당한다(Gate 1 amendment).
     const qaFeedbacks = [];
     for (const q of rejectedQas) {
       const layered = rejectedWithFindings.find((r) => r.qaStepId === q.edge.stepId) ?? null;
-      const promotedIds = new Set(layered?.promotedFindingIds ?? []);
-      // 유효 계층이 source_data 인 항목(선언 원천 + 재발 승격)이 하나라도 있으면 태그를 병기한다.
-      const hasSourceScopeItems = !!layered?.findings?.some(
-        (finding) => finding.layer === "source_data" || promotedIds.has(finding.id),
-      );
       const baseFeedback = await loadQaReworkFeedback({ db, companyId: run.companyId,
         qaIssueId: q.qaRun?.issueId ?? null, workflowRunId: q.qaRun?.workflowRunId ?? null,
         workflowStepRunId: q.qaRun?.id ?? null });
-      const feedback = hasSourceScopeItems && layered?.findings
-        ? [baseFeedback, renderSourceScopeTag(layered.findings, promotedIds)].filter((part) => part !== null).join("\n\n")
-        : baseFeedback;
-      qaFeedbacks.push({ qaStepId: q.edge.stepId, qaIssueId: q.qaRun?.issueId ?? null, feedback });
+      qaFeedbacks.push({ qaStepId: q.edge.stepId, qaIssueId: q.qaRun?.issueId ?? null,
+        feedback: baseFeedback, findings: layered?.findings ?? null });
     }
     const reworkContract = buildWorkflowReworkContract({ producerStepId: step.id, qaFeedbacks,
       currentIteration, maxIterations, dependencyArtifacts,
