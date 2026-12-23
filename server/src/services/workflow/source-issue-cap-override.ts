@@ -17,6 +17,9 @@ import { agentWakeupRequests, heartbeatRuns, issues, missions, workflowDefinitio
 import { wakeExistingWorkflowStepIssue, type WorkflowStep } from "./dag-engine.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";
+import { buildWorkflowReworkContract, type WorkflowReworkContract } from "./control-flow/rework-contract.js";
+import { loadProducerDependencyArtifacts, loadProducerOwnReworkContext } from "./control-flow/rework-producer-context.js";
+import { loadWorkflowApiFeedback, loadWorkflowApiFindings } from "./validation-verdict-ledger.js";
 import type { SourceIssueNativeResumeOutcome } from "./source-issue-native-resume.js";
 import { validateOwnerDecisionComment } from "./source-issue-cap-override-authority.js";
 import { acceptCapOverrideInTransaction } from "./source-issue-cap-override-dispatch.js";
@@ -71,6 +74,40 @@ async function findCurrentRequestChangesEvidence(db: Db, companyId: string, qaRu
 
 const report = (reason: SourceIssueNativeResumeOutcome, runId: string | null, srId: string | null, stepId: string | null): SourceIssueNativeResumeOutcome => reason;
 
+/**
+ * [rework findings delivery S2] over-cap retry 재작업 계약 — 검증된 현 공식 request_changes 판정에서
+ *   만든다(일반 재작업과 동일한 ledger loader/컨텍스트 로더 재사용, 새 권위 없음). currentIteration 는
+ *   fromIteration 를 유지하고 iterationLabel 만 진실한 over-cap 표시로 덮는쓴다(plain "N/M" 금지).
+ */
+async function buildOwnerCapOverrideReworkContract(db: Db, input: {
+  companyId: string;
+  run: typeof workflowRuns.$inferSelect;
+  producerStep: WorkflowStep;
+  producerIssueId: string;
+  qaStepId: string;
+  qaRun: StepRunRow;
+  fromIteration: number;
+  cap: number;
+}): Promise<WorkflowReworkContract> {
+  const qaIssueId = input.qaRun.issueId ?? null;
+  const qaFeedback = qaIssueId ? {
+    qaStepId: input.qaStepId,
+    qaIssueId,
+    feedback: await loadWorkflowApiFeedback({ db, companyId: input.companyId, issueId: qaIssueId, workflowRunId: input.run.id, workflowStepRunId: input.qaRun.id }),
+    findings: await loadWorkflowApiFindings({ db, companyId: input.companyId, issueId: qaIssueId, workflowRunId: input.run.id, workflowStepRunId: input.qaRun.id }),
+  } : { qaStepId: input.qaStepId, qaIssueId: null, feedback: null, findings: null };
+  const stepRunMap = new Map((await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, input.run.id))).map((row) => [row.stepId, row]));
+  const dependencyArtifacts = await loadProducerDependencyArtifacts({ db, companyId: input.companyId, stepRunMap, producerStep: input.producerStep });
+  const producerOwnContext = await loadProducerOwnReworkContext({ db, companyId: input.companyId, missionId: input.run.missionId ?? null, workflowRunId: input.run.id, producerStepId: input.producerStep.id, producerIssueId: input.producerIssueId });
+  return {
+    ...buildWorkflowReworkContract({ producerStepId: input.producerStep.id, qaFeedbacks: [qaFeedback],
+      currentIteration: input.fromIteration, maxIterations: input.cap, dependencyArtifacts,
+      producerIssueInstruction: producerOwnContext.instruction,
+      producerWorkProducts: producerOwnContext.workProducts }),
+    iterationLabel: `owner-retry ${input.fromIteration + 1}/${input.cap}`,
+  };
+}
+
 export async function applyOwnerCapOverrideRetry(db: Db, input: { companyId: string; issueId: string; allowBlockedIssue?: boolean; ownerAction: CapOverrideOwnerAction; wakeFn?: typeof wakeExistingWorkflowStepIssue }): Promise<SourceIssueNativeResumeOutcome> {
   const { companyId, issueId } = input;
   const noMarker = (runId: string | null, srId: string | null, stepId: string | null) => report({ kind: "report_only", reason: "cap_override_no_marker", workflowRunId: runId, workflowStepRunId: srId, stepId }, runId, srId, stepId);
@@ -114,7 +151,19 @@ export async function applyOwnerCapOverrideRetry(db: Db, input: { companyId: str
   const evidence = await findCurrentRequestChangesEvidence(db, companyId, qaRun, stepRun.completedAt);
   if (!evidence) return report({ kind: "report_only", reason: "cap_override_no_current_request_changes", workflowRunId: run.id, workflowStepRunId: stepRun.id, stepId: stepRun.stepId }, run.id, stepRun.id, stepRun.stepId);
 
+  // [rework findings delivery S2] the retried producer must get a rework contract built from the
+  //   CURRENT official request_changes verdict that was just validated (evidence/qaRun), findings
+  //   included — read via the same ledger loaders the normal rework path uses (no new source of
+  //   truth; comments/owner prose are never parsed). The producer instruction, own work products
+  //   and dependency artifacts are filled like a normal rework. currentIteration stays fromIteration;
+  //   only the label is overridden with a truthful over-cap marker (never the plain "N/M").
+  const reworkContract = await buildOwnerCapOverrideReworkContract(db, {
+    companyId, run, producerStep, producerIssueId: issueId, qaStepId, qaRun, fromIteration, cap,
+  });
   const cleanedMeta = cleanProducerMetadata(stepRun.metadata);
+  // The stale contract from an earlier round never survives: CLEAR_KEYS removed it above and this
+  //   replacement is the only contract the retried run can see (metadata CAS writes it atomically).
+  cleanedMeta.workflowReworkContract = reworkContract;
   const forwardAppliedAt = new Date();
   const priorSnapshot = buildCapOverridePriorSnapshot({
     run,

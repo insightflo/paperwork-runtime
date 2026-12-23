@@ -53,7 +53,7 @@ import { filterFreshRejectedQas } from "./stale-verdict-guard.js";
 import { logActivity } from "../../activity-log.js";
 import { isDeliveryReadbackStep, isDeliveryRelevantStep } from "../delivery-verification-gate.js";
 import { writeQualityFinding } from "../../quality-finding-writer.js";
-import { buildWorkflowReworkContract, renderSourceScopeTag, renderWorkflowReworkComment, applyRecurrencePromotion } from "./rework-contract.js"; import { normalizeSystemLanguage } from "../../missions/system-language.js";
+import { buildWorkflowReworkContract, renderWorkflowReworkComment, applyRecurrencePromotion } from "./rework-contract.js"; import { normalizeSystemLanguage } from "../../missions/system-language.js";
 import { loadProducerDependencyArtifacts, loadProducerOwnReworkContext } from "./rework-producer-context.js";
 import { applyCapAcceptancePass } from "./qa-cap-acceptance.js";
 import { loadWorkflowApiFeedback, loadWorkflowApiFindings, loadPriorRejectedFindings } from "../validation-verdict-ledger.js";
@@ -352,7 +352,7 @@ export async function applyBackEdgeReworkPass(
     //   (a) 유효 계층 전부 source_data(선언 원천 전부 또는 재발 승격) → 생산자 리셋 스킵/한도 미소모 +
     //       즉시 오너 카드 에스컬레이션.
     //   (b) 유효 계층 혼재 → 기존 재작업 경로(리셋)를 그대로 밟되 오너 카드를 병행 생성하고, 유효
-    //       source_data 항목(선언+재발 승격)은 재작업 계약 feedback 에 '생산자 범위 밖' 태그로 병기한다.
+    //       source_data 항목(선언+재발 승격)은 구조 findings 로 실려 코멘트/브리프 의 '생산자 범위 밖' 섹션에서 렌더된다.
     //   (c) artifact-only 또는 findings 미제출(구버전 판정) → 카드 없이 기존 경로 유지.
     //   [qa layer feedback loop] 재발 감지는 fresh 반려(filterFreshRejectedQas 통과)에만 적용하고,
     //   세대 경계 가드(직전 판정이 이번 생산자 세대 완료 이전 관측)는 ledger 헬퍼가 담당한다(§4.4).
@@ -443,23 +443,17 @@ export async function applyBackEdgeReworkPass(
     const producerOwnContext = await loadProducerOwnReworkContext({ db, companyId: run.companyId, missionId: run.missionId ?? null, workflowRunId: run.id, producerStepId: step.id, producerIssueId: stepRun.issueId ?? null });
 
     // 모든 반려 QA 의 feedback 을 합쳐 하나의 rework comment 로 생산자에게 전달.
-    //   [qa defect layer] 혼재 경로에서 source_data 항목은 '생산자 범위 밖' 태그로 병기된다(표시 전용 —
-    //   라우팅 권위는 아니고, 생산자가 원천 결함을 자기 탓으로 재작업하지 않게 안내한다).
+    //   [rework findings delivery] 각 QA 의 구조 findings(이미 로드한 공식 판정 원본 — 새 쿼리/새 권위 없음)을
+    //   계약에 실는다. source_data 범위 표시는 feedback 문자열에 중복 병기하지 않고 계약 렌더링(코멘트/
+    //   브리프 의 out-of-scope 섹션)이 담당한다(Gate 1 amendment).
     const qaFeedbacks = [];
     for (const q of rejectedQas) {
       const layered = rejectedWithFindings.find((r) => r.qaStepId === q.edge.stepId) ?? null;
-      const promotedIds = new Set(layered?.promotedFindingIds ?? []);
-      // 유효 계층이 source_data 인 항목(선언 원천 + 재발 승격)이 하나라도 있으면 태그를 병기한다.
-      const hasSourceScopeItems = !!layered?.findings?.some(
-        (finding) => finding.layer === "source_data" || promotedIds.has(finding.id),
-      );
       const baseFeedback = await loadQaReworkFeedback({ db, companyId: run.companyId,
         qaIssueId: q.qaRun?.issueId ?? null, workflowRunId: q.qaRun?.workflowRunId ?? null,
         workflowStepRunId: q.qaRun?.id ?? null });
-      const feedback = hasSourceScopeItems && layered?.findings
-        ? [baseFeedback, renderSourceScopeTag(layered.findings, promotedIds)].filter((part) => part !== null).join("\n\n")
-        : baseFeedback;
-      qaFeedbacks.push({ qaStepId: q.edge.stepId, qaIssueId: q.qaRun?.issueId ?? null, feedback });
+      qaFeedbacks.push({ qaStepId: q.edge.stepId, qaIssueId: q.qaRun?.issueId ?? null,
+        feedback: baseFeedback, findings: layered?.findings ?? null });
     }
     const reworkContract = buildWorkflowReworkContract({ producerStepId: step.id, qaFeedbacks,
       currentIteration, maxIterations, dependencyArtifacts,
