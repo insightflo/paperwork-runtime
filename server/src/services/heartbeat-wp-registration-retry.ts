@@ -8,9 +8,14 @@
 //   따른다. 산출물 등록 게이트 자체(work-product DB 레코드 권위)는 변경하지 않는다.
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { activityLog } from "@paperwork/db";
+import { activityLog, agentWakeupRequests, issues, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import type { WakeupOptions } from "./heartbeat-wake-context.js";
+import {
+  acknowledgeTerminalReleaseObligation, readTerminalReleaseAcknowledgment,
+  type TerminalReleaseManifest,
+} from "./heartbeat-terminal-release-continuation.js";
+import { PROMOTED_REJECT_ISSUE_STATUSES } from "./heartbeat-queue-lifecycle.js";
 
 /** 재시도 예산 — 첫 적중 1회만 등록 전용 재시도를 허용한다(bounded). */
 export const WORK_PRODUCT_REGISTRATION_RETRY_BUDGET = 1;
@@ -29,6 +34,36 @@ export type WorkProductRegistrationRetryEntry = {
 };
 
 type RetryEnqueueWakeup = (agentId: string, opts: WakeupOptions) => Promise<unknown>;
+
+export type WorkProductRegistrationRetryWakePlan = {
+  readonly reason: "work_product_registration_retry";
+  readonly triggerDetail: string;
+  readonly contextSnapshot: Record<string, unknown>;
+  readonly source: "on_demand";
+  readonly requestedByActorType: "system";
+  readonly requestedByActorId: "heartbeat";
+  readonly idempotencyKey: string;
+};
+
+/** 등록 재시도 웨이크의 reason·context·멱등 키를 하나의 빌더로 정의한다(non-terminal 플러시와 drain 공유). */
+export function workProductRegistrationRetryWakePlan(
+  entry: WorkProductRegistrationRetryEntry,
+): WorkProductRegistrationRetryWakePlan {
+  return {
+    reason: "work_product_registration_retry",
+    triggerDetail: "work product registration missing after successful run",
+    contextSnapshot: {
+      issueId: entry.issueId,
+      ...(entry.missionId ? { missionId: entry.missionId } : {}),
+      requiredAction: entry.requiredAction,
+      attempt: entry.attempt,
+    },
+    source: "on_demand",
+    requestedByActorType: "system",
+    requestedByActorId: "heartbeat",
+    idempotencyKey: `wp-registration-retry:${entry.issueId}:${entry.attempt}`,
+  };
+}
 
 /**
  * 해당 이슈의 구조화 게이트 activity 행 수를 센다(재시도 예산 판정의 유일한 권위).
@@ -67,23 +102,109 @@ export async function flushWorkProductRegistrationRetries(
     try {
       const covered = await hasLiveWakeCoverage(db, entry.companyId, entry.issueId);
       if (!covered) {
-        await enqueueWakeup(entry.agentId, {
-          reason: "work_product_registration_retry",
-          triggerDetail: "work product registration missing after successful run",
-          contextSnapshot: {
-            issueId: entry.issueId,
-            ...(entry.missionId ? { missionId: entry.missionId } : {}),
-            requiredAction: entry.requiredAction,
-            attempt: entry.attempt,
-          },
-          source: "on_demand",
-          requestedByActorType: "system",
-          requestedByActorId: "heartbeat",
-          idempotencyKey: `wp-registration-retry:${entry.issueId}:${entry.attempt}`,
-        });
+        await enqueueWakeup(entry.agentId, workProductRegistrationRetryWakePlan(entry));
       }
     } catch (err) {
       logger.warn({ err, issueId: entry.issueId, attempt: entry.attempt }, "work-product registration retry wakeup failed");
     }
   }
+}
+
+export type TerminalRegistrationRetryDrainResult = { kind: "handled" } | { kind: "held"; reason: string };
+type RetryDrainDeps = {
+  readonly db: Db;
+  readonly enqueueWakeup: (agentId: string, opts?: WakeupOptions) => Promise<unknown>;
+};
+
+async function acknowledgeRetryObligation(deps: RetryDrainDeps, eventId: string,
+  effectKey: string): Promise<TerminalRegistrationRetryDrainResult> {
+  const ack = await acknowledgeTerminalReleaseObligation(deps.db, eventId, effectKey);
+  if (ack.kind === "held") return { kind: "held", reason: ack.reason };
+  const reread = await readTerminalReleaseAcknowledgment(deps.db, eventId, effectKey);
+  if (reread.kind !== "acknowledged") {
+    return { kind: "held", reason: reread.kind === "held" ? reread.reason : "terminal_registration_retry_ack_not_durable" };
+  }
+  return { kind: "handled" };
+}
+
+/** [S1-6] 현재 시도가 이미 대체된 경우: enqueue 하지 않고 ack 만 남긴다(영구 재스캔 방지). */
+async function supersede(deps: RetryDrainDeps, eventId: string, effectKey: string,
+  reason: string, context: Record<string, unknown>) {
+  logger.warn({ ...context, reason }, "terminal registration retry superseded; obligation acknowledged without enqueue");
+  return acknowledgeRetryObligation(deps, eventId, effectKey);
+}
+
+async function handleTerminalRegistrationRetryObligation(deps: RetryDrainDeps, eventId: string,
+  manifest: TerminalReleaseManifest, obligation: TerminalReleaseManifest["obligations"][number]): Promise<TerminalRegistrationRetryDrainResult> {
+  const { action } = obligation;
+  if (action.kind !== "work_product_registration_retry") return { kind: "handled" };
+  const source = manifest.source;
+  const prior = await readTerminalReleaseAcknowledgment(deps.db, eventId, obligation.effectKey);
+  if (prior.kind === "acknowledged") return { kind: "handled" };
+  if (prior.kind === "held") return { kind: "held", reason: prior.reason };
+  // [스코프] manifest 원본과 company/issue/agent/mission 이 정확히 일치해야 한다.
+  if (action.companyId !== source.companyId || action.issueId !== source.issueId
+    || action.agentId !== source.agentId || action.missionId !== source.missionId) {
+    return { kind: "held", reason: "terminal_registration_retry_scope_mismatch" };
+  }
+  const [issue] = await deps.db.select({ status: issues.status, missionId: issues.missionId }).from(issues)
+    .where(and(eq(issues.id, action.issueId), eq(issues.companyId, action.companyId)));
+  if (!issue || issue.missionId !== source.missionId) {
+    return { kind: "held", reason: "terminal_registration_retry_issue_scope_changed" };
+  }
+  // [현재 시도 확인] 원본 시도가 여전히 유효한지: 예산 초과·완결/취소·재시도·세대 진행은 대체로 본다.
+  if (action.attempt > WORK_PRODUCT_REGISTRATION_RETRY_BUDGET) {
+    return supersede(deps, eventId, obligation.effectKey, "terminal_registration_retry_attempt_above_budget",
+      { attempt: action.attempt, budget: WORK_PRODUCT_REGISTRATION_RETRY_BUDGET });
+  }
+  const [workflow] = await deps.db.select({ status: workflowRuns.status,
+    missionId: workflowRuns.missionId, dispatchAuthorityVersion: workflowRuns.dispatchAuthorityVersion })
+    .from(workflowRuns).where(and(eq(workflowRuns.id, source.workflowRunId), eq(workflowRuns.companyId, source.companyId)));
+  const [step] = await deps.db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, source.workflowStepRunId));
+  if (!workflow || workflow.missionId !== source.missionId
+    || workflow.dispatchAuthorityVersion !== source.dispatchAuthorityVersion
+    || workflow.status === "cancelled" || workflow.status === "completed"
+    || !step || step.workflowRunId !== source.workflowRunId || step.stepId !== source.stepId
+    || step.issueId !== source.issueId || step.executionGeneration !== source.executionGeneration
+    || step.retryCount !== source.retryCount || step.iterationIndex !== source.iterationIndex
+    || step.dispatchOwnerHeartbeatRunId !== source.heartbeatRunId
+    || (step.status !== "running" && step.status !== "failed")
+    || PROMOTED_REJECT_ISSUE_STATUSES.has(issue.status)) {
+    return supersede(deps, eventId, obligation.effectKey, "terminal_registration_retry_source_attempt_superseded",
+      { workflowStatus: workflow?.status ?? null, stepStatus: step?.status ?? null, issueStatus: issue.status,
+        stepExecutionGeneration: step?.executionGeneration ?? null, stepRetryCount: step?.retryCount ?? null });
+  }
+  // [멱등] 같은 키의 웨이크 행이 어떤 상태로든 있으면 이미 처리된 것이다(skipped 포함).
+  const plan = workProductRegistrationRetryWakePlan({
+    companyId: action.companyId, issueId: action.issueId, agentId: action.agentId,
+    missionId: action.missionId, attempt: action.attempt, requiredAction: action.requiredAction,
+  });
+  const existing = await deps.db.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(
+    eq(agentWakeupRequests.companyId, action.companyId), eq(agentWakeupRequests.idempotencyKey, plan.idempotencyKey)));
+  if (existing.length > 0) return acknowledgeRetryObligation(deps, eventId, obligation.effectKey);
+  const { hasLiveWakeCoverage } = await import("./missions/qa-rework-cap-oversight-wake.js");
+  if (await hasLiveWakeCoverage(deps.db, action.companyId, action.issueId)) {
+    return acknowledgeRetryObligation(deps, eventId, obligation.effectKey);
+  }
+  // 승인된 run 이 이슈 주인을 넘겨받으므로 ack 는 사후 원본 재판독 없이 한다(계획 스펙 2).
+  await deps.enqueueWakeup(action.agentId, plan);
+  const [wake] = await deps.db.select().from(agentWakeupRequests).where(and(
+    eq(agentWakeupRequests.companyId, action.companyId), eq(agentWakeupRequests.idempotencyKey, plan.idempotencyKey)));
+  if (!wake || wake.agentId !== action.agentId || wake.issueId !== action.issueId
+    || wake.missionId !== action.missionId) {
+    return { kind: "held", reason: "terminal_registration_retry_wake_not_durable" };
+  }
+  return acknowledgeRetryObligation(deps, eventId, obligation.effectKey);
+}
+
+/** [S1-6] terminalSource 종료 manifest 의 등록 재시도 의무를 엄격 원본 확인보다 먼저 처리한다. */
+export async function drainTerminalWorkProductRegistrationRetryObligations(
+  deps: RetryDrainDeps, eventId: string, manifest: TerminalReleaseManifest,
+): Promise<TerminalRegistrationRetryDrainResult> {
+  for (const obligation of manifest.obligations) {
+    if (obligation.action.kind !== "work_product_registration_retry") continue;
+    const outcome = await handleTerminalRegistrationRetryObligation(deps, eventId, manifest, obligation);
+    if (outcome.kind === "held") return outcome;
+  }
+  return { kind: "handled" };
 }

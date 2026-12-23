@@ -4969,6 +4969,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             || entry.attempt < 0 || entry.requiredAction.length > 120)) {
             throw new Error("terminal_release_unmodeled_missing_evidence");
           }
+          // [S1-6] 등록 전용 재시도 항목도 같은 스코프 검증을 통과한 것만 manifest 의무로 만든다.
+          //   예산 초과(attempt > budget) 항목은 의무를 만들지 않는다(heartbeat.ts 게이트가 push 하지 않는다).
+          if (postTransactionWorkProductRegistrationRetries.some(entry => entry.companyId !== terminalSource.companyId
+            || entry.issueId !== terminalSource.issueId || entry.agentId !== run.agentId
+            || entry.missionId !== terminalSource.missionId || !Number.isSafeInteger(entry.attempt)
+            || entry.attempt < 1 || entry.attempt > WORK_PRODUCT_REGISTRATION_RETRY_BUDGET
+            || entry.requiredAction.length > 120)) {
+            throw new Error("terminal_release_unmodeled_registration_retry");
+          }
           const [releasedIssue] = await tx.select({ executionRunId: issues.executionRunId,
             checkoutRunId: issues.checkoutRunId }).from(issues).where(and(
             eq(issues.id, terminalSource.issueId), eq(issues.companyId, terminalSource.companyId),
@@ -4984,6 +4993,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             action: { kind: "unblock_handback", companyId: entry.companyId, issueId: entry.issueId, agentId: entry.agentId } });
           for (const entry of postTransactionMissingEvidenceRedispatches) obligations.push({ stage: "workflow_evidence_sync",
             action: { kind: "missing_evidence", companyId: entry.companyId, issueId: entry.issueId,
+              agentId: entry.agentId, missionId: entry.missionId, attempt: entry.attempt, requiredAction: entry.requiredAction } });
+          for (const entry of postTransactionWorkProductRegistrationRetries) obligations.push({ stage: "workflow_evidence_sync",
+            action: { kind: "work_product_registration_retry", companyId: entry.companyId, issueId: entry.issueId,
               agentId: entry.agentId, missionId: entry.missionId, attempt: entry.attempt, requiredAction: entry.requiredAction } });
           obligations.push({ stage: "issue_promotion", action: { kind: "promote_agent_queue",
             companyId: terminalSource.companyId, agentId: run.agentId } });
