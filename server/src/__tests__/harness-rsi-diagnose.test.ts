@@ -93,6 +93,39 @@ describe("diagnoseHarnessTelemetry", () => {
     expect(has("adapter_config", "agent_excessive_thinking")).toBe(true);
     expect(has("workflow_dag", "workflow_serial_llm_depth_high")).toBe(true);
   });
+
+  it("keeps workflow_missing_qa_step advisory-only with a dedicated action", () => {
+    const report = diagnoseHarnessTelemetry(input({
+      runs: [run({ stepTitle: "deep-draft", durationMs: 20 * MIN })],
+      workflows: [{ id: "w-noqa", name: "solo", steps: [{ id: "s1", title: "only", dependencies: [] }] }],
+    }));
+    const missingQa = report.bottlenecks.find(
+      (b) => b.metric === "config_hygiene:workflow_missing_qa_step:w-noqa",
+    );
+    expect(missingQa).toMatchObject({
+      component: "workflow_dag",
+      severity: "low",
+      recommendedAction: "Add an agent or mechanical QA step to the workflow definition.",
+    });
+    // Low severity keeps runtime bottlenecks ahead of it in proposals and the card.
+    const toolGuidance = report.bottlenecks.findIndex((b) => b.component === "tool_guidance");
+    expect(toolGuidance).toBeGreaterThanOrEqual(0);
+    expect(report.bottlenecks.indexOf(missingQa!)).toBeGreaterThan(toolGuidance);
+  });
+
+  it("keeps the serial-depth workflow entry unchanged", () => {
+    const report = diagnoseHarnessTelemetry(input({
+      workflows: [{ id: "w-deep", name: "chain", steps: serialSteps(6) }],
+    }));
+    const serial = report.bottlenecks.find(
+      (b) => b.metric === "config_hygiene:workflow_serial_llm_depth_high:w-deep",
+    );
+    expect(serial).toMatchObject({
+      component: "workflow_dag",
+      severity: "medium",
+      recommendedAction: "Split or parallelize the serial LLM chain in the workflow definition.",
+    });
+  });
 });
 
 const support = await getEmbeddedPostgresTestSupport();
