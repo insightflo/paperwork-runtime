@@ -11,6 +11,8 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { activityLog, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperwork/db";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
+import { lockOperatorDecisionMissionFences } from "../missions/operator-decision-mission-scope.js";
 import { logger } from "../../middleware/logger.js";
 
 export const HUMAN_WAIT_SOURCE_TYPE = "workflow_human_wait";
@@ -97,7 +99,7 @@ export async function hasPendingHumanWaitEngineCard(db: Db, input: {
  * [3 route 재개] resolve 커밋 뒤(트랜잭션 외부) 엔진 카드의 run 이 running 일 때만
  * syncWorkflowRunState(db, runId, "workflow_reconciler") 로 잇는다. requireRunning 옵션은
  * 효과가 없으므로(workflow-step-materialization descope D3) 호출자가 직접 확인한다.
- * 동기화 오류는 기록만 하고 응답은 200 을 유지한다. 반복 요청(replay)에서도 호출된다.
+ * [S3-3 1] run 조회 포함 전체가 try 안에 있다 — 커밋된 결정 뒤의 오류는 기록만 하고 응답은 200 유지.
  */
 export async function resumeHumanWaitRunAfterResolve(db: Db, decision: {
   id: string;
@@ -106,17 +108,18 @@ export async function resumeHumanWaitRunAfterResolve(db: Db, decision: {
   requestedBy: { type: string; id: string } | null;
   sourceContext: { workflowRunId?: string | null } | null;
 }): Promise<void> {
+  // [S3-3 1] non-human_wait 조기 반환은 그대로 두고 이후 전부(run 조회 포함)를 try 안에서 수행한다.
   if (decision.sourceType !== HUMAN_WAIT_SOURCE_TYPE || decision.requestedBy !== null) return;
-  const runId = decision.sourceContext?.workflowRunId ?? null;
-  if (!runId) return;
-  const [run] = await db.select({ status: workflowRuns.status }).from(workflowRuns)
-    .where(and(eq(workflowRuns.id, runId), eq(workflowRuns.companyId, decision.companyId))).limit(1);
-  if (!run || run.status !== "running") return;
   try {
+    const runId = decision.sourceContext?.workflowRunId ?? null;
+    if (!runId) return;
+    const [run] = await db.select({ status: workflowRuns.status }).from(workflowRuns)
+      .where(and(eq(workflowRuns.id, runId), eq(workflowRuns.companyId, decision.companyId))).limit(1);
+    if (!run || run.status !== "running") return;
     const { syncWorkflowRunState } = await import("./dag-engine.js");
     await syncWorkflowRunState(db, runId, "workflow_reconciler");
   } catch (error) {
-    logger.warn({ err: error, operatorDecisionId: decision.id, workflowRunId: runId },
+    logger.warn({ err: error, operatorDecisionId: decision.id, workflowRunId: decision.sourceContext?.workflowRunId ?? null },
       "human_wait run resume after operator decision resolve failed; periodic reconciliation will retry");
   }
 }
@@ -216,6 +219,14 @@ export function readHumanWaitTemplateFact(
   return null;
 }
 
+/** [S3-3 4] Timeout 팩트를 분 단위로 읽는다 — 비숫자·비양수는 제한시간 없음으로 문구에서 뺀다(NaN 금지). */
+export function readHumanWaitTimeoutMinutes(create: Parameters<typeof readHumanWaitTemplateFact>[0]): number | null {
+  const fact = readHumanWaitTemplateFact(create, "Timeout");
+  if (fact == null) return null;
+  const minutes = Number(fact.replace(" minutes", ""));
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
 /**
  * [엔진 카드 규칙 + 5b] ensure 트랜잭션 안에서 기존 카드 1장을 정산해 게이트가 읽을 행을 정한다.
  * - 미신뢰 카드(요청자 있음 등): 아무 것도 쓰지 않고 in-memory pending 행 반환(게이트가 대기 유지).
@@ -266,4 +277,22 @@ export async function settleExistingHumanWaitCard(tx: CascadeTx, card: HumanWait
     },
   });
   return rearmed;
+}
+
+/**
+ * [S3-3 2] (companyId, requestKey) 사전 조회가 기존 카드를 찾으면 콘텐츠 질의·검증 없이 오늘과 같은
+ * 트랜잭션·미션 펜스 안에서 정산한다. 사전 읽기는 분기 선택일 뿐 — 펜스 안 재읽기 행을 정산하고, 없으면 null.
+ */
+export async function settlePreexistingHumanWaitCard(
+  db: Db, companyId: string, create: CreateOperatorDecisionInput,
+): Promise<{ card: HumanWaitCardRow; created: boolean } | null> {
+  const [preRead] = await db.select().from(operatorDecisions).where(and(
+    eq(operatorDecisions.companyId, companyId), eq(operatorDecisions.requestKey, create.requestKey))).limit(1);
+  if (preRead == null) return null;
+  return db.transaction(async (tx) => {
+    await lockOperatorDecisionMissionFences(tx, companyId, create);
+    const [current] = await tx.select().from(operatorDecisions).where(and(
+      eq(operatorDecisions.companyId, companyId), eq(operatorDecisions.requestKey, create.requestKey))).limit(1);
+    return current == null ? null : { card: await settleExistingHumanWaitCard(tx, current), created: false };
+  });
 }

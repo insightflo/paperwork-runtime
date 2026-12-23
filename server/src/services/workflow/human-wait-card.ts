@@ -16,7 +16,8 @@ import { validateAndHashOperatorDecisionCreate } from "../operator-decision-resu
 import { assertOperatorDecisionMissionsOpen, lockOperatorDecisionMissionFences } from "../missions/operator-decision-mission-scope.js";
 import {
   buildHumanWaitRequestKey, parseHumanWaitStepKeyFromRequestKey, readHumanWaitStepDefinition,
-  readHumanWaitTemplateFact, settleExistingHumanWaitCard, HUMAN_WAIT_SOURCE_TYPE, type HumanWaitRequestKeyParams,
+  readHumanWaitTimeoutMinutes, readHumanWaitTemplateFact, settleExistingHumanWaitCard,
+  settlePreexistingHumanWaitCard, HUMAN_WAIT_SOURCE_TYPE, type HumanWaitRequestKeyParams,
 } from "./human-wait-engine-card.js";
 export { HUMAN_WAIT_SOURCE_TYPE, buildHumanWaitRequestKey, type HumanWaitRequestKeyParams } from "./human-wait-engine-card.js";
 
@@ -39,11 +40,8 @@ export interface HumanWaitDecisionCardParams extends HumanWaitRequestKeyParams {
 /** CreateOperatorDecisionInput plus the owning company for scoped inserts. */
 export type HumanWaitDecisionCardInput = CreateOperatorDecisionInput & { companyId: string };
 
-export interface HumanWaitDecisionCardResult {
-  card: typeof operatorDecisions.$inferSelect;
-  /** true when this call inserted the card; false when an existing card was returned. */
-  created: boolean;
-}
+/** 카드 확정 결과. run 행이 살아 있는데 running 이 아니면 카드 없이 대기 분기(card=null)로 돌아간다. */
+export type HumanWaitDecisionCardResult = { card: typeof operatorDecisions.$inferSelect; created: boolean } | { card: null; created: false; requestKey: string };
 
 /** Preset template metadata becomes structured option facts (known status), never prose choices. */
 function templateFacts(template: WorkflowHumanWaitDecisionTemplate): OperatorDecisionDefinition["options"][number]["facts"] {
@@ -66,9 +64,7 @@ export function buildHumanWaitDecisionInput(params: HumanWaitDecisionCardParams)
   const facts = templateFacts(template);
   const options = [
     { id: APPROVE_OPTION_ID, label: approvalLabel, description: null, facts, evidenceRefs: [] },
-    ...(allowReject
-      ? [{ id: REJECT_OPTION_ID, label: rejectLabel, description: null, facts, evidenceRefs: [] }]
-      : []),
+    ...(allowReject ? [{ id: REJECT_OPTION_ID, label: rejectLabel, description: null, facts, evidenceRefs: [] }] : []),
   ];
   const definition: OperatorDecisionDefinition = {
     options,
@@ -144,8 +140,8 @@ function buildPacketTexts(language: SystemLanguage, input: {
 
 interface HumanWaitCardEnrichment {
   packet: HumanReviewPacketInput;
-  /** run 행이 이 회사에 존재할 때만 스냅샷 run 결속을 붙인다(없으면 레거시 무결속 스냅샷 유지). */
-  bindRunId: string | null;
+  /** run 행이 이 회사에 존재할 때만 결속한다(없으면 무결속 스냅샷 유지). status 는 같은 쿼리에서 읽은 실제 상태. */
+  boundRun: { id: string; status: string } | null;
 }
 
 /**
@@ -169,15 +165,15 @@ async function buildHumanWaitCardEnrichment(
     : null;
   let workflowName: string | null = null;
   let stepDefinition: { name: string | null; dependencies: string[] } | null = null;
-  let bindRunId: string | null = null;
+  let boundRun: { id: string; status: string } | null = null;
   if (runId != null) {
-    // run 행은 정의 FK 로 항상 정의와 함께 존재한다 — 1회 조인으로 회사 스코프까지 확인한다.
-    const [runJoin] = await db.select({ companyId: workflowRuns.companyId, name: workflowDefinitions.name, stepsJson: workflowDefinitions.stepsJson })
+    // run 행은 정의 FK 로 항상 정의와 함께 존재한다 — 1회 조인으로 회사 스코프와 run 상태까지 함께 읽는다.
+    const [runJoin] = await db.select({ companyId: workflowRuns.companyId, name: workflowDefinitions.name, stepsJson: workflowDefinitions.stepsJson, status: workflowRuns.status })
       .from(workflowRuns)
       .innerJoin(workflowDefinitions, and(eq(workflowDefinitions.id, workflowRuns.workflowId), eq(workflowDefinitions.companyId, companyId)))
       .where(and(eq(workflowRuns.id, runId), eq(workflowRuns.companyId, companyId))).limit(1);
     if (runJoin != null) {
-      bindRunId = runId;
+      boundRun = { id: runId, status: runJoin.status };
       workflowName = runJoin.name ?? null;
       if (stepKey != null) stepDefinition = readHumanWaitStepDefinition(runJoin.stepsJson, stepKey);
     }
@@ -200,8 +196,7 @@ async function buildHumanWaitCardEnrichment(
       .where(inArray(issues.id, issueIds))).map((row) => [row.id, row.identifier ?? row.id] as const)
     : []);
   const stepIdByIssueId = new Map(depStepRuns.flatMap((row) => (row.issueId ? [[row.issueId, row.stepId] as const] : [])));
-  const timeoutFact = readHumanWaitTemplateFact(create, "Timeout");
-  const parsedTimeout = timeoutFact != null ? Number(timeoutFact.replace(" minutes", "")) : null;
+  const parsedTimeout = readHumanWaitTimeoutMinutes(create);
   const requiredRole = readHumanWaitTemplateFact(create, "Required role");
   const texts = buildPacketTexts(language, {
     stepName: stepDefinition?.name ?? stepKey ?? (language === "ko" ? "대기 중인 단계" : "the waiting step"),
@@ -224,7 +219,7 @@ async function buildHumanWaitCardEnrichment(
     })),
   ];
   return {
-    bindRunId,
+    boundRun,
     packet: {
       schemaVersion: "human-review-v1",
       symptom: clip(texts.symptom, 240),
@@ -251,8 +246,8 @@ function withHumanWaitEnrichment(
     sourceContext: {
       ...create.sourceContext,
       ...(snapshot != null ? {
-        targetSnapshot: enrichment.bindRunId != null
-          ? { ...snapshot, workflowRunId: enrichment.bindRunId, workflowRunStatus: "running" as const }
+        targetSnapshot: enrichment.boundRun != null
+          ? { ...snapshot, workflowRunId: enrichment.boundRun.id, workflowRunStatus: enrichment.boundRun.status }
           : snapshot,
       } : {}),
     },
@@ -263,15 +258,20 @@ function withHumanWaitEnrichment(
 /**
  * Idempotent insert-or-return-existing keyed by (companyId, requestKey) — concurrent
  * inserters lose the ON CONFLICT race atomically and read back the winner's row.
- * Existing cards are settled through the shared engine-card rule (untrusted card →
- * waiting; sweep-cancelled engine card on a running run → 5b re-arm).
+ * Existing cards settle through the shared engine-card rule via the early settle
+ * (S3-3 2, no content queries); a bound run that is not running pauses with no card
+ * (S3-3 3). Request key/hash of a newly created card are unchanged.
  */
 export async function ensureHumanWaitDecisionCard(
   db: Db,
   input: HumanWaitDecisionCardInput,
 ): Promise<HumanWaitDecisionCardResult> {
   const { companyId, ...create } = input;
+  const settled = await settlePreexistingHumanWaitCard(db, companyId, create);
+  if (settled != null) return settled;
   const enrichment = await buildHumanWaitCardEnrichment(db, companyId, create);
+  // [S3-3 3] run 행이 살아 있는데 running 이 아니면 카드 없이 대기한다(스텝 기록 없음).
+  if (enrichment.boundRun != null && enrichment.boundRun.status !== "running") return { card: null, created: false, requestKey: create.requestKey };
   const enriched = withHumanWaitEnrichment(create, enrichment);
   const { requestHash } = validateAndHashOperatorDecisionCreate(enriched);
   return db.transaction(async (tx) => {
