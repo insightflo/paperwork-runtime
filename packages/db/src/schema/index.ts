@@ -208,3 +208,10 @@ export {
   type AgentMemoryKind,
   type AgentMemoryFact, type NewAgentMemoryFact,
 } from "./agent_memory_facts.js";
+export {
+  workflowDefinitionRevisions,
+  WORKFLOW_DEFINITION_REVISION_SOURCES,
+  type WorkflowDefinitionRevisionSource,
+  type WorkflowDefinitionRevision,
+  type NewWorkflowDefinitionRevision,
+} from "./workflow_definition_revisions.js";
