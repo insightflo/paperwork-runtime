@@ -91,6 +91,7 @@ export function WorkflowDefinitionEditorShell({
   onToggleStatus,
   onDeleteWorkflow,
   historyReloadToken,
+  historyRestoreLocked,
   onHistoryRestoreSubmitted,
   onHistoryRestored,
   onHistoryRestoreRefused,
@@ -148,9 +149,14 @@ export function WorkflowDefinitionEditorShell({
   onDeleteWorkflow: (workflow: WorkflowOverviewData["workflows"][number]) => void;
   /** [S7-1 U3] 이력 패널 배선 — 패널은 CompanyContext 에서 companyId/canWrite 를 읽는다. */
   historyReloadToken?: number;
-  onHistoryRestoreSubmitted?: () => void;
+  /** [S7-1 R1 커밋 B] 이 워크플로에 복원 레코드가 있으면 패널의 복원 버튼이 막힌다
+   *   (두 번째 복원이 시작되지 않는다). */
+  historyRestoreLocked?: boolean;
+  /** 복원 확인 클릭 — 반환값은 이 요청의 번호다(거절 콜백에 되돌려진다). */
+  onHistoryRestoreSubmitted?: () => number | undefined;
   onHistoryRestored?: (restored: WorkflowHistoryRestoredDefinition) => void;
-  onHistoryRestoreRefused?: () => void;
+  /** 복원 거절 — 그 요청의 잠금만 해제된다. */
+  onHistoryRestoreRefused?: (requestId?: number) => void;
 }): JSX.Element {
   return (
     <div id="wf-editor" key="selected-workflow-shell" style={{ ...workflowManagementShellStyle, overflowX: "auto", overflowY: editStepMode === "graph" ? "auto" : "hidden", gridTemplateColumns: railCollapsed ? "36px minmax(640px, 1fr)" : "280px minmax(640px, 1fr)" }}>
@@ -258,6 +264,7 @@ export function WorkflowDefinitionEditorShell({
             key={editingWorkflow.id}
             workflowId={editingWorkflow.id}
             reloadToken={historyReloadToken}
+            restoreLocked={historyRestoreLocked}
             onRestoreSubmitted={onHistoryRestoreSubmitted}
             onRestored={onHistoryRestored}
             onRestoreRefused={onHistoryRestoreRefused}

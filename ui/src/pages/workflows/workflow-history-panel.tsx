@@ -9,6 +9,9 @@
 // [authority] 표시 전용 패널 — 복원 실행은 서버 라우트(동일한 쓰기 권한 게이트)가 판정한다.
 //   서버 응답 산문은 실행 권위가 아니며, 지연 응답은 수명 가드로 폐기한다(신원 변경·언마운트).
 //   셸이 key={workflowId} 로 마운트하므로 신원 변경 시 상태 전체가 초기화된다.
+//   [S7-1 R1 커밋 B] 복원 완료·거절 콜백은 수명 가드 밖에서 항상 표에 전달한다(표는 요청의
+//   끝을 항상 배운다) — 가드는 패널 자신의 상태만 지킨다. 표가 이 워크플로의 복원 레코드를
+//   갖고 있으면(restoreLocked) 복원 버튼이 막혀 두 번째 복원이 시작되지 않는다.
 
 import { useCallback, useContext, useEffect, useRef, useState, type JSX } from "react";
 import { CompanyContext } from "../../context/CompanyContext.js";
@@ -40,8 +43,10 @@ export type WorkflowHistoryRestoredDefinition = {
   status: string;
 };
 
-/** 표가 복원 완료를 추적하는 동안의 상태 — rowUpdatedAt 는 "복원 이전에 로드된 행" 판별 마커. */
+/** 표가 복원 완료를 추적하는 동안의 상태 — rowUpdatedAt 는 "복원 이전에 로드된 행" 판별 마커,
+ *   companyId 는 늦은 완료가 다른 회사의 화면에 반영되지 않게 하는 가드다. */
 export type WorkflowHistoryRestorePending = {
+  companyId: string;
   workflowId: string;
   name: string;
   status: string;
@@ -233,6 +238,7 @@ const currentVersionBadgeStyle = {
 export function WorkflowHistoryPanel({
   workflowId,
   reloadToken = 0,
+  restoreLocked = false,
   onRestoreSubmitted,
   onRestored,
   onRestoreRefused,
@@ -240,12 +246,18 @@ export function WorkflowHistoryPanel({
   workflowId: string;
   /** 정상 저장 후 표가 올리는 토큰 — 열려 있는 목록을 다시 불러온다. */
   reloadToken?: number;
-  /** 복원 확인 클릭(요청 시작) — 표가 저장을 잠근다. */
-  onRestoreSubmitted?: () => void;
-  /** 복원 성공 — 표가 갱신·초안 반영·안내를 맡는다. */
+  /** [S7-1 R1 커밋 B] 표가 이 워크플로의 복원 레코드를 갖고 있다 — 복원 버튼이 막힌다
+   *   (두 번째 복원이 시작되지 않는다). */
+  restoreLocked?: boolean;
+  /** 복원 확인 클릭(요청 시작) — 표가 이 요청의 레코드를 만들고 저장을 잠근다. 반환값은
+   *   이 요청의 번호다(거절 콜백에 되돌려준다). */
+  onRestoreSubmitted?: () => number | undefined;
+  /** 복원 성공 — 표가 갱신·초안 반영·안내를 맡는다. [R1 커밓 B] 패널이 바뀌었거나 닫혔어도
+   *   항상 불린다 — 표는 요청의 끝을 항상 배워야 한다. */
   onRestored?: (restored: WorkflowHistoryRestoredDefinition) => void;
-  /** 복원 거절 — 표가 저장 잠금을 해제한다. */
-  onRestoreRefused?: () => void;
+  /** 복원 거절 — 표가 그 요청의 레코드만 해제한다. [R1 커밓 B] 패널이 바뀌었거나 닫혔어도
+   *   항상 불린다. */
+  onRestoreRefused?: (requestId?: number) => void;
 }): JSX.Element {
   const companyCtx = useContext(CompanyContext);
   const canWrite = companyCtx?.canWrite ?? false;
@@ -310,6 +322,10 @@ export function WorkflowHistoryPanel({
 
   useEffect(() => {
     if (!open || !companyId.trim()) return;
+    // [S7-1 R1 커밓 B] 회사가 바뀌면 옛 회사의 행위자 이름을 먼저 지운다 — 새 이름이 도착할
+    //   때까지 행 폴백(에이전트/사용자)이 보인다. 옛 이름이 새 회사의 이력에 남지 않는다.
+    setAgentNames(null);
+    setMemberNames(null);
     let cancelled = false;
     void (async () => {
       // 행위자 이름 해석 — 실패하면 행 폴백(에이전트/사용자)으로 계속 동작한다.
@@ -333,28 +349,36 @@ export function WorkflowHistoryPanel({
   async function submitRestore(): Promise<void> {
     const revisionId = confirmRevisionId;
     const currentRows = rows;
-    if (restoring || !revisionId || !currentRows || currentRows.length === 0) return;
+    if (restoring || restoreLocked || !revisionId || !currentRows || currentRows.length === 0) return;
     // 요청은 목록에 표시된 최신 리비전 id 를 기대값으로 보낸다.
     const expectedLatestRevisionId = currentRows[0]!.id;
     const opGuard = guardRef.current;
     const capturedWorkflowId = workflowId;
     setRestoring(true);
     setRefusal(null);
-    onRestoreSubmitted?.();
+    const requestId = onRestoreSubmitted?.();
     try {
       const restored = await restoreWorkflowDefinitionRevision(capturedWorkflowId, revisionId, expectedLatestRevisionId);
-      if (!opGuard.alive) return; // 요청 사이에 워크플로가 바뀌었다 — 아무 것도 바꾸지 않는다.
+      // [S7-1 R1 커밓 B] 표는 이 요청의 끝을 항상 배운다 — 잠금 해제·갱신은 표의 책임이므로 완료
+      // 콜백은 수명 가드 밖에서 부른다(패널이 바뀌었거나 닫혔어도). 아래의 패널 자신의 상태만
+      // 가드가 지킨다(늦은 답으로 바뀌지 않는다 — 기존 계약).
+      onRestored?.(restored);
+      if (!opGuard.alive) return;
       setRestoring(false);
       setConfirmRevisionId(null);
-      onRestored?.(restored);
       void refresh(opGuard);
     } catch (err) {
+      // [S7-1 R1 커밓 B] 거절도 표는 항상 배운다 — requestId 로 "그 요청"의 잠금만 해제된다.
+      onRestoreRefused?.(requestId);
       if (!opGuard.alive) return;
       setRestoring(false);
       setRefusal(mapRestoreRefusal(err));
-      onRestoreRefused?.();
     }
   }
+
+  // [S7-1 R1 커밓 B] 복원 행동의 비활성 조건 — 패널 자신의 요청 중(restoring)이거나 표가 이
+  //   워크플로의 복원 레코드를 갖고 있을 때(restoreLocked). 두 번째 복원이 시작되지 않는다.
+  const restoreActionsDisabled = restoring || restoreLocked;
 
   const confirmRevision = confirmRevisionId
     ? (rows ?? []).find((row) => row.id === confirmRevisionId) ?? null
@@ -418,8 +442,8 @@ export function WorkflowHistoryPanel({
                         <button
                           type="button"
                           aria-label={`리비전 ${row.number} 복원`}
-                          style={restoring ? { ...buttonStyle, ...buttonDisabledStyle } : buttonStyle}
-                          disabled={restoring}
+                          style={restoreActionsDisabled ? { ...buttonStyle, ...buttonDisabledStyle } : buttonStyle}
+                          disabled={restoreActionsDisabled}
                           onClick={() => { setConfirmRevisionId(row.id); }}
                         >
                           복원
@@ -471,8 +495,8 @@ export function WorkflowHistoryPanel({
             </button>
             <button
               type="button"
-              style={restoring ? { ...primaryButtonStyle, ...buttonDisabledStyle } : primaryButtonStyle}
-              disabled={restoring}
+              style={restoreActionsDisabled ? { ...primaryButtonStyle, ...buttonDisabledStyle } : primaryButtonStyle}
+              disabled={restoreActionsDisabled}
               onClick={() => { void submitRestore(); }}
             >
               복원

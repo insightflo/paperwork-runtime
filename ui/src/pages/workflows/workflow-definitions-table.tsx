@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useState, type JSX } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type JSX } from "react";
 import { Workflow } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
 import { EMPTY_STATE_PRESETS } from "../../components/onboarding/empty-state-presets";
@@ -20,6 +20,10 @@ export { WorkflowDashboardWidget, WorkflowSidebarLink } from "./workflow-sidebar
 import { WorkflowDefinitionEditorShell } from "./workflow-definition-editor-shell.js";
 import type { WorkflowHistoryRestorePending, WorkflowHistoryRestoredDefinition } from "./workflow-history-panel.js";
 import type { StepWorkspaceGraphEditorProps } from "./step-workspace-editor.js";
+
+/** [S7-1 R1 커밓 B] 복원마다 하나씩 남는 잠금 레코드 — 확인 클릭부터 복원된 행이 초안에 들어오거나
+ *   그 요청이 거절될 때까지 산다. requestId 로 "그 요청"의 끝만 이 레코드를 지운다. */
+type HistoryRestoreLockRecord = { workflowId: string; requestId: number };
 
 // graph-editor UI 묶음은 무거우므로 편집기를 처음 열 때 로드한다(lazy 경계).
 const LazyWorkflowGraphEditor = lazy(async () => ({ default: (await import("./graph-editor/WorkflowGraphEditor.js")).renderWorkflowGraphEditor }));
@@ -182,6 +186,15 @@ export function DefinitionsTable({
   const [tableNotice, setTableNotice] = useState<{ tone: "info" | "success"; message: string } | null>(null);
   // [S7-1 U3] 이력 복원 추적 — 완료 후 초안을 새 행으로 채우고, 갱신 실패 시 잠금을 유지한다.
   const [historyRestorePending, setHistoryRestorePending] = useState<WorkflowHistoryRestorePending | null>(null);
+  // [S7-1 R1 커밓 B] 복원 잠금 레코드(워크플로별) — pendingWorkflowId 와 달리 복원 흐름 전용이고
+  //   요청 번호로 해제된다. 사용자가 갈아타도 남는다(돌아오면 표가 스스로 다시 갱신한다).
+  const [historyRestoreLocks, setHistoryRestoreLocks] = useState<HistoryRestoreLockRecord[]>([]);
+  const historyRestoreRequestSeqRef = useRef(0);
+  // [S7-1 R1 커밓 B] 늦은 완료가 바뀐 회사에 반영되지 않게 하는 현재 회사 참조.
+  const companyIdRef = useRef(companyId);
+  companyIdRef.current = companyId;
+  // [S7-1 R1 커밓 B] 마지막으로 편집하던 워크플로 — "사용자가 (다시) 들어왔다"를 판정한다.
+  const previousEditingWorkflowIdRef = useRef<string | null>(null);
   // [S7-1 U3] 정상 저장 후 열려 있는 이력 목록을 다시 불러온다(패널이 토큰 변화를 본다).
   const [historyReloadToken, setHistoryReloadToken] = useState(0);
   const [graphShellDismissed, setGraphShellDismissed] = useState<boolean>(false);
@@ -237,18 +250,24 @@ export function DefinitionsTable({
     clearTableFeedback();
   }
 
-  /** [S7-1 U3] 이력 패널의 복원 확인 클릭 — 클릭부터 초안이 채워질 때까지 저장을 잠근다. */
-  function onHistoryRestoreSubmitted(): void {
+  /** [S7-1 R1 커밓 B] 이력 패널의 복원 확인 클릭 — 이 요청의 레코드를 만들고 클릭부터 저장을
+   *   잠근다. 반환값은 요청 번호(패널이 거절 콜백에 되돌려준다 — 그 요청의 잠금만 해제된다). */
+  function onHistoryRestoreSubmitted(): number {
     const workflowId = editingWorkflowId;
-    if (!workflowId) return;
-    setPendingWorkflowId(workflowId);
-    setTableError("");
+    const requestId = ++historyRestoreRequestSeqRef.current;
+    if (workflowId) {
+      setHistoryRestoreLocks((previous) => [...previous, { workflowId, requestId }]);
+      setTableError("");
+    }
+    return requestId;
   }
 
-  /** [S7-1 U3] 복원 성공 — 갱신을 기다린 뒤 효과가 새 행으로 초안을 채운다. 갱신이 실패하면
- *   안내로 알리고 잠금을 유지한다(페이지를 다시 불러와야 한다). */
+  /** [S7-1 R1 커밓 B] 복원 성공 — 이 요청의 잠금은 복원된 행이 초안에 들어올 때까지 유지된다.
+   *   갱신을 기다린 뒤 효과가 새 행으로 초안을 채운다. 갱신이 실패하면 안내로 알리고 잠금을 유지한다
+   *   (돌아오면 표가 스스로 다시 갱신한다 — 잠금에는 항상 출구가 있다). 패널이 이미 바뀌었어도 이
+   *   함수는 늦은 완료로 불릴 수 있으므로 회사가 바뀌었으면 무시한다. */
   async function onHistoryRestored(restored: WorkflowHistoryRestoredDefinition): Promise<void> {
-    setPendingWorkflowId(restored.workflowId);
+    if (companyIdRef.current !== companyId) return; // 회사가 바뀌었다 — 옛 회사의 완료는 무시한다.
     setTableError("");
     let refreshFailedMessage: string | null = null;
     try {
@@ -261,6 +280,7 @@ export function DefinitionsTable({
     // 옛 클로저 행의 updatedAt 를 마커로 남긴다 — 효과는 복원 이후에 로드된 행만 받는다.
     const rowBefore = workflows.find((workflow) => workflow.id === restored.workflowId);
     setHistoryRestorePending({
+      companyId,
       workflowId: restored.workflowId,
       name: restored.name,
       status: restored.status,
@@ -274,9 +294,11 @@ export function DefinitionsTable({
     }
   }
 
-  /** [S7-1 U3] 복원 거절 — 잠금을 해제한다(취소는 제출 전이므로 잠금이 없다). */
-  function onHistoryRestoreRefused(): void {
-    setPendingWorkflowId(null);
+  /** [S7-1 R1 커밓 B] 복원 거절 — 그 요청의 레코드만 해제한다(다른 진행 중 복원의 잠금을 건드리지
+   *   않는다). 취소는 제출 전이므로 레코드가 없다. */
+  function onHistoryRestoreRefused(requestId?: number): void {
+    if (requestId === undefined) return;
+    setHistoryRestoreLocks((previous) => previous.filter((record) => record.requestId !== requestId));
   }
 
   useEffect(() => {
@@ -295,39 +317,71 @@ export function DefinitionsTable({
     }
   }, [editingWorkflowId, onEditingWorkflowChange, workflows]);
 
+  // [S7-1 R1 커밋 B] 회사 전환 — 복원 추적(레코드·대기)을 모두 버린다. 옛 회사의 늦은 완료는
+  //   onHistoryRestored 의 ref 가드와 아래 두 효과의 pending.companyId 가드가 조용히 무시한다.
+  useEffect(() => {
+    setHistoryRestoreLocks([]);
+    setHistoryRestorePending(null);
+  }, [companyId]);
+
   // [S7-1 U3] 복원 완료 후 초안 반영 — beginEdit 은 옛 클로저 행만 보므로, 갱신이 끝난 뒤
   // 이 효과가 “복원 이후에 로드된 행”(updatedAt 마커가 다른 행)만 초안에 넣는다.
+  // [S7-1 R1 커밋 B] 사용자가 다른 워크플로를 보고 있으면 초안을 대체하지 않고 잠금만 유지한다 —
+  //   돌아오면 레일의 beginEdit 과 이 효과가 새 행으로 초안을 채우고 잠금을 끝낸다.
   useEffect(() => {
     const pending = historyRestorePending;
     if (!pending) return;
+    if (pending.companyId !== companyId) {
+      // 다른 회사 시절의 늦은 완료 — 이 회사의 화면에 반영하지 않는다.
+      setHistoryRestorePending(null);
+      return;
+    }
     const row = workflows.find((workflow) => workflow.id === pending.workflowId);
     if (!row) {
-      // 갱신된 목록에 없다 — 복원된 상태가 표시 중인 목록 밖으로 옮긴 경우다. 잠금은 곧바로
-      // 풀되, 안내는 편집기가 기존 동작(첫 행으로 이동하거나 닫힘 — auto-open 효과가 beginEdit
-      // 으로 피드백을 지운다)을 마친 뒤의 재실행에서 남긴다.
-      setPendingWorkflowId(null);
+      // 갱신된 목록에 없다 — 복원된 상태가 표시 중인 목록 밖으로 옮긴 경우다. 잠금을 풀고(행이
+      // 목록에 없으니 초안이 채워질 일도 없다) 안내는 편집기가 기존 동작(첫 행으로 이동하거나
+      // 닫힘 — auto-open 효과가 beginEdit 으로 피드백을 지운다)을 마친 뒤의 재실행에서 남긴다.
+      setHistoryRestoreLocks((previous) => previous.filter((record) => record.workflowId !== pending.workflowId));
       if (editingWorkflowId === pending.workflowId) return;
       setHistoryRestorePending(null);
       const listLabel = pending.status.trim().toLowerCase() === "archived" ? "보관" : "활성";
       setTableNotice({ tone: "success", message: `${pending.name} 복원이 완료되어 ${listLabel} 목록으로 이동했습니다.` });
       return;
     }
-    if (editingWorkflowId !== pending.workflowId) {
-      // 사용자가 복원 대상을 벗어났다(갈아타거나 닫았다) — 남은 잠금 없이 조용히 정리한다.
-      setHistoryRestorePending(null);
-      setPendingWorkflowId(null);
-      return;
-    }
     if (((row as Record<string, unknown>).updatedAt ?? null) === (pending.rowUpdatedAt ?? null)) {
       return; // 아직 복원 이전에 로드된 행이다 — 복원 이후에 로드된 행만 받는다.
     }
+    if (editingWorkflowId !== pending.workflowId) {
+      // 복원된 행은 도착했지만 사용자가 다른 워크플로를 보고 있다 — 이 초안을 덮어쓰지 않는다.
+      return;
+    }
     setHistoryRestorePending(null);
+    setHistoryRestoreLocks((previous) => previous.filter((record) => record.workflowId !== pending.workflowId));
     beginEdit(row);
-    setPendingWorkflowId(null);
     setTableNotice({ tone: "success", message: "복원되었습니다." });
     // beginEdit 은 매 렌더마다 새 함수지만 이 효과의 진행 분기는 pending 을 먼저 지우므로
     // 재실행은 멱등이다.
-  }, [historyRestorePending, workflows, editingWorkflowId, beginEdit]);
+  }, [historyRestorePending, workflows, editingWorkflowId, companyId, beginEdit]);
+
+  // [S7-1 R1 커밋 B] 복원된 행이 아직 도착하지 않은 워크플로로 (다시) 들어오면 표가 스스로 다시
+  //   갱신한다 — 잠금에는 항상 출구가 있어야 한다. 이미 보고 있던 실패는 재진입이 아니므로 자동으로
+  //   재시도하지 않는다(무한 재시도 금지). 갱신이 실패해 상태가 바뀌지 않으면 이 효과는 다시 실행되지
+  //   않는다(workflows 가 바뀌지 않는다).
+  useEffect(() => {
+    const previousEditingWorkflowId = previousEditingWorkflowIdRef.current;
+    previousEditingWorkflowIdRef.current = editingWorkflowId;
+    const pending = historyRestorePending;
+    if (!pending) return;
+    if (pending.companyId !== companyId) return;
+    if (editingWorkflowId !== pending.workflowId) return; // 그 워크플로를 보고 있지 않다.
+    const row = workflows.find((workflow) => workflow.id === pending.workflowId);
+    if (!row) return; // 목록 밖 — 위 효과가 정리한다.
+    if (((row as Record<string, unknown>).updatedAt ?? null) !== (pending.rowUpdatedAt ?? null)) {
+      return; // 새 행이 도착했다 — 위 효과가 초안을 채우고 잠금을 끝낸다.
+    }
+    if (previousEditingWorkflowId === editingWorkflowId) return; // 재진입이 아니다.
+    void (refreshOverviewStrict ?? refreshOverview)().catch(() => undefined);
+  }, [historyRestorePending, editingWorkflowId, workflows, companyId, refreshOverview, refreshOverviewStrict]);
 
   function switchEditingStepMode(nextMode: StepEditorMode): void {
     if (nextMode === editStepMode) return;
@@ -582,7 +636,15 @@ export function DefinitionsTable({
   }
 
   const editingWorkflow = workflows.find((workflow) => workflow.id === editingWorkflowId) ?? null;
-  const editingWorkflowPending = editingWorkflow ? pendingWorkflowId === editingWorkflow.id : false;
+  // [S7-1 R1 커밋 B] 편집 중인 워크플로의 저장 잠금 — 일반 작업 pending(pendingWorkflowId) 또는
+  //   이 워크플로의 복원 레코드(복원된 행이 초안에 들어올 때까지) 둘 중 하나면 잠긴다.
+  //   다른 워크플로의 복원 레코드는 이 워크플로를 잠그지 않는다.
+  const editingWorkflowRestoreLocked = editingWorkflow
+    ? historyRestoreLocks.some((record) => record.workflowId === editingWorkflow.id)
+    : false;
+  const editingWorkflowPending = editingWorkflow
+    ? pendingWorkflowId === editingWorkflow.id || editingWorkflowRestoreLocked
+    : false;
   const editingWorkflowActiveRuns = editingWorkflow ? filterRunsForWorkflows(activeRuns, [editingWorkflow]) : [];
   const editingWorkflowRecentRuns = editingWorkflow ? filterRunsForWorkflows(recentRuns, [editingWorkflow]) : [];
   const inspectedRunSummary: WorkflowRunSummary | null = inspectedRunId
@@ -672,6 +734,7 @@ export function DefinitionsTable({
           onToggleStatus={(workflow) => { void onToggleStatus(workflow); }}
           onDeleteWorkflow={(workflow) => { void onDeleteWorkflow(workflow); }}
           historyReloadToken={historyReloadToken}
+          historyRestoreLocked={editingWorkflowRestoreLocked}
           onHistoryRestoreSubmitted={onHistoryRestoreSubmitted}
           onHistoryRestored={(restored) => { void onHistoryRestored(restored); }}
           onHistoryRestoreRefused={onHistoryRestoreRefused}
