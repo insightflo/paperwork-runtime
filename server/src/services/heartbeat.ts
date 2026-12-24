@@ -21,6 +21,8 @@ import {
   flushReleasePostTransactionFollowUps,
   MISSING_EVIDENCE_REDISPATCH_BUDGET,
   MISSING_EVIDENCE_REQUIRED_ACTION,
+  queueWorkflowVerdictRerequest,
+  writeMissingWorkflowValidationVerdictBlock,
 } from "./heartbeat-release-post-tx-flush.js";
 import { createHeartbeatPublicSurface } from "./heartbeat-public-surface.js";
 import { createHeartbeatRuntimeSessionApi } from "./heartbeat-runtime-session-api.js";
@@ -136,7 +138,7 @@ import { resolveMaintenanceGuidanceContext } from "./heartbeat-maintenance-guida
 import { classifyHeartbeatRunFailure, heartbeatRunFailureText, containsToolLimitLifecycleFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
 import { normalizeUsageTotals, readRawUsageTotals, resolveSessionUsageDelta, resolveSessionRotationTokenTrigger, usageAdapterReportsSessionCumulativeTotals, formatCount, type UsageTotals } from "./heartbeat-usage-totals.js";
 import { MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS, runText, buildMissionChildRunOutputComment, buildSuccessfulIssueRunAutoCompletedComment, buildNoProgressAutoBlockedComment, buildMissionWorkerNoProgressOversightComment, buildFailedIssueRunAutoBlockedComment, buildMissionWorkerFailureOversightComment, buildMissionOversightRunFailureComment, buildMissionOversightRunSucceededReleaseComment, buildCodexAuthAutoBlockedComment } from "./heartbeat-run-presentation.js";
-import { buildRequestChangesValidationGateComment, buildMissingWorkflowValidationVerdictGateComment, buildInsufficientEvidenceWorkflowVerdictGateComment, type RequestChangesVerdict } from "./heartbeat-validation-presentation.js";
+import { buildRequestChangesValidationGateComment, buildInsufficientEvidenceWorkflowVerdictGateComment, type RequestChangesVerdict } from "./heartbeat-validation-presentation.js";
 export { classifyHeartbeatRunFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
 import { missionSessionStore } from "./sessions/mission-session-store.js";
 import { resolveDefaultAgentWorkspaceDir } from "../home-paths.js";
@@ -4108,42 +4110,22 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
 
       if (shouldBlockMissingWorkflowValidationVerdict) {
-        const now = new Date();
-        await tx
-          .update(issues)
-          .set({
-            status: "blocked",
-            checkoutRunId: null,
-            executionRunId: null,
-            executionAgentNameKey: null,
-            executionLockedAt: null,
-            completedAt: null,
-            updatedAt: now,
-          })
-          .where(eq(issues.id, issue.id));
-        await tx.insert(issueComments).values({
-          companyId: issue.companyId,
-          issueId: issue.id,
-          authorAgentId: run.agentId,
-          body: buildMissingWorkflowValidationVerdictGateComment({ run }),
+        // [S1-7] 첫 미제출은 검증자에게 원 run 으로 한 번 더 공식 verdict 를 묻는다(이슈 재확인 +
+        //   bounded 1회 재확인 웨이크). 재확인 조건이 아니면(예산 초과·워크플로 종료·웨이크 불가)
+        //   기존 blocked 경로를 그대로 따른다. 판정·기록은 전부 구조화 activity/wake 행이 권위다.
+        const verdictRerequest = await queueWorkflowVerdictRerequest(tx, {
+          issue, run, ledger: workflowValidationCompletionLedger,
+          getInvocationBlock: budgets.getInvocationBlock,
         });
-        await tx.insert(activityLog).values({
-          companyId: issue.companyId,
-          actorType: "system",
-          actorId: "heartbeat",
-          action: "issue.workflow_validation_verdict_missing_auto_blocked",
-          entityType: "issue",
-          entityId: issue.id,
-          agentId: run.agentId,
-          runId: run.id,
-          details: {
-            previousStatus: issue.status,
-            nextStatus: "blocked",
-            reason: "workflow_validation_verdict_missing",
-            workflowRunId: workflowValidationCompletionLedger.workflowRunId,
-            workflowStepRunId: workflowValidationCompletionLedger.workflowStepRunId,
-            stepId: workflowValidationCompletionLedger.stepId,
-          },
+        if (verdictRerequest) {
+          postTransactionMissingEvidenceRedispatches.push(verdictRerequest);
+          queuePostTransactionWorkflowIssueSync(issue.id);
+          return { promotedRun: null };
+        }
+        await writeMissingWorkflowValidationVerdictBlock(tx, {
+          companyId: issue.companyId, issueId: issue.id, agentId: run.agentId, runId: run.id,
+          previousStatus: issue.status, workflowRunId: workflowValidationCompletionLedger.workflowRunId,
+          workflowStepRunId: workflowValidationCompletionLedger.workflowStepRunId, stepId: workflowValidationCompletionLedger.stepId,
         });
         queuePostTransactionWorkflowIssueSync(issue.id);
         return { promotedRun: null };

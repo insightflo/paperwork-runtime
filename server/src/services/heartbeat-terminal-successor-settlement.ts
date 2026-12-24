@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { withTxTimeout, type Db } from "@paperwork/db";
 import {
-  agentWakeupRequests, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns,
+  activityLog, agentWakeupRequests, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns,
   workflowStepRuns, workflowTransitionEvents,
 } from "@paperwork/db";
 import { isDeepStrictEqual } from "node:util";
@@ -28,6 +28,7 @@ import {
   qaRemediationPreparationKey,
 } from "./workflow/control-flow/qa-remediation-preparation-contract.js";
 import { workflowQaRemediationsSchema } from "@paperwork/shared";
+import { workflowVerdictRerequestWakeKey } from "./heartbeat-release-post-tx-flush.js";
 
 const SOURCE_CHANGED = "terminal_continuation_source_or_authority_changed";
 const ACTUAL_DRAIN_EVENT_TYPE = "heartbeat_actual_drained_v1";
@@ -37,6 +38,38 @@ const ALLOWED_SETTLEMENT_ACTIONS = new Set(["sync_issue", "promote_agent_queue",
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const held = (reason: string) => ({ kind: "held" as const, reason });
+
+/** [S1-7] 원본 run 이 자신의 재확인(re-request) 행을 남겼고 아직 시도 카운터가 그대로인지 — 드레인 완화 판정. */
+type VerdictRerequestRelaxation = {
+  readonly rerequested: boolean;
+  readonly wakeId: string | null;
+  readonly wakeRunId: string | null;
+};
+
+async function readWorkflowVerdictRerequestRelaxation(
+  readDb: ReadDb,
+  source: TerminalReleaseManifest["source"],
+): Promise<VerdictRerequestRelaxation> {
+  // runId 열 + details(workflowStepRunId·generation) 이 모두 원본과 일치해야 완화 근거가 된다.
+  const rows = await readDb.select({ details: activityLog.details }).from(activityLog).where(and(
+    eq(activityLog.companyId, source.companyId), eq(activityLog.entityType, "issue"),
+    eq(activityLog.entityId, source.issueId), eq(activityLog.runId, source.heartbeatRunId),
+    eq(activityLog.action, "issue.workflow_validation_verdict_rerequested"),
+  ));
+  const rerequested = rows.some((row) => {
+    const details = isRecord(row.details) ? row.details : null;
+    return details?.workflowStepRunId === source.workflowStepRunId && details?.generation === source.executionGeneration;
+  });
+  if (!rerequested) return { rerequested: false, wakeId: null, wakeRunId: null };
+  const [wake] = await readDb.select({ id: agentWakeupRequests.id, runId: agentWakeupRequests.runId })
+    .from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.companyId, source.companyId),
+      eq(agentWakeupRequests.idempotencyKey, workflowVerdictRerequestWakeKey({
+        issueId: source.issueId, workflowStepRunId: source.workflowStepRunId, generation: source.executionGeneration,
+      })),
+    )).limit(1);
+  return { rerequested: true, wakeId: wake?.id ?? null, wakeRunId: wake?.runId ?? null };
+}
 
 type ReadDb = Pick<Db, "select">;
 type SourceRows = {
@@ -71,15 +104,24 @@ export async function readTerminalContinuationSource(eventId: string, readDb: Re
   const [issue] = await readDb.select().from(issues).where(and(
     eq(issues.id, source.issueId), eq(issues.companyId, source.companyId),
   ));
+  const verdictRerequest = await readWorkflowVerdictRerequestRelaxation(readDb, source);
+  // [S1-7] verdict re-request relaxation: step status `running` and a dispatch/issue owner bound to
+  //   the verdict-key wake are accepted ONLY while the source run's own re-request row exists and
+  //   the step attempt counters (generation/retry/iteration) are unchanged. No other relaxation.
+  const stepAttemptUnchanged = step.retryCount === source.retryCount && step.iterationIndex === source.iterationIndex
+    && step.executionGeneration === source.executionGeneration;
+  const verdictWakeOwner = verdictRerequest.rerequested && verdictRerequest.wakeRunId !== null;
+  const stepStatusOk = step.status === "completed"
+    || (verdictRerequest.rerequested && step.status === "running" && stepAttemptUnchanged);
+  const dispatchOwnerOk = (step.dispatchOwnerHeartbeatRunId === source.heartbeatRunId
+    && step.dispatchOwnerWakeupRequestId === source.wakeupRequestId)
+    || (verdictWakeOwner && stepAttemptUnchanged && step.dispatchOwnerHeartbeatRunId === verdictRerequest.wakeRunId
+      && step.dispatchOwnerWakeupRequestId === verdictRerequest.wakeId);
   if (!run || !workflow || !step || !wake || !issue || !terminalReleaseMatchesRun(source, run)
     || workflow.missionId !== source.missionId || workflow.dispatchAuthorityVersion !== source.dispatchAuthorityVersion
     || !["running", "completed"].includes(workflow.status)
     || step.stepId !== source.stepId || step.issueId !== source.issueId
-    || step.status !== "completed"
-    || step.retryCount !== source.retryCount || step.iterationIndex !== source.iterationIndex
-    || step.executionGeneration !== source.executionGeneration
-    || step.dispatchOwnerHeartbeatRunId !== source.heartbeatRunId
-    || step.dispatchOwnerWakeupRequestId !== source.wakeupRequestId
+    || !stepStatusOk || !stepAttemptUnchanged || !dispatchOwnerOk
     || issue.missionId !== source.missionId || wake.runId !== source.heartbeatRunId
     || wake.agentId !== source.agentId || wake.issueId !== source.issueId || wake.missionId !== source.missionId
     || wake.workflowRunId !== source.workflowRunId || wake.workflowStepRunId !== source.workflowStepRunId
@@ -89,11 +131,14 @@ export async function readTerminalContinuationSource(eventId: string, readDb: Re
   }
   const replacementOwner = issue.executionRunId ?? issue.checkoutRunId;
   if (replacementOwner && replacementOwner !== source.heartbeatRunId) {
-    const [promotedWake] = await readDb.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(
-      eq(agentWakeupRequests.companyId, source.companyId), eq(agentWakeupRequests.issueId, source.issueId),
-      eq(agentWakeupRequests.runId, replacementOwner), eq(agentWakeupRequests.reason, "issue_execution_promoted"),
-    ));
-    if (!promotedWake) return held("terminal_continuation_replacement_owner_changed");
+    if (!(verdictWakeOwner && (issue.executionRunId === verdictRerequest.wakeRunId
+      || issue.checkoutRunId === verdictRerequest.wakeRunId))) {
+      const [promotedWake] = await readDb.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(
+        eq(agentWakeupRequests.companyId, source.companyId), eq(agentWakeupRequests.issueId, source.issueId),
+        eq(agentWakeupRequests.runId, replacementOwner), eq(agentWakeupRequests.reason, "issue_execution_promoted"),
+      ));
+      if (!promotedWake) return held("terminal_continuation_replacement_owner_changed");
+    }
   }
   try {
     const proof = readWorkflowAttemptProof(wake);

@@ -17,6 +17,10 @@ import {
 } from "./heartbeat-terminal-release-continuation.js";
 import { readTerminalContinuationSource, settleTerminalContinuationFromQaSuccessor } from "./heartbeat-terminal-successor-settlement.js";
 import { drainTerminalWorkProductRegistrationRetryObligations } from "./heartbeat-wp-registration-retry.js";
+import {
+  drainWorkflowVerdictRerequestObligation,
+  WORKFLOW_VERDICT_REREQUEST_REQUIRED_ACTION,
+} from "./heartbeat-release-post-tx-flush.js";
 import { readExactTerminalQualityCompletion, safeTypedQualityHold } from "./heartbeat-terminal-quality-read.js";
 import type { WakeupOptions } from "./heartbeat-wake-context.js";
 
@@ -215,6 +219,10 @@ export function createHeartbeatTerminalReleaseDrain(deps: HeartbeatTerminalRelea
         if (action.companyId !== sourceRead.manifest.source.companyId || action.issueId !== sourceRead.manifest.source.issueId
           || action.agentId !== sourceRead.manifest.source.agentId || action.missionId !== sourceRead.manifest.source.missionId) {
           effect = { kind: "held", reason: "terminal_missing_evidence_scope_mismatch" };
+        } else if (action.requiredAction === WORKFLOW_VERDICT_REREQUEST_REQUIRED_ACTION) {
+          // [S1-7] workflow verdict 재확인 의무: 엄격한 원본 판독은 이미 통과했다(relaxation).
+          //   멱등 키의 웨이크가 없을 때만 enqueue 하고, 배달이 증명되지 않으면 오늘의 차단으로 폴백한다.
+          effect = await drainWorkflowVerdictRerequestObligation({ db, enqueueWakeup, logger }, sourceRead.manifest.source, action);
         } else if (action.attempt > 2) {
           const requestKey = missingEvidenceRequestKey(action.issueId);
           const requestHash = missingEvidenceCardRequestHash(action.issueId, action.requiredAction);
