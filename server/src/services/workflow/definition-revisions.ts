@@ -5,8 +5,10 @@
 //   같은 트랜잭션 기록, 회사 스코프 list/get 을 담는다. restore/archive 경로는 이후 단계.
 // [비밀 마스킹 규칙(결정 5)] legacy_metadata 의 흐름 변수(graphFlowEnvVariables/graphFlowEnv/
 //   flowEnvVariables)는 secret===true || secret==="true" || type(대소문자 무시)==="secret" 일 때
-//   value 만 가린다. 배열이든 JSON 문자열이든 같은 규칙을 적용하고, 문자열이 배열로 파싱되지
-//   않으면 전체를 가린다(fail-closed). steps_json 은 리터럴 문자열 값이고 소유 키가 정확히
+//   value 만 가린다. 값의 타입은 문자열이 아니어도 가린다(rework 1 — 숫자·불린·객체·배열).
+//   예외는 null·undefined·빈 문자열뿐(값이 없으므로). 배열이든 JSON 문자열이든 같은 규칙을
+//   적용하고, 세 이름 아래의 컨테이너가 배열도 문자열도 null 도 아니면(예: 객체 하나) 그
+//   컨테이너 전체를 가린다(fail-closed). steps_json 은 리터럴 문자열 값이고 소유 키가 정확히
 //   비밀 키 이름(token/password/secret/apiKey/authorization 의 통상 표기)일 때만 가린다.
 //   저장된 비밀 참조(secret_ref 결합 객체, graphSecretRefs)와 author/authority 같은 일반 필드는
 //   그대로 둔다. 범용 sanitizeRecord 는 키 이름 정규식으로 흐름 변수의 value 를 내버려두고
@@ -87,6 +89,11 @@ function isMaskedFlowVariable(entry: Record<string, unknown>): boolean {
   return typeof entry.type === "string" && entry.type.trim().toLowerCase() === "secret";
 }
 
+/** [rework 1] 가릴 값인가 — null·undefined·빈 문자열은 값이 없으므로 예외다. 타입은 묻지 않는다. */
+function isMaskableFlowVariableValue(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== "";
+}
+
 function isStepSecretValueKey(key: string): boolean {
   const normalized = key.trim().toLowerCase().replace(/[_-]/g, "");
   return STEP_SECRET_VALUE_KEY_NAMES.has(normalized);
@@ -94,14 +101,17 @@ function isStepSecretValueKey(key: string): boolean {
 
 function maskFlowEnvVariableEntries(entries: unknown[]): unknown[] {
   return entries.map((entry) => {
-    if (isPlainRecord(entry) && isMaskedFlowVariable(entry) && typeof entry.value === "string") {
+    if (isPlainRecord(entry) && isMaskedFlowVariable(entry) && isMaskableFlowVariableValue(entry.value)) {
       return { ...entry, value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE };
     }
     return entry;
   });
 }
 
-/** 흐름 변수 값(배열 또는 JSON 문자열)을 마스킹한다. 배열로 파싱되지 않는 문자열은 전체를 가린다. */
+/**
+ * 흐름 변수 컨테이너(배열, 배열을 담은 JSON 문자열)를 마스킹한다. 배열로 파싱되지 않는 문자열과
+ * 배열·문자열·null 이 아닌 컨테이너(예: 객체 하나)는 값 전체를 가린다(fail-closed, rework 1).
+ */
 function maskFlowEnvVariableValue(value: unknown): unknown {
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -116,7 +126,9 @@ function maskFlowEnvVariableValue(value: unknown): unknown {
     return WORKFLOW_DEFINITION_REVISION_MASKED_VALUE;
   }
   if (Array.isArray(value)) return maskFlowEnvVariableEntries(value);
-  return value;
+  if (value === null) return value;
+  // 배열도 문자열도 null 도 아닌 컨테이너(예: 객체 하나)는 파싱 불가 문자열과 같이 전체를 가린다.
+  return WORKFLOW_DEFINITION_REVISION_MASKED_VALUE;
 }
 
 /** steps 안의 리터럴 비밀값 마스킹 — 소유 키가 정확히 비밀 키 이름인 문자열만 가린다. */

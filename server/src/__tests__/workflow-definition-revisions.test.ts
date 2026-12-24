@@ -432,6 +432,120 @@ describe("workflow definition revision secret masking (real database)", () => {
     expect(steps[0]!.graphSecretRefs).toBe("stored-secret-name");
   });
 
+  it("masks secret flow variable values of every type in both the array and the JSON string form", async () => {
+    const companyId = await seedCompanyId();
+    const created = await createWorkflowDefinition(db, {
+      companyId,
+      name: "Typed secrets",
+      steps: [step("s1")],
+      legacyMetadata: {
+        graphFlowEnvVariables: [
+          { name: "NUM", type: "string", value: 4242442, secret: true },
+          { name: "OBJ", type: "string", value: { inner: "object-secret-value" }, secret: true },
+          { name: "ARR", type: "string", value: ["array-secret-value"], secret: true },
+          { name: "PLAIN_NUM", type: "string", value: 7, secret: false },
+          { name: "NULL_SECRET", type: "string", value: null, secret: true },
+          { name: "EMPTY_SECRET", type: "string", value: "", secret: true },
+        ],
+        flowEnvVariables: JSON.stringify([
+          { name: "NUM_JSON", type: "string", value: 991199, secret: true },
+          { name: "OBJ_JSON", type: "string", value: { k: "json-object-secret" }, secret: true },
+          { name: "ARR_JSON", type: "string", value: ["json-array-secret"], secret: true },
+        ]),
+      },
+    });
+
+    const [row] = await revisionsFor(created.id);
+    const serialized = JSON.stringify(row);
+    for (const secret of ["4242442", "object-secret-value", "array-secret-value", "991199", "json-object-secret", "json-array-secret"]) {
+      expect(serialized).not.toContain(secret);
+    }
+
+    const metadata = row.snapshot.legacy_metadata as Record<string, unknown>;
+    const graphVariables = metadata.graphFlowEnvVariables as Array<Record<string, unknown>>;
+    expect(graphVariables[0]).toMatchObject({ name: "NUM", value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE });
+    expect(graphVariables[1]).toMatchObject({ name: "OBJ", value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE });
+    expect(graphVariables[2]).toMatchObject({ name: "ARR", value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE });
+    // [rework 1 예외] 비밀이어도 null·undefined·빈 문자열 값은 그대로 둔다(값이 없으므로).
+    expect(graphVariables[3]).toMatchObject({ name: "PLAIN_NUM", value: 7 });
+    expect(graphVariables[4]).toMatchObject({ name: "NULL_SECRET", value: null });
+    expect(graphVariables[5]).toMatchObject({ name: "EMPTY_SECRET", value: "" });
+
+    const jsonList = JSON.parse(metadata.flowEnvVariables as string) as Array<Record<string, unknown>>;
+    expect(jsonList[0]).toMatchObject({ name: "NUM_JSON", value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE });
+    expect(jsonList[1]).toMatchObject({ name: "OBJ_JSON", value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE });
+    expect(jsonList[2]).toMatchObject({ name: "ARR_JSON", value: WORKFLOW_DEFINITION_REVISION_MASKED_VALUE });
+  });
+
+  it("masks a flow variable container that is neither an array nor a string nor null whole", async () => {
+    const companyId = await seedCompanyId();
+    const created = await createWorkflowDefinition(db, {
+      companyId,
+      name: "Object container",
+      steps: [step("s1")],
+      legacyMetadata: {
+        graphFlowEnvVariables: { name: "X", type: "string", value: "object-container-secret" },
+        graphFlowEnv: null,
+        graphSecretRefs: "stored-secret-ref-2",
+      },
+    });
+
+    const [row] = await revisionsFor(created.id);
+    expect(JSON.stringify(row)).not.toContain("object-container-secret");
+    const metadata = row.snapshot.legacy_metadata as Record<string, unknown>;
+    expect(metadata.graphFlowEnvVariables).toBe(WORKFLOW_DEFINITION_REVISION_MASKED_VALUE);
+    expect(metadata.graphFlowEnv).toBeNull();
+    expect(metadata.graphSecretRefs).toBe("stored-secret-ref-2");
+  });
+
+  it("merge gives back the live value in its original type for masked values of every type and a masked whole container", async () => {
+    const companyId = await seedCompanyId();
+    const created = await createWorkflowDefinition(db, {
+      companyId,
+      name: "Merge typed",
+      steps: [step("s1")],
+      legacyMetadata: {
+        graphFlowEnvVariables: [
+          { name: "NUM", type: "string", value: 1111, secret: true },
+          { name: "OBJ", type: "string", value: { inner: "old-object" }, secret: true },
+          { name: "ARR", type: "string", value: ["old-array"], secret: true },
+        ],
+        flowEnvVariables: JSON.stringify([{ name: "JSON_NUM", type: "string", value: 111, secret: true }]),
+        graphFlowEnv: { whole: "old-container" },
+      },
+    });
+
+    const liveMetadata = {
+      graphFlowEnvVariables: [
+        { name: "NUM", type: "string", value: 2222, secret: true },
+        { name: "OBJ", type: "string", value: { inner: "new-object" }, secret: true },
+        { name: "ARR", type: "string", value: ["new-array"], secret: true },
+      ],
+      flowEnvVariables: JSON.stringify([{ name: "JSON_NUM", type: "string", value: 333, secret: true }]),
+      graphFlowEnv: { whole: "new-container" },
+    };
+    await updateWorkflowDefinition(db, created.id, { legacyMetadata: liveMetadata });
+
+    const rows = await revisionsFor(created.id);
+    const createRow = rows.find((row) => row.source === "create")!;
+    const live = { legacy_metadata: liveMetadata };
+
+    const result = mergeMaskedWorkflowDefinitionSnapshot(createRow.snapshot, live);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const metadata = result.snapshot.legacy_metadata as Record<string, unknown>;
+    const variables = metadata.graphFlowEnvVariables as Array<Record<string, unknown>>;
+    expect(variables[0]).toMatchObject({ name: "NUM", value: 2222 });
+    expect(variables[0]!.value).toBe(2222);
+    expect(variables[1]).toMatchObject({ name: "OBJ", value: { inner: "new-object" } });
+    expect(variables[2]).toMatchObject({ name: "ARR", value: ["new-array"] });
+    const jsonMerged = JSON.parse(metadata.flowEnvVariables as string) as Array<Record<string, unknown>>;
+    expect(jsonMerged[0]).toMatchObject({ name: "JSON_NUM", value: 333 });
+    expect(jsonMerged[0]!.value).toBe(333);
+    expect(metadata.graphFlowEnv).toEqual({ whole: "new-container" });
+  });
+
   it("masks a flow variable list stored as an unparsable JSON string whole", async () => {
     const companyId = await seedCompanyId();
     const created = await createWorkflowDefinition(db, {
