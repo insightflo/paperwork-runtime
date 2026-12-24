@@ -5,6 +5,7 @@ import { conflict } from "../errors.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
 import { logger } from "../middleware/logger.js";
 import { createIssueRecord } from "./issue-create-records.js";
+import { insertMissionFencedIssueComment } from "./issue-comment-write.js";
 import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 import { formatCandidateRosterLines, listCompanyExecutionCandidates } from "./missions/mission-execution-candidates.js";
 import { buildRevisionMissionPlanningDescription } from "./missions/mission-revision-planning.js";
@@ -49,6 +50,8 @@ export function selectDirectReplanMission(
 type ReplanMaterialization = {
   planningIssueId: string | null;
   resultStatus: "created" | "reused" | "consumed";
+  /** Id of the instruction comment inserted on a reused [PLAN]; null in every other branch. */
+  wakeCommentId: string | null;
 };
 
 function bindingChanged(input: ReplanMissionFromOperatorDecisionInput) {
@@ -56,6 +59,19 @@ function bindingChanged(input: ReplanMissionFromOperatorDecisionInput) {
     code: "operator_decision_binding_changed",
     operatorDecisionId: input.operatorDecisionId,
   });
+}
+
+/** Non-empty person comment from the resolved card, or null. Trim normalization already happened at resolve. */
+function readInstructionComment(comment: string | null | undefined): string | null {
+  return typeof comment === "string" && comment.trim() ? comment : null;
+}
+
+/** Display-only quote of the person's instruction (each line prefixed with "> "). Never parsed for control flow. */
+function ownerInstructionSection(comment: string, operatorDecisionId: string): string {
+  const quoted = comment.split("\n").map((line) => `> ${line}`).join("\n");
+  return `## Owner replan instruction (operator decision ${operatorDecisionId})\n\n`
+    + "The person resolving the replan card left the following instruction for this replan:\n\n"
+    + quoted;
 }
 
 /**
@@ -92,10 +108,11 @@ async function materializeReplanFromOperatorDecision(
   if (!ownerAction) throw conflict("replan_mission_scope_missing");
 
   const scope = { companyId: mission.companyId, missionId: mission.id };
+  const instructionComment = readInstructionComment(decision.result?.comment);
   const marker = await findAppliedReplanMarker(txDb, { ...scope, decisionEventId: input.operatorDecisionId });
   if (marker) {
     const planningIssueId = typeof marker.payload?.planningIssueId === "string" ? marker.payload.planningIssueId : null;
-    if (!planningIssueId) return { planningIssueId: null, resultStatus: "consumed" };
+    if (!planningIssueId) return { planningIssueId: null, resultStatus: "consumed", wakeCommentId: null };
     const [planningIssue] = await tx.select().from(issues).where(and(
       eq(issues.companyId, mission.companyId),
       eq(issues.missionId, mission.id),
@@ -104,14 +121,23 @@ async function materializeReplanFromOperatorDecision(
     const open = planningIssue && !planningIssue.hiddenAt
       && planningIssue.assigneeAgentId === mission.ownerAgentId
       && RUNNABLE_PLAN_STATUSES.includes(planningIssue.status);
-    return open ? { planningIssueId, resultStatus: "reused" } : { planningIssueId: null, resultStatus: "consumed" };
+    return open
+      ? { planningIssueId, resultStatus: "reused", wakeCommentId: null }
+      : { planningIssueId: null, resultStatus: "consumed", wakeCommentId: null };
   }
 
   const markerInput = { ...scope, ownerActionIssueId: ownerAction.id, decisionEventId: input.operatorDecisionId };
   const existing = await findOpenOwnerPlanningIssue(txDb, { ...scope, ownerAgentId: mission.ownerAgentId });
   if (existing) {
     await recordAppliedReplanMarker(txDb, { ...markerInput, planningIssueId: existing.id });
-    return { planningIssueId: existing.id, resultStatus: "reused" };
+    const wakeCommentId = instructionComment
+      ? (await insertMissionFencedIssueComment(tx, {
+        issue: { id: existing.id, companyId: mission.companyId, missionId: mission.id },
+        body: ownerInstructionSection(instructionComment, input.operatorDecisionId),
+        authorUserId: input.resolvedByUserId,
+      })).id
+      : null;
+    return { planningIssueId: existing.id, resultStatus: "reused", wakeCommentId };
   }
 
   const candidates = await listCompanyExecutionCandidates(txDb, mission.companyId);
@@ -127,7 +153,9 @@ async function materializeReplanFromOperatorDecision(
   });
   const planningIssue = await createIssueRecord(tx, mission.companyId, {
     assigneeAgentId: mission.ownerAgentId,
-    description,
+    description: instructionComment
+      ? `${description}\n\n${ownerInstructionSection(instructionComment, input.operatorDecisionId)}`
+      : description,
     missionId: mission.id,
     originKind: "mission_main_executor_plan",
     originId: ownerAction.id,
@@ -136,7 +164,7 @@ async function materializeReplanFromOperatorDecision(
     title: `[PLAN] ${mission.title}`,
   }, false);
   await recordAppliedReplanMarker(txDb, { ...markerInput, planningIssueId: planningIssue.id });
-  return { planningIssueId: planningIssue.id, resultStatus: "created" };
+  return { planningIssueId: planningIssue.id, resultStatus: "created", wakeCommentId: null };
 }
 
 async function wakeOwnerForPlanningIssue(
@@ -144,6 +172,7 @@ async function wakeOwnerForPlanningIssue(
   input: ReplanMissionFromOperatorDecisionInput,
   ownerAgentId: string,
   planningIssueId: string,
+  wakeCommentId: string | null,
 ): Promise<void> {
   try {
     // Lazy import: a static heartbeat import would pull the heartbeat graph into the resolve path.
@@ -160,10 +189,13 @@ async function wakeOwnerForPlanningIssue(
         issueId: planningIssueId,
         missionId: input.missionId,
         planningIssueId,
-        operatorDecisionId: input.operatorDecisionId,
+        // Tracing only. readMarker must not classify this wake as an owner-response delivery,
+        // so the operator decision id never travels under a key it reads.
+        replanOperatorDecisionId: input.operatorDecisionId,
         source: "mission_owner_planning_issue_created",
         wakeReason: "mission_owner_planning_issue_created",
         forceFreshSession: true,
+        ...(wakeCommentId ? { wakeCommentId } : {}),
       },
     });
   } catch (error) {
@@ -205,7 +237,9 @@ export async function withOperatorReplanMissionTransaction(
       });
     }
     const resolved = await resolve(tx);
-    if (resolved !== true) return { resolved, ownerAgentId: mission.ownerAgentId, planningIssueId: null };
+    if (resolved !== true) {
+      return { resolved, ownerAgentId: mission.ownerAgentId, planningIssueId: null, wakeCommentId: null };
+    }
     const materialized = await materializeReplanFromOperatorDecision(tx, input, mission);
     await tx.insert(activityLog).values({
       companyId: input.companyId,
@@ -223,10 +257,11 @@ export async function withOperatorReplanMissionTransaction(
         resultStatus: materialized.resultStatus,
       },
     });
-    return { resolved, ownerAgentId: mission.ownerAgentId, planningIssueId: materialized.planningIssueId };
+    return { resolved, ownerAgentId: mission.ownerAgentId, planningIssueId: materialized.planningIssueId,
+      wakeCommentId: materialized.wakeCommentId };
   });
   if (outcome.resolved === true && outcome.planningIssueId) {
-    await wakeOwnerForPlanningIssue(db, input, outcome.ownerAgentId, outcome.planningIssueId);
+    await wakeOwnerForPlanningIssue(db, input, outcome.ownerAgentId, outcome.planningIssueId, outcome.wakeCommentId);
   }
   return outcome.resolved;
 }

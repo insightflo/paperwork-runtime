@@ -6,6 +6,7 @@ import {
   agents,
   companies,
   createDb,
+  issueComments,
   issues,
   missions,
   operatorDecisionContinuations,
@@ -16,6 +17,12 @@ import {
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { buildOwnerReplanAppliedIdempotencyKey } from "../services/missions/owner-replan-application.js";
+import {
+  formatCandidateRosterLines,
+  listCompanyExecutionCandidates,
+} from "../services/missions/mission-execution-candidates.js";
+import { buildRevisionMissionPlanningDescription } from "../services/missions/mission-revision-planning.js";
+import { missionPlanTemplateService } from "../services/missions/mission-plan-templates.js";
 
 const heartbeatWakeup = vi.hoisted(() => vi.fn(async () => ({ id: "wakeup-request" })));
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
@@ -102,9 +109,9 @@ describeDb("operator decision direct replan-mission", () => {
     return id;
   }
 
-  function resolveWith(cardId: string, optionId: string) {
+  function resolveWith(cardId: string, optionId: string, comment: string | null = "운영자 결정") {
     return operatorDecisionWriteService(db).resolve(cardId, {
-      actionId: "submit", selectedOptionIds: [optionId], comment: "운영자 결정",
+      actionId: "submit", selectedOptionIds: [optionId], comment,
     }, "board-user");
   }
 
@@ -136,13 +143,35 @@ describeDb("operator decision direct replan-mission", () => {
       .where(eq(operatorDecisionContinuations.operatorDecisionId, cardId))).toHaveLength(0);
     expect(await db.select().from(activityLog).where(and(eq(activityLog.companyId, w.companyId),
       eq(activityLog.action, "mission.owner_replan_applied")))).toHaveLength(1);
+    expect(plans[0]!.description).toContain(`## Owner replan instruction (operator decision ${cardId})`);
+    expect(plans[0]!.description).toContain("> 운영자 결정");
 
     expect(heartbeatWakeup).toHaveBeenCalledTimes(1);
     expect(heartbeatWakeup).toHaveBeenCalledWith(w.ownerAgentId, expect.objectContaining({
       reason: "mission_owner_planning_issue_created",
       idempotencyKey: `mission-owner-replan-wakeup:${w.missionId}:${plans[0]!.id}`,
       contextSnapshot: expect.objectContaining({ forceFreshSession: true, missionId: w.missionId,
-        planningIssueId: plans[0]!.id, operatorDecisionId: cardId }),
+        planningIssueId: plans[0]!.id, replanOperatorDecisionId: cardId }),
+    }));
+    const wakeContext = (heartbeatWakeup.mock.calls[0] as unknown[])[1] as { contextSnapshot: Record<string, unknown> };
+    expect(wakeContext.contextSnapshot.operatorDecisionId).toBeUndefined();
+    expect(wakeContext.contextSnapshot.wakeCommentId).toBeUndefined();
+  });
+
+  it("keeps the [PLAN] description byte-identical when the resolved card carries no comment", async () => {
+    const w = await seedWorld();
+    const cardId = await insertCard(w, "replan-no-comment");
+    await resolveWith(cardId, "replan-mission", null);
+    const [plan] = await planIssues(w);
+    const candidates = await listCompanyExecutionCandidates(db, w.companyId);
+    expect(plan!.description).toBe(await buildRevisionMissionPlanningDescription(db, {
+      companyId: w.companyId,
+      missionId: w.missionId,
+      title: "Replan me",
+      description: null,
+      runnableCandidates: candidates,
+      runnableRosterLines: formatCandidateRosterLines(candidates, w.ownerAgentId),
+      planTemplateCatalog: await missionPlanTemplateService(db).list(w.companyId, { includeDisabled: false }),
     }));
   });
 
@@ -173,6 +202,28 @@ describeDb("operator decision direct replan-mission", () => {
     expect(heartbeatWakeup).toHaveBeenCalledWith(w.ownerAgentId, expect.objectContaining({
       idempotencyKey: `mission-owner-replan-wakeup:${w.missionId}:${existingId}`,
     }));
+  });
+
+  it("adds the owner instruction once as an issue comment when an open [PLAN] is reused", async () => {
+    const w = await seedWorld();
+    const existingId = randomUUID();
+    await db.insert(issues).values({ id: existingId, companyId: w.companyId, missionId: w.missionId,
+      title: "[PLAN] Replan me", status: "in_progress", assigneeAgentId: w.ownerAgentId,
+      originKind: "mission_main_executor_plan" });
+    const cardId = await insertCard(w, "replan-reuse-comment");
+    expect((await resolveWith(cardId, "replan-mission")).applied).toBe(true);
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, existingId));
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({ companyId: w.companyId, authorUserId: "board-user", authorAgentId: null });
+    expect(comments[0]!.body).toContain(`## Owner replan instruction (operator decision ${cardId})`);
+    expect(comments[0]!.body).toContain("> 운영자 결정");
+    expect(heartbeatWakeup).toHaveBeenCalledWith(w.ownerAgentId, expect.objectContaining({
+      idempotencyKey: `mission-owner-replan-wakeup:${w.missionId}:${existingId}`,
+      contextSnapshot: expect.objectContaining({ replanOperatorDecisionId: cardId,
+        wakeCommentId: comments[0]!.id }),
+    }));
+    expect((await resolveWith(cardId, "replan-mission")).applied).toBe(false);
+    expect(await db.select().from(issueComments).where(eq(issueComments.issueId, existingId))).toHaveLength(1);
   });
 
   it("lets a concurrent non-replan resolution win without materializing [PLAN] or waking the owner", async () => {
