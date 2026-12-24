@@ -94,13 +94,13 @@ export function classifyTypedTransientProviderError(
   return null;
 }
 
-const PROVIDER_RESET_AT_RE = /\bresets?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|UTC|[+-]\d{2}:?\d{2})?)?/i;
+const PROVIDER_RESET_AT_RE = /\bresets?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?: ?\(?(Z|UTC|GMT|[+-]\d{2}:?\d{2})\b)?)?/i;
 
 /**
  * 명시적 provider quota reset 시각(외부 provider 기계 오류 계약)을 UTC ms로 읽는다.
  * 시각만 있고 zone 이 없으면 UTC+08:00 로 읽는다 — zone 없이 시각을 보내는 알려진 유일한 provider는
  * z.ai(glm 429: "Your limit will reset at 2026-12-24 17:10:38")이고 그 시각은 베이징 시간(UTC+8)이다.
- * 명시적 zone(Z/UTC/offset)은 그 zone 그대로, 시각 없는 날짜는 기존처럼 그날 UTC 자정으로 읽는다.
+ * 명시적 zone(Z/UTC/GMT/offset, 앞에 공백이나 괄호가 있어도)은 그 zone 그대로, 시각 없는 날짜는 기존처럼 그날 UTC 자정으로 읽는다.
  */
 export function parseProviderRateLimitResetAtMs(errorText: string | null | undefined, nowMs = Date.now()): number | null {
   if (typeof errorText !== "string") return null;
@@ -112,7 +112,7 @@ export function parseProviderRateLimitResetAtMs(errorText: string | null | undef
   const utcBase = new Date(utcBaseMs);
   if (utcBase.getUTCFullYear() !== year || utcBase.getUTCMonth() !== month - 1 || utcBase.getUTCDate() !== day || utcBase.getUTCHours() !== hour || utcBase.getUTCMinutes() !== minute || utcBase.getUTCSeconds() !== second) return null;
   const zone = (match[5] ?? (match[2] !== undefined ? "+08:00" : "Z")).toUpperCase();
-  const zoneMinutes = zone === "Z" || zone === "UTC" ? 0 : (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * (zone.startsWith("+") ? 1 : -1);
+  const zoneMinutes = zone === "Z" || zone === "UTC" || zone === "GMT" ? 0 : (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * (zone.startsWith("+") ? 1 : -1);
   const resetAtMs = utcBaseMs - zoneMinutes * 60_000;
   return resetAtMs > nowMs ? resetAtMs : null;
 }

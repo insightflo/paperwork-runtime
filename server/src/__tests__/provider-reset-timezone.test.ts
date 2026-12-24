@@ -36,4 +36,16 @@ describe("parseProviderRateLimitResetAtMs zone handling", () => {
     // (UTC 로 읽으면 17:10:38 로 아직 미래지만 그 해석은 폐기한다).
     expect(parseProviderRateLimitResetAtMs(LIVE_RESET_TEXT, Date.UTC(2026, 11, 24, 10, 0, 0))).toBeNull();
   });
+
+  it("(b) reads a zone that is separated from the time by a space or written in brackets", () => {
+    const now = Date.UTC(2026, 11, 24, 8, 32);
+    const at = (zone: string) =>
+      parseProviderRateLimitResetAtMs(`Usage limit reached. Your limit will reset at 2026-12-24 17:10:38${zone}`, now);
+    for (const zone of [" UTC", " GMT", " (UTC)", " Z", " +00:00", " UTC."]) {
+      expect(at(zone), zone).toBe(Date.UTC(2026, 11, 24, 17, 10, 38));
+    }
+    expect(at(" -0500")).toBe(Date.UTC(2026, 11, 24, 22, 10, 38));
+    // A following word is not a zone.
+    expect(at(" Zhipu account")).toBe(Date.UTC(2026, 11, 24, 9, 10, 38));
+  });
 });
