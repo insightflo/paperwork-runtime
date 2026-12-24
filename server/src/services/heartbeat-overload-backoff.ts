@@ -94,7 +94,7 @@ export function classifyTypedTransientProviderError(
   return null;
 }
 
-const PROVIDER_RESET_AT_RE = /\bresets?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?: ?\(?(Z|UTC|GMT|[+-]\d{2}:?\d{2})\b)?)?/i;
+const PROVIDER_RESET_AT_RE = /\bresets?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?: ?\(?(Z|(?:UTC|GMT)(?: ?[+-]\d{1,2}(?::?\d{2})?)?|[+-]\d{2}:?\d{2})\b)?)?/i;
 
 /**
  * 명시적 provider quota reset 시각(외부 provider 기계 오류 계약)을 UTC ms로 읽는다.
@@ -111,8 +111,10 @@ export function parseProviderRateLimitResetAtMs(errorText: string | null | undef
   const utcBaseMs = Date.UTC(year, month - 1, day, hour, minute, second);
   const utcBase = new Date(utcBaseMs);
   if (utcBase.getUTCFullYear() !== year || utcBase.getUTCMonth() !== month - 1 || utcBase.getUTCDate() !== day || utcBase.getUTCHours() !== hour || utcBase.getUTCMinutes() !== minute || utcBase.getUTCSeconds() !== second) return null;
-  const zone = (match[5] ?? (match[2] !== undefined ? "+08:00" : "Z")).toUpperCase();
-  const zoneMinutes = zone === "Z" || zone === "UTC" || zone === "GMT" ? 0 : (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * (zone.startsWith("+") ? 1 : -1);
+  const zone = match[5] ?? (match[2] !== undefined ? "+08:00" : "Z");
+  // Z·UTC·GMT 단독은 offset 0, "UTC+08:00"·"GMT-5"처럼 뒤에 붙은 offset 은 반드시 적용한다.
+  const offset = /([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(zone);
+  const zoneMinutes = offset ? (Number(offset[2]) * 60 + Number(offset[3] ?? 0)) * (offset[1] === "+" ? 1 : -1) : 0;
   const resetAtMs = utcBaseMs - zoneMinutes * 60_000;
   return resetAtMs > nowMs ? resetAtMs : null;
 }

@@ -48,4 +48,16 @@ describe("parseProviderRateLimitResetAtMs zone handling", () => {
     // A following word is not a zone.
     expect(at(" Zhipu account")).toBe(Date.UTC(2026, 11, 24, 9, 10, 38));
   });
+
+  it("(b) applies an offset that is written after UTC or GMT", () => {
+    const now = Date.UTC(2026, 11, 24, 8, 32);
+    const at = (zone: string) =>
+      parseProviderRateLimitResetAtMs(`Usage limit reached. Your limit will reset at 2026-12-24 17:10:38${zone}`, now);
+    for (const zone of ["UTC+08:00", " UTC+08:00", " GMT+08:00", " (UTC+08:00)", " (GMT+0800)", " UTC+8", " UTC +08:00", " UTC+08:00."]) {
+      expect(at(zone), zone).toBe(Date.UTC(2026, 11, 24, 9, 10, 38));
+    }
+    expect(at(" UTC-05:00")).toBe(Date.UTC(2026, 11, 24, 22, 10, 38));
+    expect(at(" GMT-5")).toBe(Date.UTC(2026, 11, 24, 22, 10, 38));
+    expect(at(" UTC+05:30")).toBe(Date.UTC(2026, 11, 24, 11, 40, 38));
+  });
 });
