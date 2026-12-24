@@ -9,7 +9,9 @@
 //   생성 시 캡처한 workflow_run_definitions 스냅싯을 읽는다. 권한 게이트는 authorizeSteps 콜백
 //   (C2 라우트가 QA 정책 board-only 검사를 싣는다)로 주입받고, 콜백은 마스킹되지 않은 복원 steps
 //   를 본다. steps 원본 저장은 workflow-store 의 internalRestore 내부 옵션으로 전달되며 이 함수
-//   외의 호출자는 그 값을 설정하지 않는다(라우트는 actor 만 만든다).
+//   외의 호출자는 그 값을 설정하지 않는다(라우트는 actor 만 만든다). 반환값은 [C1b] 정의와 쓴
+//   개정 행 요약(number·복원 근거 리비전 id 와 그 number·변경 키, 값 없음)이고 무변경이면 행
+//   요약이 null 이다 — 행은 커밋 뒤가 아니라 이 트랜잭션 안에서 다시 읽는다.
 
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
@@ -32,6 +34,23 @@ export type AuthorizeWorkflowDefinitionRestoreSteps = (
   liveSteps: unknown[],
   restoredSteps: unknown[],
 ) => void | Promise<void>;
+
+/** [C1b] 복원이 쓴 개정 행의 요약 — 값은 없다. 라우트(C2)가 감사 로그와 무변경 판정에 쓴다. */
+export type WorkflowDefinitionRevisionRestoreSummary = {
+  id: string;
+  number: number;
+  /** 복원 근거 리비전 행 id(source=restore 행의 restored_from_revision_id). */
+  restoredFromRevisionId: string;
+  /** 복원 근거 리비전의 number. */
+  restoredFromRevisionNumber: number;
+  changedKeys: string[];
+};
+
+export type RestoreWorkflowDefinitionRevisionResult = {
+  definition: WorkflowDefinition;
+  /** 아무 것도 바뀌지 않은 복원이면 null — 행도 없다. */
+  revision: WorkflowDefinitionRevisionRestoreSummary | null;
+};
 
 export type RestoreWorkflowDefinitionRevisionInput = {
   companyId: string;
@@ -114,12 +133,13 @@ async function collectMissingSnapshotReferences(
 /**
  * [S7-1 stage C1] 리비전 하나를 현재 정의에 복원한다. 모든 읽기·검사·쓰기가 하나의 트랜잭션에서
  * 일어나고, 거부(409/404/422)는 아무것도 쓰지 않는다. 복원은 이미 시작된 run 에 영향을 주지
- * 않는다. 성공하면 갱신된 정의를 돌려준다; 아무 것도 바뀌지 않은 복원은 행을 남기지 않는다.
+ * 않는다. 성공하면 갱신된 정의와 [C1b] 쓴 개정 행의 요약(id·number·복원 근거 리비전 id 와 그
+ * number·변경 키)을 돌려준다; 아무 것도 바뀌지 않은 복원은 행을 남기지 않아 요약이 null 이다.
  */
 export async function restoreWorkflowDefinitionRevision(
   db: Db,
   input: RestoreWorkflowDefinitionRevisionInput,
-): Promise<WorkflowDefinition> {
+): Promise<RestoreWorkflowDefinitionRevisionResult> {
   return db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
 
@@ -222,6 +242,37 @@ export async function restoreWorkflowDefinitionRevision(
       // 잠근 행이 같은 트랜잭션 안에서 사라질 수 없다 — 도달 불가능한 방어적 fail-closed.
       throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE);
     }
-    return updated;
+
+    // [C1b] 쓴 행을 복원 트랜잭션 안, 정의 행 잠금이 유지된 상태에서 다시 읽는다(커밋 뒤 재읽기
+    // 금지 — 다른 기록자는 정의 행을 먼저 잠가야 하므로 잠금 안에서는 이 쓰기만 최고 행이다).
+    // 쓰기 전에 읽은 latest 와 id 가 같으면 아무 것도 바뀌지 않았다(무변경은 행이 없다).
+    const [newest] = await tx
+      .select({
+        id: workflowDefinitionRevisions.id,
+        number: workflowDefinitionRevisions.number,
+        restoredFromRevisionId: workflowDefinitionRevisions.restoredFromRevisionId,
+        changedKeys: workflowDefinitionRevisions.changedKeys,
+      })
+      .from(workflowDefinitionRevisions)
+      .where(
+        and(
+          eq(workflowDefinitionRevisions.companyId, input.companyId),
+          eq(workflowDefinitionRevisions.workflowDefinitionId, input.workflowDefinitionId),
+        ),
+      )
+      .orderBy(desc(workflowDefinitionRevisions.number))
+      .limit(1);
+    return {
+      definition: updated,
+      revision: newest && newest.id !== latest.id
+        ? {
+          id: newest.id,
+          number: newest.number,
+          restoredFromRevisionId: newest.restoredFromRevisionId ?? revision.id,
+          restoredFromRevisionNumber: revision.number,
+          changedKeys: newest.changedKeys ?? [],
+        }
+        : null,
+    };
   });
 }

@@ -144,7 +144,7 @@ describe("workflow definition revision restore (real database)", () => {
     );
     const updateRow = (await revisionsFor(created.id)).find((row) => row.source === "update")!;
 
-    const restored = await restoreWorkflowDefinitionRevision(db, {
+    const result = await restoreWorkflowDefinitionRevision(db, {
       companyId,
       workflowDefinitionId: created.id,
       revisionId: createRow.id,
@@ -152,6 +152,7 @@ describe("workflow definition revision restore (real database)", () => {
       actor: { userId: "restorer-1" },
       authorizeSteps: () => {},
     });
+    const restored = result.definition;
 
     expect(restored.name).toBe("Restore target");
     expect(restored.description).toBe("first state");
@@ -181,6 +182,15 @@ describe("workflow definition revision restore (real database)", () => {
       "timezone",
       "trigger_labels",
     ]);
+    // [S7-1 stage C1b] 쓴 복원은 서비스가 쓴 행의 요약을 돌려준다: number=최고+1, 복원 근거 리비전
+    // id 와 그 number, 변경 키(값은 없다).
+    expect(result.revision).toEqual({
+      id: restoreRow.id,
+      number: restoreRow.number,
+      restoredFromRevisionId: createRow.id,
+      restoredFromRevisionNumber: createRow.number,
+      changedKeys: restoreRow.changedKeys,
+    });
   });
 
   it("restores a pre-normalization baseline verbatim while a normal steps write would re-split it", async () => {
@@ -611,13 +621,17 @@ describe("workflow definition revision restore (real database)", () => {
     });
     const updateRow = (await revisionsFor(created.id))[1]!;
 
-    const restored = await restoreWorkflowDefinitionRevision(db, {
+    const result = await restoreWorkflowDefinitionRevision(db, {
       companyId,
       workflowDefinitionId: created.id,
       revisionId: createRow.id,
       expectedLatestRevisionId: updateRow.id,
       authorizeSteps: () => {},
     });
+    const restored = result.definition;
+    // [C1b] 이 복원은 마스킹값이 live 값으로 병합되면 live 상태와 같아진다(두 상태의 차이가
+    // 비밀값뿐이므로) — 무변경이므로 행 요약도 null 이다.
+    expect(result.revision).toBeNull();
 
     // 마스킹된 항목은 live 값을 가져온다(세 이름 모두 + 단계 값).
     const metadata = restored.legacyMetadata as Record<string, unknown>;
@@ -631,7 +645,7 @@ describe("workflow definition revision restore (real database)", () => {
     expect(restoredStep.toolArgs.token).toBe(liveSecrets.step);
 
     // 마스킹됐던 옛 비밀값은 응답·개정 행·DB 어디에도 남지 않는다.
-    const responseSerialized = JSON.stringify(restored);
+    const responseSerialized = JSON.stringify(result);
     const rowsSerialized = JSON.stringify(await revisionsFor(created.id));
     const rowSerialized = serializedDefinition(await definitionRow(created.id));
     for (const secret of Object.values(oldSecrets)) {
@@ -745,7 +759,7 @@ describe("workflow definition revision restore (real database)", () => {
     expect(rows).toHaveLength(2);
     const latest = rows[1]!;
 
-    const restored = await restoreWorkflowDefinitionRevision(db, {
+    const result = await restoreWorkflowDefinitionRevision(db, {
       companyId,
       workflowDefinitionId: created.id,
       revisionId: latest.id,
@@ -753,8 +767,10 @@ describe("workflow definition revision restore (real database)", () => {
       authorizeSteps: () => {},
     });
 
-    expect(restored.description).toBe("changed");
-    expect(restored.name).toBe("No-op");
+    expect(result.definition.description).toBe("changed");
+    expect(result.definition.name).toBe("No-op");
+    // [S7-1 stage C1b] 무변경 복원은 행을 남기지 않으므로 행 요약도 null 이다.
+    expect(result.revision).toBeNull();
     expect(await revisionsFor(created.id)).toHaveLength(2);
   });
 });
