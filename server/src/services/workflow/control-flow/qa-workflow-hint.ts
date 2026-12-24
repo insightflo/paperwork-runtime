@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { heartbeatRuns, issues, type Db } from "@paperwork/db";
+import { isUuidLike } from "@paperwork/shared";
 import { parseObject } from "../../../adapters/utils.js";
 
 type WakeWorkflowHint = {
@@ -46,6 +47,14 @@ const CLOSEOUT_CHAIN_HOP_BOUND = 8;
  * context workflow run id; intermediate wake reasons are limited to the retry/fallback kinds and
  * the walk must terminate on a "mission_terminal_run_closeout" run. A cycle, a missing parent or
  * the bound being reached means not verified.
+ *
+ * S1-11 rework 2: the real provider 403 ladder writes its anchor only into the promoted run's
+ * context (contextSnapshot.retryOfRunId) — insertQueuedHeartbeat never fills the
+ * heartbeat_runs.retry_of_run_id column for those runs. So for a provider_403_retry ancestor
+ * with an empty column, the next hop may come from its context anchor; for every other wake
+ * reason the column stays the only source. A context anchor that disagrees with a non-empty
+ * column, or that is not a valid run id (number, object, malformed text), means not verified —
+ * invalid values fail closed here so no database error can reach the claim.
  */
 export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
   companyId: string;
@@ -77,7 +86,22 @@ export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
     if (ancestorContext.wakeReason === "mission_terminal_run_closeout") return true;
     if (typeof ancestorContext.wakeReason !== "string"
       || !CLOSEOUT_CHAIN_INTERMEDIATE_WAKE_REASONS.has(ancestorContext.wakeReason)) return false;
-    ancestorRunId = typeof ancestor.retryOfRunId === "string" && ancestor.retryOfRunId ? ancestor.retryOfRunId : null;
+    const columnRunId: string | null = typeof ancestor.retryOfRunId === "string" && ancestor.retryOfRunId
+      ? ancestor.retryOfRunId
+      : null;
+    if (ancestorContext.wakeReason !== "provider_403_retry") {
+      ancestorRunId = columnRunId;
+      continue;
+    }
+    const contextAnchor = ancestorContext.retryOfRunId;
+    if (contextAnchor === undefined || contextAnchor === null) {
+      ancestorRunId = columnRunId;
+      continue;
+    }
+    if (typeof contextAnchor !== "string" || contextAnchor.trim() !== contextAnchor
+      || !isUuidLike(contextAnchor)) return false;
+    if (columnRunId !== null && columnRunId !== contextAnchor) return false;
+    ancestorRunId = contextAnchor;
   }
   return false;
 }

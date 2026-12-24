@@ -10,6 +10,7 @@ import {
 } from "@paperwork/db";
 import type { AdapterExecutionContext } from "../adapters/types.js";
 import { heartbeatService } from "../services/heartbeat.js";
+import { reconcileProvider403LadderWakeups } from "../services/heartbeat-provider403-ladder.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
@@ -360,6 +361,121 @@ it("leaves the other owner's waiting wake untouched when a succeeded closeout ru
     status: "deferred_issue_execution", runId: null, error: null, finishedAt: null,
   });
 }, 30_000);
+
+it("claims and settles closeout retries after a real provider 403 ladder hop", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  const provider403Error = "provider request failed: HTTP 403 Forbidden from upstream provider";
+  // The closeout run and its fallback both exhaust with the provider 403 so the automatic
+  // restart chain ends terminal and the real ladder can schedule its rung for the closeout
+  // anchor. The ladder run itself fails once more (generic adapter failure) so the real
+  // enqueue queues its adapter_fallback — the successor whose claim walks through the hop.
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    const context = ctx.context as Record<string, unknown>;
+    if (context.wakeReason === "mission_terminal_run_closeout") throw new Error(provider403Error);
+    if (context.wakeReason === "adapter_fallback" && context.fallbackOfRunId === closeoutRun.id) {
+      throw new Error(provider403Error);
+    }
+    if (context.wakeReason === "provider_403_retry") throw new Error("primary adapter exited unexpectedly");
+    return completed;
+  });
+
+  // Phase 1: the closeout run fails with the provider 403 and the real enqueue queues its fallback.
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const closeoutFallbacks = await fallbackDescendants(closeoutRun.id);
+  if (closeoutFallbacks.length !== 1) throw new Error(`expected one fallback successor, found ${closeoutFallbacks.length}`);
+
+  // Phase 2: that fallback also exhausts with the 403 (fallback attempt cap reached → terminal).
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutFallbacks[0]!.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  // Phase 3: the real ladder schedules the rung anchored on the closeout run.
+  const ladder = await reconcileProvider403LadderWakeups(db, { now: new Date(Date.now() + 6 * 60_000) });
+  expect(ladder.scheduled).toBe(1);
+  const [rung] = await db.select().from(agentWakeupRequests)
+    .where(and(eq(agentWakeupRequests.companyId, world.companyId), eq(agentWakeupRequests.reason, "provider_403_retry")));
+  expect(rung).toMatchObject({
+    status: "queued", runId: null, requestKind: "provider_403_retry",
+    issueId: world.issueId, missionId: world.missionId, workflowRunId: world.workflowRunId,
+  });
+  expect(rung?.payload).toMatchObject({ anchorRunId: closeoutRun.id, attempt: 1 });
+
+  // Phase 4: the real promotion turns the rung into a run whose retry_of_run_id column is empty
+  // (the anchor lives only in the context) — the real provider 403 hop shape.
+  await heartbeatService(db).resumeQueuedRuns();
+  const [promotedRung] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, rung!.id));
+  const hopRunId = promotedRung?.runId;
+  if (!hopRunId) throw new Error("provider 403 ladder rung was not promoted into a run");
+  const hopRun = await runRow(hopRunId);
+  expect(hopRun?.retryOfRunId).toBeNull();
+  expect(hopRun?.contextSnapshot).toMatchObject({
+    source: "mission_supervision_closeout",
+    wakeReason: "provider_403_retry",
+    workflowRunId: world.workflowRunId,
+    retryOfRunId: closeoutRun.id,
+  });
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === hopRunId)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  // Phase 5: the hop run's adapter_fallback successor (real enqueue) is claimed through the
+  // context anchor and settles.
+  const hopFallbacks = await fallbackDescendants(hopRunId);
+  if (hopFallbacks.length !== 1) throw new Error(`expected one fallback after the 403 hop, found ${hopFallbacks.length}`);
+  const hopFallback = hopFallbacks[0]!;
+  const [hopFallbackWake] = await db.select().from(agentWakeupRequests)
+    .where(eq(agentWakeupRequests.id, hopFallback.wakeupRequestId!));
+  expect(hopFallbackWake).toMatchObject({ reason: "adapter_fallback", requestKind: "adapter_fallback", workflowRunId: null });
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === hopFallback.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const settledFallback = await runRow(hopFallback.id);
+  expect(settledFallback?.status).toBe("succeeded");
+  expect(settledFallback?.settledAt).not.toBeNull();
+
+  // Phase 6: a process_lost_retry after the 403 hop (real enqueue shape: the wake carries the
+  // workflow run id, the column points at the hop run) is claimed and settles at cleanup.
+  const wakeId = randomUUID();
+  const retryRunId = randomUUID();
+  await db.insert(agentWakeupRequests).values({
+    id: wakeId, companyId: world.companyId, agentId: world.agentId, source: "automation", triggerDetail: "system",
+    reason: "process_lost_retry", payload: { issueId: world.issueId, retryOfRunId: hopRunId },
+    status: "queued", runId: retryRunId, requestKind: "process_lost_retry",
+    issueId: world.issueId, missionId: world.missionId, workflowRunId: world.workflowRunId,
+    requestedByActorType: "system",
+  });
+  await db.insert(heartbeatRuns).values({
+    id: retryRunId, companyId: world.companyId, agentId: world.agentId, issueId: world.issueId,
+    invocationSource: "automation", triggerDetail: "system", status: "queued", wakeupRequestId: wakeId,
+    retryOfRunId: hopRunId, processLossRetryCount: 1,
+    contextSnapshot: {
+      issueId: world.issueId, missionId: world.missionId, retryOfRunId: hopRunId,
+      workflowRunId: world.workflowRunId, wakeReason: "process_lost_retry",
+      wakeSource: "assignment", wakeTriggerDetail: "system", source: "mission_supervision_closeout",
+      dispatchGeneration: 10,
+    },
+  });
+  await db.update(issues).set({ executionRunId: retryRunId, checkoutRunId: retryRunId })
+    .where(eq(issues.id, world.issueId));
+
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === retryRunId)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const settledRetry = await runRow(retryRunId);
+  expect(settledRetry?.status).toBe("succeeded");
+  expect(settledRetry?.settledAt).not.toBeNull();
+}, 60_000);
 
 it("settles a successful closeout run at cleanup instead of the recovery lane", async () => {
   const world = await seedWorld();

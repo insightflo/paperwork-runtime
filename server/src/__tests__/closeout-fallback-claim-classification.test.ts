@@ -83,7 +83,8 @@ function closeoutRun(id: string, overrides: Partial<RunRow> = {}): RunRow {
   };
 }
 
-function intermediateRun(id: string, wakeReason: string, retryOfRunId: string | null): RunRow {
+function intermediateRun(id: string, wakeReason: string, retryOfRunId: string | null,
+  contextExtras: Record<string, unknown> = {}): RunRow {
   return {
     id,
     agentId,
@@ -94,9 +95,16 @@ function intermediateRun(id: string, wakeReason: string, retryOfRunId: string | 
       source: "mission_supervision_closeout",
       wakeReason,
       workflowRunId,
+      ...contextExtras,
     },
   };
 }
+
+// S1-11 rework 2: the real provider 403 ladder writes its anchor only into the promoted run's
+// context (retryOfRunId); those runs' heartbeat_runs.retry_of_run_id column is empty. Hop and
+// anchor ids are UUID-shaped because an invalid context anchor must fail closed before the query.
+const provider403HopId = "1a0b2c3d-4e5f-4678-89ab-cdef01234567";
+const provider403AnchorId = "99a0b1c2-d3e4-45f6-8a7b-c8d9e0f1a2b3";
 
 const fallbackWake = {
   reason: "adapter_fallback",
@@ -334,13 +342,39 @@ describe("closeout retryOfRunId chain rule", () => {
     })).resolves.toBe(false);
   });
 
-  it("verifies a provider_403_retry intermediate hop", async () => {
+  it("verifies a provider_403_retry intermediate hop using the real ladder shape (empty column, context anchor)", async () => {
     const runs = [
-      intermediateRun("child-run", "adapter_fallback", "ladder-1"),
-      intermediateRun("ladder-1", "provider_403_retry", "closeout-1"),
-      closeoutRun("closeout-1"),
+      intermediateRun("child-run", "adapter_fallback", provider403HopId),
+      intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: provider403AnchorId }),
+      closeoutRun(provider403AnchorId),
     ];
     await expect(classifyCloseoutChild(runs)).resolves.toBe(false);
+  });
+
+  it("verifies a provider_403_retry hop whose column and context anchor agree", async () => {
+    const runs = [
+      intermediateRun("child-run", "adapter_fallback", provider403HopId),
+      intermediateRun(provider403HopId, "provider_403_retry", provider403AnchorId, { retryOfRunId: provider403AnchorId }),
+      closeoutRun(provider403AnchorId),
+    ];
+    await expect(classifyCloseoutChild(runs)).resolves.toBe(false);
+  });
+
+  it("verifies a process_lost_retry child after a provider_403_retry context-anchor hop", async () => {
+    const runs = [
+      intermediateRun("child-run", "process_lost_retry", provider403HopId),
+      intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: provider403AnchorId }),
+      closeoutRun(provider403AnchorId),
+    ];
+    await expect(classifyCloseoutChild(runs, {
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId,
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+    })).resolves.toBe(false);
   });
 
   it("rejects a retry chain whose intermediate wake reason is not allowed", async () => {
@@ -385,6 +419,103 @@ describe("closeout retryOfRunId chain rule", () => {
   });
 });
 
+describe("provider_403_retry context anchor stays fail-closed", () => {
+  const ladderRuns = (anchor: RunRow): RunRow[] => [
+    intermediateRun("child-run", "adapter_fallback", provider403HopId),
+    intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: provider403AnchorId }),
+    anchor,
+  ];
+
+  it("rejects a context anchor of another company", async () => {
+    await expect(classifyCloseoutChild(
+      ladderRuns(closeoutRun(provider403AnchorId, { companyId: "company-2" })),
+    )).resolves.toBe(true);
+  });
+
+  it("rejects a context anchor of another agent", async () => {
+    await expect(classifyCloseoutChild(
+      ladderRuns(closeoutRun(provider403AnchorId, { agentId: "agent-2" })),
+    )).resolves.toBe(true);
+  });
+
+  it("rejects a context anchor of another issue", async () => {
+    await expect(classifyCloseoutChild(
+      ladderRuns(closeoutRun(provider403AnchorId, { issueId: "issue-2" })),
+    )).resolves.toBe(true);
+  });
+
+  it("rejects a context anchor with another context workflowRunId", async () => {
+    await expect(classifyCloseoutChild(
+      ladderRuns(closeoutRun(provider403AnchorId, {
+        contextSnapshot: {
+          source: "mission_supervision_closeout",
+          wakeReason: "mission_terminal_run_closeout",
+          workflowRunId: "workflow-run-2",
+        },
+      })),
+    )).resolves.toBe(true);
+  });
+
+  it("rejects a missing anchor run", async () => {
+    await expect(classifyCloseoutChild([
+      intermediateRun("child-run", "adapter_fallback", provider403HopId),
+      intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: provider403AnchorId }),
+    ])).resolves.toBe(true);
+  });
+
+  it("rejects malformed context anchor text", async () => {
+    await expect(classifyCloseoutChild([
+      intermediateRun("child-run", "adapter_fallback", provider403HopId),
+      intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: "not-a-run-id" }),
+      closeoutRun(provider403AnchorId),
+    ])).resolves.toBe(true);
+  });
+
+  it("rejects a cycle through the context anchor", async () => {
+    const a = "aaaa0000-0000-4000-8000-00000000000a";
+    const b = "bbbb0000-0000-4000-8000-00000000000b";
+    await expect(classifyCloseoutChild([
+      intermediateRun("child-run", "adapter_fallback", a),
+      intermediateRun(a, "provider_403_retry", null, { retryOfRunId: b }),
+      intermediateRun(b, "provider_403_retry", null, { retryOfRunId: a }),
+    ])).resolves.toBe(true);
+  });
+
+  it("rejects a provider_403_retry hop whose column and context anchor differ", async () => {
+    await expect(classifyCloseoutChild([
+      intermediateRun("child-run", "adapter_fallback", provider403HopId),
+      intermediateRun(provider403HopId, "provider_403_retry", "cccc0000-0000-4000-8000-00000000000c", { retryOfRunId: provider403AnchorId }),
+      closeoutRun(provider403AnchorId),
+    ])).resolves.toBe(true);
+  });
+
+  it("rejects an anchor run whose context source is not the mission supervision closeout", async () => {
+    await expect(classifyCloseoutChild(
+      ladderRuns(closeoutRun(provider403AnchorId, {
+        contextSnapshot: { source: "issue_wakeup", wakeReason: "mission_terminal_run_closeout", workflowRunId },
+      })),
+    )).resolves.toBe(true);
+  });
+
+  it("rejects a context anchor that is a number or an object", async () => {
+    for (const badAnchor of [12345, { runId: provider403AnchorId }]) {
+      await expect(classifyCloseoutChild([
+        intermediateRun("child-run", "adapter_fallback", provider403HopId),
+        intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: badAnchor }),
+        closeoutRun(provider403AnchorId),
+      ])).resolves.toBe(true);
+    }
+  });
+
+  it("keeps the column as the only source for another wake reason (empty column with a context value)", async () => {
+    await expect(classifyCloseoutChild([
+      intermediateRun("child-run", "adapter_fallback", provider403HopId),
+      intermediateRun(provider403HopId, "adapter_fallback", null, { retryOfRunId: provider403AnchorId }),
+      closeoutRun(provider403AnchorId),
+    ])).resolves.toBe(true);
+  });
+});
+
 describe("closeout settlement wake exception", () => {
   const closeoutWake = {
     reason: "mission_terminal_run_closeout",
@@ -426,6 +557,19 @@ describe("closeout settlement wake exception", () => {
     await expect(isExemptCloseoutSettlementWake(
       chainDb([closeoutRun("parent-run")]),
       settlementRun({ retryOfRunId: "parent-run", contextSnapshot: {
+        source: "mission_supervision_closeout", wakeReason: "process_lost_retry", workflowRunId,
+      } }),
+      retryWake,
+    )).resolves.toBe(true);
+  });
+
+  it("exempts a verified process_lost_retry child after a provider_403_retry context-anchor hop", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([
+        intermediateRun(provider403HopId, "provider_403_retry", null, { retryOfRunId: provider403AnchorId }),
+        closeoutRun(provider403AnchorId),
+      ]),
+      settlementRun({ retryOfRunId: provider403HopId, contextSnapshot: {
         source: "mission_supervision_closeout", wakeReason: "process_lost_retry", workflowRunId,
       } }),
       retryWake,
