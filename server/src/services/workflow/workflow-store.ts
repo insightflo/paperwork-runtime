@@ -24,6 +24,10 @@ import { createWorkflowRunWithDefinition } from "./workflow-run-create.js";
 import { stepTimeoutSignalsFromStep } from "../heartbeat-stability.js";
 import { mapWorkflowDefinitionValidationError, validateWorkflowDefinitionSteps } from './definition-step-validation.js';
 import { validateWorkflowDefinitionStepsWithNodeFallback } from './workflow-core-client-s8c.js';
+import {
+  recordWorkflowDefinitionRevision,
+  type WorkflowDefinitionRevisionActor,
+} from "./definition-revisions.js";
 import { applyComplexityAutoSplitExpansion } from "../missions/complexity-auto-split.js";
 import { resolveWorkflowRunListPage, type WorkflowRunListFilters } from "./workflow-run-list-pagination.js";
 
@@ -160,10 +164,16 @@ function mapWorkflowRunSlot(slot: typeof workflowRunSlots.$inferSelect): Workflo
   };
 }
 
+/** [S7-1 결정 9] 행위자는 선택 인자로 패치와 분리한다(패치에 행위자를 섞지 않는다). */
+export interface WorkflowDefinitionWriteOptions {
+  actor?: WorkflowDefinitionRevisionActor;
+}
+
 /** Create a definition; validate QA policy and tool references before writing. */
 export async function createWorkflowDefinition(
   db: Db,
   input: CreateWorkflowDefinitionInput,
+  options?: WorkflowDefinitionWriteOptions,
 ): Promise<WorkflowDefinition> {
   const steps = applyComplexityAutoSplitExpansion({ units: input.steps as unknown as Record<string, unknown>[], steps: input.steps, copiedStepIds: input.copiedStepIds }).steps;
   await validateWorkflowDefinitionStepsForDb(db, steps);
@@ -171,38 +181,55 @@ export async function createWorkflowDefinition(
   const now = new Date();
   const executionMode = input.executionMode ?? inferWorkflowExecutionMode(input.name, steps);
 
-  await db.insert(workflowDefinitions).values({
-    id,
-    companyId: input.companyId,
-    name: input.name,
-    description: input.description ?? null,
-    status: input.status ?? "active",
-    stepsJson: steps,
-    schedule: input.schedule ?? null,
-    timezone: input.timezone ?? null,
-    deadlineTime: input.deadlineTime ?? null,
-    timeoutMinutes: input.timeoutMinutes ?? null,
-    maxDailyRuns: input.maxDailyRuns ?? null,
-    maxConcurrentRuns: input.maxConcurrentRuns ?? null,
-    triggerLabels: input.triggerLabels ?? [],
-    labelIds: input.labelIds ?? [],
-    projectId: input.projectId ?? null,
-    goalId: input.goalId ?? null,
-    missionId: input.missionId ?? null,
-    definitionHash: input.definitionHash ?? null,
-    createParentIssuePolicy: input.createParentIssuePolicy ?? null,
-    executionMode,
-    dynamicPlanBootstrapOnly: input.dynamicPlanBootstrapOnly ?? false,
-    runInputs: input.runInputs ?? [],
-    source: input.source ?? "native",
-    sourceKind: input.sourceKind ?? "workflow",
-    legacyPluginEntityId: input.legacyPluginEntityId ?? null,
-    legacyMetadata: input.legacyMetadata ?? {},
-    createdAt: now,
-    updatedAt: now,
-  });
+  const insertAndRecordRevision = async (writer: Db): Promise<WorkflowDefinition> => {
+    await writer.insert(workflowDefinitions).values({
+      id,
+      companyId: input.companyId,
+      name: input.name,
+      description: input.description ?? null,
+      status: input.status ?? "active",
+      stepsJson: steps,
+      schedule: input.schedule ?? null,
+      timezone: input.timezone ?? null,
+      deadlineTime: input.deadlineTime ?? null,
+      timeoutMinutes: input.timeoutMinutes ?? null,
+      maxDailyRuns: input.maxDailyRuns ?? null,
+      maxConcurrentRuns: input.maxConcurrentRuns ?? null,
+      triggerLabels: input.triggerLabels ?? [],
+      labelIds: input.labelIds ?? [],
+      projectId: input.projectId ?? null,
+      goalId: input.goalId ?? null,
+      missionId: input.missionId ?? null,
+      definitionHash: input.definitionHash ?? null,
+      createParentIssuePolicy: input.createParentIssuePolicy ?? null,
+      executionMode,
+      dynamicPlanBootstrapOnly: input.dynamicPlanBootstrapOnly ?? false,
+      runInputs: input.runInputs ?? [],
+      source: input.source ?? "native",
+      sourceKind: input.sourceKind ?? "workflow",
+      legacyPluginEntityId: input.legacyPluginEntityId ?? null,
+      legacyMetadata: input.legacyMetadata ?? {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    // [S7-1 결정 1·2] 개정 기록은 생성과 같은 트랜잭션에서. 호출자가 트랜잭션을 넘기면 그대로 쓴다.
+    const [row] = await writer.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, id)).limit(1);
+    if (row) {
+      await recordWorkflowDefinitionRevision(writer, {
+        source: "create",
+        beforeRow: null,
+        afterRow: row,
+        actor: options?.actor,
+      });
+      return mapWorkflowDefinition(row);
+    }
+    return null as unknown as WorkflowDefinition;
+  };
 
-  return getWorkflowDefinitionById(db, id) as Promise<WorkflowDefinition>;
+  if (is(db, PgTransaction)) {
+    return insertAndRecordRevision(db);
+  }
+  return db.transaction((tx) => insertAndRecordRevision(tx as unknown as Db));
 }
 
 /**
@@ -243,6 +270,7 @@ export async function updateWorkflowDefinition(
   db: Db,
   id: string,
   updates: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
+  options?: WorkflowDefinitionWriteOptions,
 ): Promise<WorkflowDefinition | null> {
   const steps = updates.steps ? applyComplexityAutoSplitExpansion({ units: updates.steps as unknown as Record<string, unknown>[], steps: updates.steps }).steps : undefined;
   await validateWorkflowDefinitionStepsForDb(db, steps);
@@ -257,12 +285,41 @@ export async function updateWorkflowDefinition(
     patch.stepsJson = steps;
   }
 
-  await db
-    .update(workflowDefinitions)
-    .set(patch)
-    .where(eq(workflowDefinitions.id, id));
+  // [S7-1 결정 7] 같은 트랜잭션에서: 정의 행을 for no key update 로 잠그고 → 변경 전 상태를 읽고 →
+  // 쓰고 → 최고 number+1 로 개정을 삽입한다. 호출자가 트랜잭션을 넘기면 그대로 쓴다.
+  const updateAndRecordRevision = async (writer: Db): Promise<WorkflowDefinition | null> => {
+    const [beforeRow] = await writer
+      .select()
+      .from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, id))
+      .for("no key update");
+    if (!beforeRow) return null;
 
-  return getWorkflowDefinitionById(db, id);
+    await writer
+      .update(workflowDefinitions)
+      .set(patch)
+      .where(eq(workflowDefinitions.id, id));
+
+    const [afterRow] = await writer
+      .select()
+      .from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, id))
+      .limit(1);
+    if (!afterRow) return null;
+
+    await recordWorkflowDefinitionRevision(writer, {
+      source: "update",
+      beforeRow,
+      afterRow,
+      actor: options?.actor,
+    });
+    return mapWorkflowDefinition(afterRow);
+  };
+
+  if (is(db, PgTransaction)) {
+    return updateAndRecordRevision(db);
+  }
+  return db.transaction((tx) => updateAndRecordRevision(tx as unknown as Db));
 }
 
 /**
