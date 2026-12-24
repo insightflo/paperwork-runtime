@@ -650,4 +650,181 @@ describeDb("ops run diagnosis endpoint (embedded PostgreSQL)", () => {
       code: "error_code_missing", category: "unknown", suggestedNextStep: "inspect_step_input",
     });
   });
+
+  // ── rework 1 of 2, finding 1: no free text through "structured" columns ──
+  it("unlisted wake reason, non-conforming issue identifier and person-like model values are never echoed", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c, { identifier: "ALICE@EXAMPLE.COM" });
+    const wakeupId = await insertWakeup(c, { reason: "SECRETMARKER-wake-reason" });
+    const runId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "queued", createdAtMinAgo: 60,
+      wakeupRequestId: wakeupId,
+      usage: { model: "Alice Smith" }, context: { fallbackModel: "alice@example.com" },
+    });
+
+    const res = await diag(agentOf(c), c.companyId, runId);
+    expect(res.status).toBe(200);
+    expect(res.body.run.wakeReason).toBe("unlisted");
+    expect(res.body.run.issueIdentifier).toBeNull();
+    expect(res.body.run.model).toBeNull();
+    expect(res.body.run.fallbackModel).toBeNull();
+    expect(JSON.stringify(res.body)).not.toContain("SECRETMARKER");
+    expect(JSON.stringify(res.body)).not.toContain("ALICE@EXAMPLE.COM");
+    expect(JSON.stringify(res.body)).not.toContain("alice@example.com");
+  });
+
+  it("a hold reason code outside CLAIM_HOLD_REASON_CODES is reported as unlisted and never echoed", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const runId = await insertRun({ companyId: c.companyId, agentId: c.agentId, issueId, status: "queued", createdAtMinAgo: 60 });
+    const eventId = await insertEvent({ companyId: c.companyId, eventType: "queue_claim_held", layer: "queue_claim", heartbeatRunId: runId, reasonCode: "AliceSmith", createdMinAgo: 30 });
+
+    const res = await diag(agentOf(c), c.companyId, runId);
+    expect(res.status).toBe(200);
+    expect(res.body.lastRecordedHold).toEqual({ eventId, reasonCode: "unlisted" });
+    const holdFinding = finding(res.body, "queue_claim_hold");
+    expect(holdFinding.evidence[0].value).toBe("unlisted");
+    expect(JSON.stringify(res.body)).not.toContain("AliceSmith");
+  });
+
+  // ── rework 1 of 2, finding 6: model ids with slash / bracket variants ──────
+  it("model ids containing a slash or bracketed variant are returned; e-mail addresses are not", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const runId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "provider_rate_limited",
+      createdAtMinAgo: 60, finishedMinAgo: 58,
+      usage: { model: "anthropic/claude-sonnet-4" }, context: { fallbackModel: "openai/gpt-4o[1m]" },
+    });
+
+    const res = await diag(agentOf(c), c.companyId, runId);
+    expect(res.status).toBe(200);
+    expect(res.body.run.model).toBe("anthropic/claude-sonnet-4");
+    expect(res.body.run.fallbackModel).toBe("openai/gpt-4o[1m]");
+
+    const emailRun = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", createdAtMinAgo: 30, finishedMinAgo: 29,
+      usage: { model: "model@example.com" }, context: { fallbackModel: "Bob Example" },
+    });
+    const emailRes = await diag(agentOf(c), c.companyId, emailRun);
+    expect(emailRes.status).toBe(200);
+    expect(emailRes.body.run.model).toBeNull();
+    expect(emailRes.body.run.fallbackModel).toBeNull();
+    expect(JSON.stringify(emailRes.body)).not.toContain("model@example.com");
+  });
+
+  // ── rework 1 of 2, finding 2: later runs of the same workflow step run ─────
+  it("a succeeded later run of the same workflow step run gives recovered with relation later_run_of_step", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const stepRunId = await seedStepRun(c.companyId, 1);
+    const failedId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "provider_rate_limited",
+      createdAtMinAgo: 60, finishedMinAgo: 58, workflowStepRunId: stepRunId, generation: 1,
+    });
+    const laterId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "succeeded",
+      createdAtMinAgo: 30, startedMinAgo: 29, finishedMinAgo: 28, workflowStepRunId: stepRunId, generation: 2,
+    });
+
+    const res = await diag(agentOf(c), c.companyId, failedId);
+    expect(res.status).toBe(200);
+    expect(res.body.recovery.outcome).toBe("recovered");
+    expect(res.body.recovery.chain).toEqual([
+      { id: laterId, status: "succeeded", errorCode: null, relation: "later_run_of_step" },
+    ]);
+    expect(res.body.limits).not.toContain("unlinked_later_runs");
+  });
+
+  it("a later run of the issue that is neither linked nor of the same step run keeps outcome none with the unlinked_later_runs limit", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const rootId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "provider_rate_limited",
+      createdAtMinAgo: 60, finishedMinAgo: 58,
+    });
+    await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "succeeded",
+      createdAtMinAgo: 30, startedMinAgo: 29, finishedMinAgo: 28,
+    });
+
+    const res = await diag(agentOf(c), c.companyId, rootId);
+    expect(res.status).toBe(200);
+    expect(res.body.recovery.outcome).toBe("none");
+    expect(res.body.recovery.chain).toEqual([]);
+    expect(res.body.limits).toContain("unlinked_later_runs");
+  });
+
+  // ── rework 1 of 2, finding 3: generation-scoped verdict query ──────────────
+  it("the qa verdict of the run's own attempt is found even when newer verdicts of other attempts exceed the row cap", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const stepRunId = await seedStepRun(c.companyId, 2);
+    const runId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "turn_budget_exceeded",
+      createdAtMinAgo: 60, finishedMinAgo: 58, workflowStepRunId: stepRunId, generation: 2,
+    });
+    const ownEvent = await insertEvent({ companyId: c.companyId, eventType: "workflow_validation_verdict", layer: "workflow_validation", workflowStepRunId: stepRunId, issueId, verdict: "request_changes", executionGeneration: 2, createdMinAgo: 50 });
+    for (let i = 0; i < 25; i += 1) {
+      await insertEvent({ companyId: c.companyId, eventType: "workflow_validation_verdict", layer: "workflow_validation", workflowStepRunId: stepRunId, issueId, verdict: "request_changes", executionGeneration: 3, createdMinAgo: 49 - i });
+    }
+
+    const res = await diag(agentOf(c), c.companyId, runId);
+    expect(res.status).toBe(200);
+    expect(finding(res.body, "qa_request_changes")).toMatchObject({
+      code: "qa_request_changes", category: "qa", suggestedNextStep: "inspect_step_input",
+      evidence: [{ source: "workflow_transition_event", id: ownEvent, field: "verdict", value: "request_changes" }],
+    });
+    expect(res.body.limits).not.toContain("verdict_without_attempt");
+  });
+
+  // ── rework 1 of 2, finding 4: limits independent of the outcome ────────────
+  it("a succeeded run still reports recovery_chain_truncated and run_without_issue when they apply", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const rootId = await insertRun({ companyId: c.companyId, agentId: c.agentId, issueId, status: "succeeded", createdAtMinAgo: 60, startedMinAgo: 59, finishedMinAgo: 58 });
+    for (let i = 0; i < 12; i += 1) {
+      await insertRun({
+        companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", createdAtMinAgo: 50 - i,
+        finishedMinAgo: 49 - i, retryOf: rootId, context: { wakeReason: "adapter_failed_retry" },
+      });
+    }
+
+    const res = await diag(agentOf(c), c.companyId, rootId);
+    expect(res.status).toBe(200);
+    expect(res.body.recovery.outcome).toBe("not_needed");
+    expect(res.body.recovery.chain).toHaveLength(10);
+    expect(res.body.limits).toContain("recovery_chain_truncated");
+
+    const noIssueRun = await insertRun({ companyId: c.companyId, agentId: c.agentId, issueId: null, status: "succeeded", createdAtMinAgo: 30, startedMinAgo: 29, finishedMinAgo: 28 });
+    const noIssueRes = await diag(agentOf(c), c.companyId, noIssueRun);
+    expect(noIssueRes.status).toBe(200);
+    expect(noIssueRes.body.recovery.outcome).toBe("not_needed");
+    expect(noIssueRes.body.limits).toContain("run_without_issue");
+  });
+
+  // ── rework 1 of 2, finding 5: ladder retry predating the diagnosed run ─────
+  it("anchored_recovery_not_visible is reported even when the ladder retry predates the diagnosed run", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const anchorId = await insertRun({ companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "adapter_failed", createdAtMinAgo: 90, finishedMinAgo: 88 });
+    const ladderId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "succeeded", createdAtMinAgo: 80,
+      startedMinAgo: 79, finishedMinAgo: 78, context: { wakeReason: "provider_403_retry", retryOfRunId: anchorId },
+    });
+    const nonAnchorId = await insertRun({ companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "adapter_failed", createdAtMinAgo: 40, finishedMinAgo: 38 });
+
+    const anchorRes = await diag(agentOf(c), c.companyId, anchorId);
+    expect(anchorRes.status).toBe(200);
+    expect(anchorRes.body.recovery.outcome).toBe("recovered");
+    expect(anchorRes.body.recovery.chain).toEqual([
+      { id: ladderId, status: "succeeded", errorCode: null, relation: "other" },
+    ]);
+    expect(anchorRes.body.limits).not.toContain("anchored_recovery_not_visible");
+
+    const nonAnchorRes = await diag(agentOf(c), c.companyId, nonAnchorId);
+    expect(nonAnchorRes.status).toBe(200);
+    expect(nonAnchorRes.body.recovery.outcome).toBe("none");
+    expect(nonAnchorRes.body.limits).toContain("anchored_recovery_not_visible");
+  });
 });

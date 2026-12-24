@@ -15,15 +15,20 @@
 // text, prompts, comments, payloads, result/context JSON bodies, e-mail addresses
 // and names of persons are never selected, never parsed and never returned.
 // Agent NAMES are the one allowed name surface (they are first-class entities).
-// When no structured authority exists for a question, the answer says so in
-// `limits` instead of guessing.
+// Every OTHER string of the answer is a fixed vocabulary, a DB id, a DB enum
+// status, an ISO time, or a value that passes a strict pattern; wake reasons and
+// hold codes additionally must be values the server itself writes — anything
+// else is the fixed marker `unlisted`, never the raw value. When no structured
+// authority exists for a question, the answer says so in `limits` instead of
+// guessing.
 //
 // Read-only contract: SELECTs only — no write, wake, lock, activity entry or
 // cache. `state`/`recovery.outcome` are diagnostic labels, not execution proof.
 
-import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues, workflowTransitionEvents } from "@paperwork/db";
+import { CLAIM_HOLD_REASON_CODES } from "./heartbeat-queue-claim.js";
 import { safeMarkerForIssue, type OperatorApprovalWaitMarker } from "./operator-approval-wait.js";
 
 // ── fixed vocabularies ───────────────────────────────────────────────────────
@@ -69,6 +74,7 @@ export type OpsRunDiagnosisRelation =
   | "fallback"
   | "process_loss_retry"
   | "pause_resume"
+  | "later_run_of_step"
   | "other";
 
 /**
@@ -150,6 +156,67 @@ const QA_VERDICT_VALUE = "request_changes";
 /** `adapter_failed` is collective (429/5xx/…) — the answer says it is unspecific. */
 const ADAPTER_FAILED_UNSPECIFIC_LIMIT = "adapter_failed_is_unspecific";
 
+/** Fixed marker for a wake reason / hold code outside the server's own vocabulary. */
+const UNLISTED_VALUE = "unlisted";
+
+/**
+ * Wake reasons the server itself writes into `agent_wakeup_requests.reason` and
+ * `context_snapshot.wakeReason` (rework 1: no free text through "structured"
+ * columns — the wake API accepts an arbitrary caller-supplied reason, so only
+ * this list is echoed). Curated from the write sites: heartbeat-retry-enqueue.ts,
+ * heartbeat-adapter-fallback-enqueue.ts, heartbeat-pause-delivery.ts,
+ * heartbeat-provider403-ladder.ts, heartbeat-enqueue-wakeup.ts,
+ * heartbeat-public-surface.ts, workflow/workflow-step-wake.ts,
+ * issue-create-side-effects.ts, routes/approvals.ts, routes/issues.ts,
+ * missions/operator-decision-replan-mission.ts, missions/plan-qa-wakeup.ts,
+ * missions/dead-target-owner-liveness.ts, missions/owner-human-response.ts,
+ * bot-terminal-channel.ts. Display-only; a value outside the list is `unlisted`.
+ */
+const LISTED_WAKE_REASONS = new Set([
+  // relation-carrying retry / fallback reasons
+  "adapter_failed_retry",
+  "adapter_fallback",
+  "process_lost_retry",
+  "agent_pause_resume",
+  "provider_403_retry",
+  // queue / issue admission wakes
+  "issue_assigned",
+  "issue_execution_deferred",
+  "issue_execution_issue_not_found",
+  "issue_execution_promoted",
+  "issue_execution_same_name",
+  "operations_mission_issue_deferred_to_main_executor",
+  "workflow_step_runnable",
+  "heartbeat_timer",
+  "enterprise_bot_inbound",
+  // comment / approval wakes
+  "issue_comment_mentioned",
+  "issue_commented",
+  "issue_reopened_via_comment",
+  "approval_approved",
+  // operator decision / mission owner wakes
+  "operator_decision_resolved",
+  "mission_owner_planning_issue_created",
+  "mission_owner_plan_rework_requested",
+  "mission_owner_plan_submission_missing",
+  "mission_validation_request_changes",
+  "plan_qa_evidence_resubmission",
+  "post_cancel_owner_turn_before_backstop",
+  "pre_backstop_owner_turn_before_backstop",
+]);
+
+/** Hold reason codes: the fixed list the queue claim path itself writes. */
+const CLAIM_HOLD_REASON_CODE_SET = new Set<string>(CLAIM_HOLD_REASON_CODES);
+
+/** Issue identifiers: the fixed `PREFIX-123` shape (else null; the id stays). */
+const ISSUE_IDENTIFIER_PATTERN = /^[A-Z][A-Z0-9]*-[0-9]+$/;
+/**
+ * Model ids (rework 1): slash and `[1m]` are real model ids, so the adapter-written
+ * `usage_json->>'model'` / `context_snapshot->>'fallbackModel'` values may carry
+ * `._:/+[]-`. An e-mail address fails on `@`; the literal "unknown" is null.
+ */
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,99}$/;
+
 /** Amendment 6: only printable code-like values may be surfaced as codes. */
 const PRINTABLE_CODE_PATTERN = /^[A-Za-z0-9_:.-]{1,64}$/;
 const UNPRINTABLE_CODE = "unprintable_code";
@@ -158,7 +225,12 @@ const UNKNOWN_MODEL_VALUE = "unknown";
 
 const SUCCESSOR_ROW_LIMIT = 200;
 const RECOVERY_CHAIN_LIMIT = 10;
-const VERDICT_EVENT_LIMIT = 20;
+/** Verdict queries (rework 1): step+generation in SQL, newest first, small caps. */
+const VERDICT_OWN_QUERY_LIMIT = 5;
+const VERDICT_HEARTBEAT_QUERY_LIMIT = 1;
+const VERDICT_EXISTENCE_QUERY_LIMIT = 1;
+/** Ladder retries of the issue, newest first, without the time bound (rework 1). */
+const LADDER_RETRY_QUERY_LIMIT = 20;
 
 // ── answer types ─────────────────────────────────────────────────────────────
 
@@ -235,11 +307,30 @@ function printableCode(value: unknown): string | null {
   return PRINTABLE_CODE_PATTERN.test(value) ? value : UNPRINTABLE_CODE;
 }
 
-/** Structured single-key model value: non-strings, "unknown" and non-code-like values become null. */
+/** Wake reason: only server-written values are echoed; anything else is `unlisted`. */
+function listedWakeReason(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return LISTED_WAKE_REASONS.has(value) ? value : UNLISTED_VALUE;
+}
+
+/** Hold code: only values of CLAIM_HOLD_REASON_CODES; anything else is `unlisted`. */
+function listedHoldCode(value: unknown): string {
+  if (typeof value !== "string") return UNLISTED_VALUE;
+  return CLAIM_HOLD_REASON_CODE_SET.has(value) ? value : UNLISTED_VALUE;
+}
+
+/** Issue identifier: the fixed `PREFIX-123` shape, otherwise null (id is kept). */
+function issueIdentifierValue(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return ISSUE_IDENTIFIER_PATTERN.test(value) ? value : null;
+}
+
+/** Structured single-key model value: non-strings, "unknown" and values outside
+ * the adapter-written model-id pattern become null (rework 1). */
 function modelValue(value: unknown): string | null {
   if (typeof value !== "string") return null;
   if (value === UNKNOWN_MODEL_VALUE) return null;
-  return PRINTABLE_CODE_PATTERN.test(value) ? value : null;
+  return MODEL_ID_PATTERN.test(value) ? value : null;
 }
 
 function isoTime(value: Date | string | null): string | null {
@@ -285,21 +376,21 @@ interface LoadedRunRow {
   contextWakeReason: string | null;
 }
 
-interface LoadedSuccessorRow {
+/** Rows that can name a parent run: the retry column, or — for the provider-403
+ * ladder promotion, which only stamps the deferred wake context — the context key. */
+interface ParentRefRow {
   id: string;
+  retryOfRunId: string | null;
+  contextRetryOfRunId: string | null;
+}
+
+interface LoadedSuccessorRow extends ParentRefRow {
   status: string;
   errorCode: string | null;
   createdAt: Date;
-  retryOfRunId: string | null;
-  contextRetryOfRunId: string | null;
+  workflowStepRunId: string | null;
   contextWakeReason: string | null;
   contextRetryReason: string | null;
-}
-
-interface LoadedVerdictEvent {
-  id: string;
-  executionGeneration: number | null;
-  heartbeatRunId: string | null;
 }
 
 /** Inputs of the pure builder — loaded rows only, no db access inside. */
@@ -311,15 +402,20 @@ export interface OpsRunDiagnosisInput {
   successors: LoadedSuccessorRow[];
   /** The successor query returned a full page (limit reached). */
   successorsTruncated: boolean;
+  /** Ladder retries of the issue WITHOUT the time bound (rework 1), newest first. */
+  ladderRetries: ParentRefRow[];
   lastHold: { id: string; reasonCode: string | null } | null;
-  verdictEvents: LoadedVerdictEvent[];
+  /** Newest request_changes verdict event of the run's own attempt (SQL-scoped). */
+  ownVerdictEventId: string | null;
+  /** A verdict event of the step exists whose attempt cannot be determined. */
+  hasUnattributedVerdict: boolean;
   operatorApprovalWait: OperatorApprovalWaitMarker;
 }
 
 /** A successor "names" its parent through the retry column, or — for the
  * provider-403 ladder promotion, which only stamps the deferred wake context —
  * through `context_snapshot->>'retryOfRunId'`. All other producers set both. */
-function parentRefOf(row: LoadedSuccessorRow): string | null {
+function parentRefOf(row: ParentRefRow): string | null {
   if (row.retryOfRunId) return row.retryOfRunId;
   if (typeof row.contextRetryOfRunId === "string" && row.contextRetryOfRunId.length > 0) {
     return row.contextRetryOfRunId;
@@ -331,7 +427,7 @@ function parentRefOf(row: LoadedSuccessorRow): string | null {
 
 /** Pure function over loaded rows: no queries, no clock, no randomness. */
 export function buildOpsRunDiagnosis(input: OpsRunDiagnosisInput): OpsRunDiagnosis {
-  const { run, agentName, issue, wakeup, successors, successorsTruncated, lastHold, verdictEvents, operatorApprovalWait } = input;
+  const { run, agentName, issue, wakeup, successors, successorsTruncated, ladderRetries, lastHold, ownVerdictEventId, hasUnattributedVerdict, operatorApprovalWait } = input;
   const limits: string[] = [];
   const findings: OpsRunDiagnosisFinding[] = [];
 
@@ -343,12 +439,12 @@ export function buildOpsRunDiagnosis(input: OpsRunDiagnosisInput): OpsRunDiagnos
     agentId: run.agentId,
     agentName,
     issueId: run.issueId,
-    issueIdentifier: issue?.identifier ?? null,
+    issueIdentifier: issueIdentifierValue(issue?.identifier),
     missionId: issue?.missionId ?? null,
     workflowStepRunId: run.workflowStepRunId,
     status: run.status,
     errorCode: printableCode(run.errorCode),
-    wakeReason: printableCode(wakeup?.reason ?? run.contextWakeReason),
+    wakeReason: listedWakeReason(wakeup?.reason ?? run.contextWakeReason),
     createdAt: isoTime(run.createdAt) ?? "",
     startedAt: isoTime(run.startedAt),
     finishedAt: isoTime(run.finishedAt),
@@ -360,7 +456,7 @@ export function buildOpsRunDiagnosis(input: OpsRunDiagnosisInput): OpsRunDiagnos
 
   // ── last recorded hold ──
   const lastRecordedHold: OpsRunDiagnosis["lastRecordedHold"] = lastHold
-    ? { eventId: lastHold.id, reasonCode: printableCode(lastHold.reasonCode) ?? UNPRINTABLE_CODE }
+    ? { eventId: lastHold.id, reasonCode: listedHoldCode(lastHold.reasonCode) }
     : null;
   if (state === "waiting" && lastHold) {
     findings.push({
@@ -374,61 +470,85 @@ export function buildOpsRunDiagnosis(input: OpsRunDiagnosisInput): OpsRunDiagnos
   }
 
   // ── recovery walk (visited set — reference loops end) ──
+  // "Later runs" are rows that name a visited run (retry/fallback/ladder/pause
+  // links) OR — rework 1 — rows of the SAME workflow step run created after the
+  // diagnosed run (relation `later_run_of_step`); both count for the outcome.
+  const isAfterRun = (row: LoadedSuccessorRow): boolean =>
+    row.createdAt.getTime() > run.createdAt.getTime() ||
+    (row.createdAt.getTime() === run.createdAt.getTime() && row.id > run.id);
+
   const visited = new Set<string>([run.id]);
-  let chainRows: LoadedSuccessorRow[] = [];
+  const chainRows: Array<{ row: LoadedSuccessorRow; relation: OpsRunDiagnosisRelation }> = [];
   let progressed = true;
   while (progressed) {
     progressed = false;
     for (const row of successors) {
       if (visited.has(row.id)) continue;
       const parentRef = parentRefOf(row);
-      if (parentRef && visited.has(parentRef)) {
+      const linked = parentRef != null && visited.has(parentRef);
+      const sameStep =
+        run.workflowStepRunId != null &&
+        row.workflowStepRunId === run.workflowStepRunId &&
+        isAfterRun(row);
+      if (linked || sameStep) {
         visited.add(row.id);
-        chainRows.push(row);
+        chainRows.push({
+          row,
+          relation: linked
+            ? relationOf(row.contextWakeReason, printableCode(row.contextRetryReason))
+            : "later_run_of_step",
+        });
         progressed = true;
       }
     }
   }
   // in order of time (created_at, then id — the loader order)
-  chainRows = [...chainRows].sort((a, b) =>
-    a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  chainRows.sort((a, b) =>
+    a.row.createdAt.getTime() - b.row.createdAt.getTime() || (a.row.id < b.row.id ? -1 : a.row.id > b.row.id ? 1 : 0),
   );
+
+  // Later runs of the issue that are neither linked nor of the same step run:
+  // the outcome is not changed, but the answer says so (rework 1).
+  const hasUnlinkedLaterRuns = successors.some((row) => !visited.has(row.id) && isAfterRun(row));
+
+  // ── limits are independent of the outcome (rework 1): a succeeded run gets
+  // run_without_issue / recovery_chain_truncated / unlinked_later_runs too. ──
+  if (!run.issueId) limits.push("run_without_issue");
+  if (successorsTruncated) limits.push("recovery_chain_truncated");
+  if (chainRows.length > RECOVERY_CHAIN_LIMIT) limits.push("recovery_chain_truncated");
+  if (hasUnlinkedLaterRuns) limits.push("unlinked_later_runs");
 
   let outcome: OpsRunDiagnosisRecoveryOutcome;
   if (run.status === "succeeded") {
     outcome = "not_needed";
   } else if (!run.issueId) {
     outcome = "unknown";
-    limits.push("run_without_issue");
+  } else if (chainRows.length === 0) {
+    outcome = successorsTruncated ? "unknown" : "none";
+  } else if (chainRows.some((entry) => entry.row.status === "succeeded")) {
+    outcome = "recovered";
+  } else if (chainRows.some((entry) => entry.row.status === "queued" || entry.row.status === "running")) {
+    outcome = "in_progress";
   } else {
-    if (successorsTruncated) limits.push("recovery_chain_truncated");
-    if (chainRows.length === 0) {
-      outcome = successorsTruncated ? "unknown" : "none";
-    } else if (chainRows.some((row) => row.status === "succeeded")) {
-      outcome = "recovered";
-    } else if (chainRows.some((row) => row.status === "queued" || row.status === "running")) {
-      outcome = "in_progress";
-    } else {
-      // every chain row ended without success
-      outcome = successorsTruncated ? "unknown" : "not_recovered";
-    }
-    if (chainRows.length > RECOVERY_CHAIN_LIMIT) limits.push("recovery_chain_truncated");
+    // every chain row ended without success
+    outcome = successorsTruncated ? "unknown" : "not_recovered";
   }
   const chain: OpsRunDiagnosisRecoveryChainEntry[] = chainRows
     .slice(0, RECOVERY_CHAIN_LIMIT)
-    .map((row) => ({
-      id: row.id,
-      status: row.status,
-      errorCode: printableCode(row.errorCode),
-      relation: relationOf(row.contextWakeReason, printableCode(row.contextRetryReason)),
+    .map((entry) => ({
+      id: entry.row.id,
+      status: entry.row.status,
+      errorCode: printableCode(entry.row.errorCode),
+      relation: entry.relation,
     }));
 
   // ── binding note: provider-403 ladder retries name their group's anchor ──
-  for (const row of successors) {
+  // Rework 1: looked up WITHOUT the time bound, so a ladder retry that predates
+  // the diagnosed run still produces the limit for a non-anchor run.
+  for (const row of ladderRetries) {
     if (visited.has(row.id)) continue; // this run can see it through its own chain
     const parentRef = parentRefOf(row);
     if (
-      row.contextWakeReason === LADDER_WAKE_REASON &&
       parentRef &&
       parentRef !== run.id
     ) {
@@ -467,31 +587,18 @@ export function buildOpsRunDiagnosis(input: OpsRunDiagnosisInput): OpsRunDiagnos
   }
 
   // ── QA verdict (own attempt only) ──
-  if (run.workflowStepRunId) {
-    // binding note (round 2): the generation comes from the RUN row (fallback: its
-    // wakeup row) — never from the current workflow_step_runs row.
-    const generation = run.workflowExecutionGeneration ?? wakeup?.workflowExecutionGeneration ?? null;
-    let own: LoadedVerdictEvent | null = null;
-    let withoutAttempt = false;
-    for (const event of verdictEvents) {
-      const isOwn =
-        (event.executionGeneration != null && event.executionGeneration === generation) ||
-        (event.executionGeneration == null && event.heartbeatRunId === run.id);
-      if (isOwn && own === null) own = event;
-      if (!isOwn && event.executionGeneration == null && event.heartbeatRunId !== run.id) {
-        withoutAttempt = true;
-      }
-    }
-    if (withoutAttempt) limits.push("verdict_without_attempt");
-    if (own) {
-      findings.push({
-        code: "qa_request_changes",
-        category: "qa",
-        evidence: [{ source: "workflow_transition_event", id: own.id, field: "verdict", value: QA_VERDICT_VALUE }],
-        suggestedNextStep: CATEGORY_SUGGESTED_NEXT_STEPS.qa,
-      });
-    }
+  // Rework 1: the attempt generation is resolved in the loader (run row, else its
+  // wakeup row) and the queries are scoped in SQL (step + generation index; null
+  // generation only through this run's heartbeat). The builder only labels rows.
+  if (run.workflowStepRunId && ownVerdictEventId) {
+    findings.push({
+      code: "qa_request_changes",
+      category: "qa",
+      evidence: [{ source: "workflow_transition_event", id: ownVerdictEventId, field: "verdict", value: QA_VERDICT_VALUE }],
+      suggestedNextStep: CATEGORY_SUGGESTED_NEXT_STEPS.qa,
+    });
   }
+  if (run.workflowStepRunId && hasUnattributedVerdict) limits.push("verdict_without_attempt");
 
   // ── waiting for a person (existing safe marker; ids only, no invented status) ──
   if (operatorApprovalWait.waiting) {
@@ -530,7 +637,8 @@ export function buildOpsRunDiagnosis(input: OpsRunDiagnosisInput): OpsRunDiagnos
  * or belongs to another company (the route answers 404 for both, identically).
  * All queries are bounded and use existing indexes: heartbeat_runs PK,
  * agents/issues/agent_wakeup_requests PKs, heartbeat_runs_company_issue_created_idx,
- * workflow_transition_events_heartbeat_run_event_idx and the step_generation index.
+ * workflow_transition_events_heartbeat_run_event_idx, the step_generation index
+ * and (for the null-generation verdict events) the heartbeat_run_event index.
  */
 export async function loadOpsRunDiagnosis(
   db: Db,
@@ -566,7 +674,8 @@ export async function loadOpsRunDiagnosis(
   if (!runRow || runRow.companyId !== companyId) return null;
   const run = runRow as LoadedRunRow;
 
-  const [agentRow, issueRow, wakeupRow, successorRows, holdRows, verdictRows, approvalWait] =
+  // First batch: independent row lookups (PK / indexed, all bounded).
+  const [agentRow, issueRow, wakeupRow, successorRows, ladderRows, holdRows, approvalWait] =
     await Promise.all([
       db
         .select({ id: agents.id, name: agents.name })
@@ -597,6 +706,7 @@ export async function loadOpsRunDiagnosis(
               status: heartbeatRuns.status,
               errorCode: heartbeatRuns.errorCode,
               createdAt: heartbeatRuns.createdAt,
+              workflowStepRunId: heartbeatRuns.workflowStepRunId,
               retryOfRunId: heartbeatRuns.retryOfRunId,
               contextRetryOfRunId: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'retryOfRunId'`,
               contextWakeReason: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'wakeReason'`,
@@ -613,6 +723,27 @@ export async function loadOpsRunDiagnosis(
             .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id))
             .limit(SUCCESSOR_ROW_LIMIT)
         : Promise.resolve([] as LoadedSuccessorRow[]),
+      // Rework 1: ladder retries of the issue WITHOUT the time bound (newest
+      // first, bounded) — a retry naming another run's anchor matters even when
+      // it predates the diagnosed run.
+      run.issueId
+        ? db
+            .select({
+              id: heartbeatRuns.id,
+              retryOfRunId: heartbeatRuns.retryOfRunId,
+              contextRetryOfRunId: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'retryOfRunId'`,
+            })
+            .from(heartbeatRuns)
+            .where(
+              and(
+                eq(heartbeatRuns.companyId, companyId),
+                eq(heartbeatRuns.issueId, run.issueId),
+                sql`${heartbeatRuns.contextSnapshot} ->> 'wakeReason' = ${LADDER_WAKE_REASON}`,
+              ),
+            )
+            .orderBy(desc(heartbeatRuns.createdAt), desc(heartbeatRuns.id))
+            .limit(LADDER_RETRY_QUERY_LIMIT)
+        : Promise.resolve([] as ParentRefRow[]),
       db
         .select({
           id: workflowTransitionEvents.id,
@@ -628,27 +759,91 @@ export async function loadOpsRunDiagnosis(
         )
         .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))
         .limit(1),
-      run.workflowStepRunId
-        ? db
-            .select({
-              id: workflowTransitionEvents.id,
-              executionGeneration: workflowTransitionEvents.executionGeneration,
-              heartbeatRunId: workflowTransitionEvents.heartbeatRunId,
-            })
-            .from(workflowTransitionEvents)
-            .where(
-              and(
-                eq(workflowTransitionEvents.companyId, companyId),
-                eq(workflowTransitionEvents.workflowStepRunId, run.workflowStepRunId),
-                eq(workflowTransitionEvents.eventType, QA_VERDICT_EVENT_TYPE),
-                eq(workflowTransitionEvents.verdict, QA_VERDICT_VALUE),
-              ),
-            )
-            .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))
-            .limit(VERDICT_EVENT_LIMIT)
-        : Promise.resolve([] as LoadedVerdictEvent[]),
       run.issueId ? safeMarkerForIssue(db, run.issueId) : Promise.resolve(null),
     ]);
+
+  // Second batch: the QA verdict queries need the attempt generation (run row,
+  // else its wakeup row — binding note round 2: never the step row's current
+  // value), so they run after the wakeup row is loaded. Rework 1: step run and
+  // generation are filtered in SQL (step_generation index) so newer verdicts of
+  // other attempts cannot push the run's own attempt out of a row cap.
+  const generation = run.workflowExecutionGeneration ?? wakeupRow[0]?.workflowExecutionGeneration ?? null;
+  const stepRunId = run.workflowStepRunId;
+  const [ownGenerationRows, ownHeartbeatRows, unattributedRows] = await Promise.all([
+    stepRunId && generation != null
+      ? db
+          .select({ id: workflowTransitionEvents.id, createdAt: workflowTransitionEvents.createdAt })
+          .from(workflowTransitionEvents)
+          .where(
+            and(
+              eq(workflowTransitionEvents.companyId, companyId),
+              eq(workflowTransitionEvents.workflowStepRunId, stepRunId),
+              eq(workflowTransitionEvents.eventType, QA_VERDICT_EVENT_TYPE),
+              eq(workflowTransitionEvents.verdict, QA_VERDICT_VALUE),
+              eq(workflowTransitionEvents.executionGeneration, generation),
+            ),
+          )
+          .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))
+          .limit(VERDICT_OWN_QUERY_LIMIT)
+      : Promise.resolve([] as { id: string; createdAt: Date }[]),
+    // Amendment 4: an event without a generation is used only for its own
+    // heartbeat run — a second bounded query on the heartbeat_run_event index.
+    stepRunId
+      ? db
+          .select({ id: workflowTransitionEvents.id, createdAt: workflowTransitionEvents.createdAt })
+          .from(workflowTransitionEvents)
+          .where(
+            and(
+              eq(workflowTransitionEvents.companyId, companyId),
+              eq(workflowTransitionEvents.workflowStepRunId, stepRunId),
+              eq(workflowTransitionEvents.eventType, QA_VERDICT_EVENT_TYPE),
+              eq(workflowTransitionEvents.verdict, QA_VERDICT_VALUE),
+              isNull(workflowTransitionEvents.executionGeneration),
+              eq(workflowTransitionEvents.heartbeatRunId, runId),
+            ),
+          )
+          .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))
+          .limit(VERDICT_HEARTBEAT_QUERY_LIMIT)
+      : Promise.resolve([] as { id: string; createdAt: Date }[]),
+    // Existence check (rework 1): a request_changes verdict of this step whose
+    // attempt cannot be determined and that is not this run's heartbeat event.
+    stepRunId
+      ? db
+          .select({ id: workflowTransitionEvents.id })
+          .from(workflowTransitionEvents)
+          .where(
+            and(
+              eq(workflowTransitionEvents.companyId, companyId),
+              eq(workflowTransitionEvents.workflowStepRunId, stepRunId),
+              eq(workflowTransitionEvents.eventType, QA_VERDICT_EVENT_TYPE),
+              eq(workflowTransitionEvents.verdict, QA_VERDICT_VALUE),
+              isNull(workflowTransitionEvents.executionGeneration),
+              or(
+                isNull(workflowTransitionEvents.heartbeatRunId),
+                ne(workflowTransitionEvents.heartbeatRunId, runId),
+              ),
+            ),
+          )
+          .limit(VERDICT_EXISTENCE_QUERY_LIMIT)
+      : Promise.resolve([] as { id: string }[]),
+  ]);
+
+  // Newest own-attempt verdict event wins (created_at, then id).
+  const ownVerdictCandidates = [ownGenerationRows[0], ownHeartbeatRows[0]].filter(
+    (row): row is { id: string; createdAt: Date } => row != null,
+  );
+  let newestOwnVerdict: { id: string; createdAt: Date } | null = null;
+  for (const candidate of ownVerdictCandidates) {
+    if (
+      newestOwnVerdict === null ||
+      candidate.createdAt.getTime() > newestOwnVerdict.createdAt.getTime() ||
+      (candidate.createdAt.getTime() === newestOwnVerdict.createdAt.getTime() &&
+        candidate.id > newestOwnVerdict.id)
+    ) {
+      newestOwnVerdict = candidate;
+    }
+  }
+  const ownVerdictEventId = newestOwnVerdict?.id ?? null;
 
   const successorsTruncated = successorRows.length === SUCCESSOR_ROW_LIMIT;
   const lastHold = holdRows[0] ? { id: holdRows[0].id, reasonCode: holdRows[0].reasonCode } : null;
@@ -665,8 +860,10 @@ export async function loadOpsRunDiagnosis(
       : null,
     successors: successorRows as LoadedSuccessorRow[],
     successorsTruncated,
+    ladderRetries: ladderRows as ParentRefRow[],
     lastHold,
-    verdictEvents: verdictRows as LoadedVerdictEvent[],
+    ownVerdictEventId,
+    hasUnattributedVerdict: unattributedRows.length > 0,
     operatorApprovalWait: approvalWait ?? { waiting: false, operatorDecisionIds: [], approvalIds: [] },
   });
 }

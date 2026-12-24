@@ -741,10 +741,21 @@ On server startup:
      ids all answer 404)
    - answer: `run` (ids, agent name, status, error code, wake reason, times, model,
      fallback model — structured fields only), `state`, `lastRecordedHold`,
-     `recovery` (outcome + chain of later runs that name this run, capped at 10),
-     `findings` (fixed rules; error-code categories come from the exact table
+     `recovery` (outcome + chain of later runs that name this run or share its
+     workflow step run — relation `later_run_of_step` — capped at 10), `findings`
+     (fixed rules; error-code categories come from the exact table
      `RUN_ERROR_CODE_CATEGORIES` in `server/src/services/ops-run-diagnosis.ts`),
-     `limits` (what the answer does not know)
+     `limits` (what the answer does not know; limits apply regardless of the
+     outcome, e.g. a succeeded run still reports `recovery_chain_truncated` or
+     `run_without_issue`)
+   - every string is a fixed vocabulary, a DB id, a DB enum status, an ISO time
+     or a pattern-checked code; the agent name is the only free text. Wake
+     reasons outside the server's own fixed list and hold codes outside
+     `CLAIM_HOLD_REASON_CODES` are returned as the fixed marker `unlisted`;
+     issue identifiers must match `^[A-Z][A-Z0-9]*-[0-9]+$` (else null) and model
+     ids `^[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,99}$` (else null). Later runs of
+     the issue that are neither linked nor of the same step run set the limit
+     `unlinked_later_runs` without changing the outcome
    - never returns error text, log text, prompts, comments, payloads, context or
      result JSON, e-mail addresses or names of persons; no writes, wakes, locks,
      activity entries or caches
