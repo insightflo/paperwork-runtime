@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { activityLog, agentWakeupRequests, heartbeatRuns, workflowTransitionEvents, withTxTimeout, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
+import { pgSqlStateOf } from "./pg-error.js";
 import { publishLiveEvent } from "./live-events.js";
 import { publishHeartbeatRunStatus } from "./heartbeat-agent-cancellation.js";
 import { recordHeartbeatTerminalOutcomeShadow } from "./heartbeat-finalization/shadow-writes.js";
@@ -74,8 +75,23 @@ export async function recordHeartbeatQueueTransitionEvent(db: Db, input: {
       idempotencyKey: input.idempotencyKey,
       payload: input.payload ?? {},
     }).onConflictDoNothing();
-  } catch {
-    // unique index on (company_id, idempotency_key) WHERE not null - duplicate, ignore
+  } catch (err) {
+    // 여기 도달하는 것은 중복 키가 아니다 — 23505 는 위 onConflictDoNothing 가 (company_id,
+    // idempotency_key) 부분 유니크 인덱스 충돌을 이미 흡수한다. 실제 거절만 남는다(예: uuid 가
+    // 아닌 id 의 22P02, FK 대상 부재의 23503). 재시도하지 않는다: 이벤트 기록은 부수 기록이므로
+    // 하나의 경고만 남긴다. 호출자의 트랜잭션 안에서 거절된 insert 는 그 트랜잭션을 여전히
+    // 중단시킨다(세이브포인트 없음) — heartbeat-agent-cancellation/pause-invalidation 두 저장은
+    // 훅 뒤에 `select 1` 프로브를 두고 일부러 이 중단에 의존한다: 일시정지·취소가 이벤트 없이
+    // 커밋되어선 안 된다. 경고에는 식별자와 SQLSTATE 만 담는다 — 오류 본문 금지(PG 22P02
+    // 메시지는 거절된 리터럴을 그대로 포함), payload·쿼리 파라미터도 담지 않는다.
+    logger.warn({
+      companyId: input.companyId,
+      wakeupRequestId: input.wakeupRequestId ?? null,
+      heartbeatRunId: input.heartbeatRunId ?? null,
+      eventType: input.eventType,
+      reasonCode: input.reasonCode ?? null,
+      sqlState: pgSqlStateOf(err),
+    }, "failed to record heartbeat queue transition event");
   }
 }
 
