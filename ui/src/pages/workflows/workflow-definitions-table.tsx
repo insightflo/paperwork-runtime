@@ -18,6 +18,7 @@ import { buildWorkflowDefinitionEditDraft, emptyWorkflowDefinitionEditDraft, typ
 import { buildWorkflowDefinitionEditPatch } from "./workflow-definition-edit-patch.js";
 export { WorkflowDashboardWidget, WorkflowSidebarLink } from "./workflow-sidebar-and-widget.js";
 import { WorkflowDefinitionEditorShell } from "./workflow-definition-editor-shell.js";
+import type { WorkflowHistoryRestorePending, WorkflowHistoryRestoredDefinition } from "./workflow-history-panel.js";
 import type { StepWorkspaceGraphEditorProps } from "./step-workspace-editor.js";
 
 // graph-editor UI 묶음은 무거우므로 편집기를 처음 열 때 로드한다(lazy 경계).
@@ -175,6 +176,10 @@ export function DefinitionsTable({
   const [runTarget, setRunTarget] = useState<WorkflowOverviewData["workflows"][number] | null>(null);
   const [tableError, setTableError] = useState<string>("");
   const [tableNotice, setTableNotice] = useState<{ tone: "info" | "success"; message: string } | null>(null);
+  // [S7-1 U3] 이력 복원 추적 — 완료 후 초안을 새 행으로 채우고, 갱신 실패 시 잠금을 유지한다.
+  const [historyRestorePending, setHistoryRestorePending] = useState<WorkflowHistoryRestorePending | null>(null);
+  // [S7-1 U3] 정상 저장 후 열려 있는 이력 목록을 다시 불러온다(패널이 토큰 변화를 본다).
+  const [historyReloadToken, setHistoryReloadToken] = useState(0);
   const [graphShellDismissed, setGraphShellDismissed] = useState<boolean>(false);
   const [runDrawerMode, setRunDrawerMode] = useState<WorkflowRunDrawerMode>("closed");
   const [inspectedRunId, setInspectedRunId] = useState<string | null>(null);
@@ -228,6 +233,47 @@ export function DefinitionsTable({
     clearTableFeedback();
   }
 
+  /** [S7-1 U3] 이력 패널의 복원 확인 클릭 — 클릭부터 초안이 채워질 때까지 저장을 잠근다. */
+  function onHistoryRestoreSubmitted(): void {
+    const workflowId = editingWorkflowId;
+    if (!workflowId) return;
+    setPendingWorkflowId(workflowId);
+    setTableError("");
+  }
+
+  /** [S7-1 U3] 복원 성공 — 갱신을 기다린 뒤 효과가 새 행으로 초안을 채운다. 갱신이 실패하면
+ *   안내로 알리고 잠금을 유지한다(페이지를 다시 불러와야 한다). */
+  async function onHistoryRestored(restored: WorkflowHistoryRestoredDefinition): Promise<void> {
+    setPendingWorkflowId(restored.workflowId);
+    setTableError("");
+    let refreshFailedMessage: string | null = null;
+    try {
+      // [S7-1 U2] 이 호출이 돌아오면 그 호출 이후에 요청된 데이터가 완료돼 있다.
+      await refreshOverview();
+    } catch (error) {
+      refreshFailedMessage = error instanceof Error ? error.message : String(error);
+    }
+    // 옛 클로저 행의 updatedAt 를 마커로 남긴다 — 효과는 복원 이후에 로드된 행만 받는다.
+    const rowBefore = workflows.find((workflow) => workflow.id === restored.workflowId);
+    setHistoryRestorePending({
+      workflowId: restored.workflowId,
+      name: restored.name,
+      status: restored.status,
+      rowUpdatedAt: (rowBefore as Record<string, unknown> | undefined)?.updatedAt ?? null,
+    });
+    if (refreshFailedMessage !== null) {
+      setTableNotice({
+        tone: "info",
+        message: `${restored.name} 복원은 성공했습니다. 화면 갱신에 실패해 저장이 잠겨 있습니다 — 페이지를 다시 불러와 주세요. (${refreshFailedMessage})`,
+      });
+    }
+  }
+
+  /** [S7-1 U3] 복원 거절 — 잠금을 해제한다(취소는 제출 전이므로 잠금이 없다). */
+  function onHistoryRestoreRefused(): void {
+    setPendingWorkflowId(null);
+  }
+
   useEffect(() => {
     if (editingWorkflowId || workflows.length === 0) return;
     beginEdit(workflows[0]!);
@@ -237,9 +283,46 @@ export function DefinitionsTable({
     if (editingWorkflowId && !workflows.some((w) => w.id === editingWorkflowId)) {
       setGraphShellDismissed(false);
       setEditingWorkflowId(null);
+      // [S7-1 U3] 행이 목록을 벗어나면 남은 복원 저장 잠금도 함께 해제한다(대기 중 추적은
+      // historyRestorePending 효과가 안내와 함께 정리한다).
+      setPendingWorkflowId(null);
       onEditingWorkflowChange?.(null);
     }
   }, [editingWorkflowId, onEditingWorkflowChange, workflows]);
+
+  // [S7-1 U3] 복원 완료 후 초안 반영 — beginEdit 은 옛 클로저 행만 보므로, 갱신이 끝난 뒤
+  // 이 효과가 “복원 이후에 로드된 행”(updatedAt 마커가 다른 행)만 초안에 넣는다.
+  useEffect(() => {
+    const pending = historyRestorePending;
+    if (!pending) return;
+    const row = workflows.find((workflow) => workflow.id === pending.workflowId);
+    if (!row) {
+      // 갱신된 목록에 없다 — 복원된 상태가 표시 중인 목록 밖으로 옮긴 경우다. 잠금은 곧바로
+      // 풀되, 안내는 편집기가 기존 동작(첫 행으로 이동하거나 닫힘 — auto-open 효과가 beginEdit
+      // 으로 피드백을 지운다)을 마친 뒤의 재실행에서 남긴다.
+      setPendingWorkflowId(null);
+      if (editingWorkflowId === pending.workflowId) return;
+      setHistoryRestorePending(null);
+      const listLabel = pending.status.trim().toLowerCase() === "archived" ? "보관" : "활성";
+      setTableNotice({ tone: "success", message: `${pending.name} 복원이 완료되어 ${listLabel} 목록으로 이동했습니다.` });
+      return;
+    }
+    if (editingWorkflowId !== pending.workflowId) {
+      // 사용자가 복원 대상을 벗어났다(갈아타거나 닫았다) — 남은 잠금 없이 조용히 정리한다.
+      setHistoryRestorePending(null);
+      setPendingWorkflowId(null);
+      return;
+    }
+    if (((row as Record<string, unknown>).updatedAt ?? null) === (pending.rowUpdatedAt ?? null)) {
+      return; // 아직 복원 이전에 로드된 행이다 — 복원 이후에 로드된 행만 받는다.
+    }
+    setHistoryRestorePending(null);
+    beginEdit(row);
+    setPendingWorkflowId(null);
+    setTableNotice({ tone: "success", message: "복원되었습니다." });
+    // beginEdit 은 매 렌더마다 새 함수지만 이 효과의 진행 분기는 pending 을 먼저 지우므로
+    // 재실행은 멱등이다.
+  }, [historyRestorePending, workflows, editingWorkflowId, beginEdit]);
 
   function switchEditingStepMode(nextMode: StepEditorMode): void {
     if (nextMode === editStepMode) return;
@@ -308,6 +391,8 @@ export function DefinitionsTable({
       });
       await refreshOverview();
       setTableNotice({ tone: "success", message: "저장되었습니다." });
+      // [S7-1 U3] 정상 저장 후 열려 있는 이력 목록은 다시 로드된다(토큰 상승).
+      setHistoryReloadToken((token) => token + 1);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setTableError(`수정 실패: ${message}`);
@@ -481,7 +566,14 @@ export function DefinitionsTable({
   }
 
   if (workflows.length === 0) {
-    return <EmptyState icon={Workflow} {...EMPTY_STATE_PRESETS.workflowsDefault} />;
+    return (
+      <div className="workflow-definitions-cockpit grid min-w-0 grid-cols-1 gap-2 tabular-nums [&>*]:min-w-0">
+        {/* [S7-1 U3] 목록이 비어도(예: 복원으로 목록을 벗어난 경우) 안내는 사라지지 않는다. */}
+        {tableError ? <p key="table-error" className={noticeClass("error")}>{tableError}</p> : null}
+        {tableNotice ? <p key="table-notice" className={noticeClass(tableNotice.tone)}>{tableNotice.message}</p> : null}
+        <EmptyState icon={Workflow} {...EMPTY_STATE_PRESETS.workflowsDefault} />
+      </div>
+    );
   }
 
   const editingWorkflow = workflows.find((workflow) => workflow.id === editingWorkflowId) ?? null;
@@ -574,6 +666,10 @@ export function DefinitionsTable({
           onCancelEdit={cancelEdit}
           onToggleStatus={(workflow) => { void onToggleStatus(workflow); }}
           onDeleteWorkflow={(workflow) => { void onDeleteWorkflow(workflow); }}
+          historyReloadToken={historyReloadToken}
+          onHistoryRestoreSubmitted={onHistoryRestoreSubmitted}
+          onHistoryRestored={(restored) => { void onHistoryRestored(restored); }}
+          onHistoryRestoreRefused={onHistoryRestoreRefused}
         />
       ) : (
         <Fragment key="selected-workflow-shell-placeholder" />
