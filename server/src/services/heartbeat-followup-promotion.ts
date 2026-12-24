@@ -4,6 +4,7 @@ import { activityLog, agents, agentWakeupRequests, heartbeatRuns, issues, type D
 import { parseObject } from "../adapters/utils.js";
 import { logger } from "../middleware/logger.js";
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";
+import { markPromotedWorkflowStepRunning } from "./heartbeat-followup-step-promotion.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { normalizeAgentNameKey, readNonEmptyString } from "./heartbeat-run-context.js";
 import {
@@ -32,7 +33,7 @@ export async function insertQueuedHeartbeat(db: Db, input: {
 async function startLinkedIssue(deps: HeartbeatFollowupPromotionDeps, tx: FollowupTx, input: {
   agent: AgentRow; issue: Pick<IssueRow, "id" | "companyId" | "status">; run: typeof heartbeatRuns.$inferSelect;
   now: Date; allowDone: boolean; reason: "queued_wakeup_promoted" | "issue_linked_run_started";
-}) {
+}): Promise<boolean> {
   const { agent, issue, run, now, allowDone, reason } = input;
   const statuses = allowDone ? [...deps.issueRunStartStatuses, "done"] : deps.issueRunStartStatuses;
   const started = await tx.update(issues).set({
@@ -47,6 +48,7 @@ async function startLinkedIssue(deps: HeartbeatFollowupPromotionDeps, tx: Follow
       entityType: "issue", entityId: issue.id, agentId: agent.id, runId: run.id,
       details: { previousStatus: issue.status, nextStatus: "in_progress", reason },
     });
+    return true;
   } else if (reason === "issue_linked_run_started") {
     // Preserve ordinary post-terminal admission: a missed checkout CAS is diagnostic, not a refusal.
     logger.debug(
@@ -54,6 +56,7 @@ async function startLinkedIssue(deps: HeartbeatFollowupPromotionDeps, tx: Follow
       "issue checkout CAS matched no row: run admitted without execution lock (post-terminal wake)",
     );
   }
+  return false;
 }
 
 export async function insertInitialWakeupRun(deps: HeartbeatFollowupPromotionDeps, tx: FollowupTx, input: {
@@ -162,10 +165,20 @@ export async function promoteQueuedWakeupRequest(
     })
     .where(eq(agentWakeupRequests.id, request.id));
 
-  if (promotedIssue) await startLinkedIssue(deps, tx, {
-    agent, issue: promotedIssue, run: newRun, now,
-    allowDone: isWorkflowStepResume || isPlanReworkPromotion, reason: "queued_wakeup_promoted",
-  });
+  if (promotedIssue) {
+    const issueStarted = await startLinkedIssue(deps, tx, {
+      agent, issue: promotedIssue, run: newRun, now,
+      allowDone: isWorkflowStepResume || isPlanReworkPromotion, reason: "queued_wakeup_promoted",
+    });
+    // [S1-10] 승격이 이슈를 실제로 시작했고 웨이크가 단계 바인딩을 가질 때만 같은 tx 에서
+    //   pending → running 을 옮긴다. CAS 미스는 no-op 이며 승격 결과에 영향을 주지 않는다.
+    if (issueStarted && request.workflowStepRunId && request.workflowExecutionGeneration !== null) {
+      await markPromotedWorkflowStepRunning(tx as unknown as Db, {
+        companyId: promotedIssue.companyId, issueId: promotedIssue.id, runId: newRun.id,
+        stepRunId: request.workflowStepRunId, workflowExecutionGeneration: request.workflowExecutionGeneration, now,
+      });
+    }
+  }
 
   return newRun;
 }
@@ -230,7 +243,7 @@ export async function promoteDeferredWakeupRequest(
     .where(eq(agentWakeupRequests.id, deferred.id));
 
   if (deferred.workflowStepRunId && deferred.workflowExecutionGeneration !== null) {
-    await startLinkedIssue(deps, tx, {
+    const issueStarted = await startLinkedIssue(deps, tx, {
       agent: deferredAgent,
       issue,
       run: newRun,
@@ -243,6 +256,16 @@ export async function promoteDeferredWakeupRequest(
       }),
       reason: "queued_wakeup_promoted",
     });
+    // [S1-10] 이 deferred 분기는 웨이크가 단계 바인딩을 가지고 있다. 이슈 시작 CAS 가
+    //   성공했을 때만 같은 tx 에서 pending → running 을 옮긴다(미스는 no-op).
+    if (issueStarted) {
+      await markPromotedWorkflowStepRunning(tx as unknown as Db, {
+        companyId: issue.companyId, issueId: issue.id, runId: newRun.id,
+        stepRunId: deferred.workflowStepRunId,
+        workflowExecutionGeneration: deferred.workflowExecutionGeneration,
+        now,
+      });
+    }
   } else {
     await tx
       .update(issues)
