@@ -223,18 +223,28 @@ describeDb("heartbeat terminal release continuation contract", () => {
     const [sourceRun] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, fixture.seed.heartbeatRunId));
     const [sourceStep] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, fixture.seed.stepRunId));
     const [sourceWake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, fixture.seed.wakeupRequestId));
+    // [S1-29] 다중 행 select 는 id 로 안정적 순서를 부여한다 — 무순서 반환은 같은 행 집합이라도
+    //   순서가 달라 toEqual 비교를 무작위로 깨뜨린다. 단일 행 select(고유 id)는 그대로 둔다.
     const evidence = await db.select().from(workflowTransitionEvents)
       .where(and(eq(workflowTransitionEvents.companyId, companyId),
-        eq(workflowTransitionEvents.workflowRunId, fixture.seed.workflowRunId)));
-    const companyAssets = await db.select().from(assets).where(eq(assets.companyId, companyId));
-    const attachments = await db.select().from(issueAttachments).where(eq(issueAttachments.companyId, companyId));
+        eq(workflowTransitionEvents.workflowRunId, fixture.seed.workflowRunId)))
+      .orderBy(workflowTransitionEvents.id);
+    const companyAssets = await db.select().from(assets)
+      .where(eq(assets.companyId, companyId))
+      .orderBy(assets.id);
+    const attachments = await db.select().from(issueAttachments)
+      .where(eq(issueAttachments.companyId, companyId))
+      .orderBy(issueAttachments.id);
     const sourceAcks = await db.select().from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.correlationId, fixture.sourceEventId),
-      eq(workflowTransitionEvents.eventType, TERMINAL_RELEASE_ACK_EVENT_TYPE)));
+      eq(workflowTransitionEvents.eventType, TERMINAL_RELEASE_ACK_EVENT_TYPE)))
+      .orderBy(workflowTransitionEvents.id);
     const stepHeartbeats = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
-      .where(eq(heartbeatRuns.workflowStepRunId, fixture.seed.stepRunId));
+      .where(eq(heartbeatRuns.workflowStepRunId, fixture.seed.stepRunId))
+      .orderBy(heartbeatRuns.id);
     const stepWakes = await db.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests)
-      .where(eq(agentWakeupRequests.workflowStepRunId, fixture.seed.stepRunId));
+      .where(eq(agentWakeupRequests.workflowStepRunId, fixture.seed.stepRunId))
+      .orderBy(agentWakeupRequests.id);
     return { sourceRun, sourceStep, sourceWake, evidence, companyAssets, attachments, sourceAcks,
       stepHeartbeats, stepWakes };
   }
