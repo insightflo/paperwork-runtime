@@ -338,6 +338,7 @@ import { isC5PreInvocationRollback, QaRemediationAdmissionHold, readC5NotInvoked
   type QaRemediationSharedAdmissionRuntime }
   from "./workflow/control-flow/qa-remediation-admission-root.js";
 import type { QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
+import { isExemptCloseoutSettlementWake, shouldHoldCloseoutIssueForOtherOwner } from "./workflow/control-flow/qa-workflow-hint.js";
 import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { createHeartbeatQueuedStaleRecovery } from "./heartbeat-queued-stale-recovery.js";
 import {
@@ -591,7 +592,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       )).limit(1);
       if (!wake || wake.id !== supplied.wakeupRequestId || wake.companyId !== supplied.companyId
         || wake.agentId !== supplied.agentId || wake.issueId !== supplied.issueId || wake.runId !== supplied.id
-        || wake.status === "coalesced" || wake.workflowRunId !== null || wake.workflowStepRunId !== null
+        || wake.status === "coalesced" || (wake.workflowRunId !== null
+          && !(await isExemptCloseoutSettlementWake(db, current, wake).catch(() => false)))
+        || wake.workflowStepRunId !== null
         || wake.workflowExecutionGeneration !== null) return false;
     }
     return producedExecutionScopeKind(supplied, wake) === scope;
@@ -3914,6 +3917,13 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           throw new Error("terminal_release_exact_issue_owner_unproven");
         }
         terminalReleaseCommitEligible = true;
+      }
+
+      // [S1-11 rework 1] closeout run의 정리 정산은 이슈를 몰래 빼앗지 않는다: 잠긴 이슈 행에서
+      //   다른 실행 run의 소유가 확인되면 이슈·소유칸·댓글·대기 wake 를 그대로 두고 홍보 없이
+      //   반환한다(run 자체는 정상 정산). 판정은 이 트랜잭션 안에서 잠긴 행 기준이다.
+      if (await shouldHoldCloseoutIssueForOtherOwner(tx, run, issue, { skipLocked })) {
+        return { promotedRun: null };
       }
 
       try {
