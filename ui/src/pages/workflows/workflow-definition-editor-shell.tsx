@@ -34,7 +34,12 @@ import {
 } from "./workflow-layout-styles.js";
 import { WorkflowDefinitionRail } from "./workflow-definition-rail.js";
 import { WorkflowWebhookPanel } from "./workflow-webhook-panel.js";
-import { WorkflowHistoryPanel, type WorkflowHistoryRestoredDefinition } from "./workflow-history-panel.js";
+import {
+  WorkflowHistoryPanel,
+  type WorkflowHistoryRestoredDefinition,
+  type WorkflowHistoryRestoreOutcome,
+  type WorkflowHistoryRestoreRequest,
+} from "./workflow-history-panel.js";
 
 type WorkflowRunOverlayBannerProps = Parameters<typeof WorkflowRunOverlayBanner>[0];
 
@@ -91,10 +96,9 @@ export function WorkflowDefinitionEditorShell({
   onToggleStatus,
   onDeleteWorkflow,
   historyReloadToken,
-  historyRestoreLocked,
-  onHistoryRestoreSubmitted,
-  onHistoryRestored,
-  onHistoryRestoreRefused,
+  tableActionPending,
+  onHistoryRestoreRun,
+  onHistoryRestoreRetryRefresh,
 }: {
   railCollapsed: boolean;
   onRailCollapsedChange: (collapsed: boolean) => void;
@@ -149,14 +153,12 @@ export function WorkflowDefinitionEditorShell({
   onDeleteWorkflow: (workflow: WorkflowOverviewData["workflows"][number]) => void;
   /** [S7-1 U3] 이력 패널 배선 — 패널은 CompanyContext 에서 companyId/canWrite 를 읽는다. */
   historyReloadToken?: number;
-  /** [S7-1 R1 커밋 B] 이 워크플로에 복원 레코드가 있으면 패널의 복원 버튼이 막힌다
-   *   (두 번째 복원이 시작되지 않는다). */
-  historyRestoreLocked?: boolean;
-  /** 복원 확인 클릭 — 반환값은 이 요청의 번호다(거절 콜백에 되돌려진다). */
-  onHistoryRestoreSubmitted?: () => number | undefined;
-  onHistoryRestored?: (restored: WorkflowHistoryRestoredDefinition) => void;
-  /** 복원 거절 — 그 요청의 잠금만 해제된다. */
-  onHistoryRestoreRefused?: (requestId?: number) => void;
+  /** [S7-1 R2] 표의 다른 동작이 실행 중이면 패널의 복원 버튼·확인 버튼이 막힌다. */
+  tableActionPending?: boolean;
+  /** [S7-1 R2] 복원 실행 — 표가 POST → 엄격 갱신 → 초안을 하나의 동작으로 수행하고 결과를 돌려준다. */
+  onHistoryRestoreRun?: (request: WorkflowHistoryRestoreRequest) => Promise<WorkflowHistoryRestoreOutcome>;
+  /** [S7-1 R2] 갱신 실패 뒤의 다시 시도 — 갱신만 반복한다. */
+  onHistoryRestoreRetryRefresh?: (restored: WorkflowHistoryRestoredDefinition) => Promise<WorkflowHistoryRestoreOutcome>;
 }): JSX.Element {
   return (
     <div id="wf-editor" key="selected-workflow-shell" style={{ ...workflowManagementShellStyle, overflowX: "auto", overflowY: editStepMode === "graph" ? "auto" : "hidden", gridTemplateColumns: railCollapsed ? "36px minmax(640px, 1fr)" : "280px minmax(640px, 1fr)" }}>
@@ -264,10 +266,9 @@ export function WorkflowDefinitionEditorShell({
             key={editingWorkflow.id}
             workflowId={editingWorkflow.id}
             reloadToken={historyReloadToken}
-            restoreLocked={historyRestoreLocked}
-            onRestoreSubmitted={onHistoryRestoreSubmitted}
-            onRestored={onHistoryRestored}
-            onRestoreRefused={onHistoryRestoreRefused}
+            tableActionPending={tableActionPending}
+            onRestoreRun={onHistoryRestoreRun}
+            onRetryRefresh={onHistoryRestoreRetryRefresh}
           />
           <WorkflowRunOverlayBanner
             runId={inspectedRunId}

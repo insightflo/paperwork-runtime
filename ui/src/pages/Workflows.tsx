@@ -415,10 +415,10 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
                 workflows={filteredWorkflows}
                 companyId={companyId}
                 refreshOverview={refreshOverview}
-                // [S7-1 R2 A2] 표의 갱신 계약은 아직 void 다 — 데이터를 돌려주는 조정기를 임시로
-                //   값 버리는 래퍼로 넘기고, B2 가 표 계약을 데이터 반환형으로 바꾸며 직접 전달한다.
-                //   회사별 key 로 표를 다시 마운트한다(두 번째 안전장치 — 로딩 화면이 이미 언마운트한다).
-                refreshOverviewStrict={async (): Promise<void> => { await refreshOverviewStrict(); }}
+                // [S7-1 R2 B2] 데이터를 돌려주는 조정기를 직접 전달한다 — 표의 복원 동작이 그
+                //   답의 행으로 초안을 채운다. 회사별 key 로 표를 다시 마운트한다(두 번째 안전장치 —
+                //   로딩 화면이 이미 언마운트한다).
+                refreshOverviewStrict={refreshOverviewStrict}
                 projects={data.projects ?? []}
                 labels={labels}
                 refreshLabels={refreshLabels}

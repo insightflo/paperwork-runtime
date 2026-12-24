@@ -2,21 +2,18 @@
 //
 // [S7-1 U3] 정의 이력 패널 + 편집 테이블 복원 통합 계약(승인 항목 4·5).
 //   패널(workflow-history-panel): 늦은 로드, 순서·라벨·행위자 폴백, 최신 행 버튼 없음, 복원이
-//   표시된 최신 리비전 id 를 한 번만 보내고 목록을 다시 불러온다, 거부 코드별 문구와 409 재로드,
+//   표시된 최신 리비전 id 를 요청에 담아 한 번만 넘긴다, 거부 코드별 문구와 409 재로드,
 //   뷰어는 버튼 없음, 요청 중 워크플로 전환 시 패널 상태는 바뀌지 않는다.
-//   테이블(workflow-definitions-table): 복원 후 편집기가 복원된 값을 담고 저장이 그 값을 보낸다,
-//   복원 시작 전에 이미 실행 중이던 갱신이 옛 행을 가져오면 그 행은 취하지 않는다(U2 조정),
-//   갱신 실패 시 저장이 잠긴 채 안내가 남는다, 보관→활성은 기존 행 변경 동작을 따르고 안내를
-//   남긴다, 거절은 잠금을 연다.
-// [S7-1 R1 커밋 B] 복원 잠금 레코드 계약.
-//   표는 복원마다 레코드(워크플로 id + 요청 번호)를 남긴다 — 클릭부터 복원된 행이 초안에 들어오거나
-//   그 요청이 거절될 때까지. 그 요청의 끝만 그 잠금을 끝낸다(다른 진행 중 복원의 잠금을 건드리지
-//   않는다). 레코드가 있는 동안 패널의 복원 버튼이 막혀 두 번째 복원이 시작되지 않는다. 패널이
-//   바뀌거나 닫혀도 표는 항상 요청의 끝을 배운다(완료·거절 콜백은 수명 가드 밖), 패널 자신의 상태는
-//   늦은 답으로 바뀌지 않는다. 늦은 성공은 갱신을 돌리고 그 워크플로만 잠금을 유지하며 다른
-//   워크플로의 초안을 대체하지 않는다. 갱신 실패 후 돌아오면 여전히 잠겨 있고 표가 스스로 다시
-//   갱신해 행이 오면 잠금이 끝난다(옛 초안을 저장하는 길은 없다). 회사 전환은 레코드를 모두 버리고
-//   패널은 새 행위자 이름을 불러오기 전에 옛 이름을 지운다.
+// [S7-1 R2] 복원은 하나의 모달 동작이다. 확인 대화상자가 클릭부터 복원된 행이 초안에 들어올
+//   때까지 열려 있고 페이지를 막는다. 상태: 확인 / 진행(버튼 없음, "복원하는 중입니다",
+//   Escape·오버레이 무시) / 거절(코드별 문구, 닫기 또는 목록 다시 불러오기) / 갱신 실패
+//   ("복원은 성공했습니다. 화면을 갱신하지 못했습니다" + 이유 + "다시 시도" 는 갱신만 반복).
+//   표(workflow-definitions-table)가 POST → 엄격 갱신 → 초안을 하나의 비동기 함수로 수행한다:
+//   갱신은 데이터를 돌려주고 초안은 그 답의 행으로만 채워진다. 갱신이 실패해도 대화상자는
+//   닫히지 않고 다시 시도는 갱신만 반복한다(POST 는 한 번). 저장이 실행 중이면 복원을 시작할
+//   수 없고, 복원이 실행 중이면 저장 함수는 곧바로 돌아간다. 회사 전환은 표를 새로 마운트해
+//   옛 동작을 죽인다(alive 검사). 복원된 상태가 목록을 벗어나면 기존의 첫 행 이동과 안내를
+//   따르고, 안내는 자동 열림 뒤에도 살아남는다.
 
 // @vitest-environment jsdom
 
@@ -24,12 +21,12 @@ import { act, useState, type ContextType, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CompanyContext } from "../../context/CompanyContext.js";
+import { ApiError } from "../../api/client.js";
 import type { WorkflowOverviewData } from "./workflow-page-types.js";
-import { WorkflowHistoryPanel } from "./workflow-history-panel.js";
+import { WorkflowHistoryPanel, type WorkflowHistoryRestoreOutcome } from "./workflow-history-panel.js";
 import { DefinitionsTable } from "./workflow-definitions-table.js";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-
 // 표(테이블) 테스트 범위 밖 자식: 마운트 시 fetch 하는 웹훅 패널과 자체 폼 컨트롤을 렌더하는
 // 스텝 워크스페이스는 고정한다(WorkflowSubcomponentsA11y 와 같은 고정 방식).
 vi.mock("./workflow-webhook-panel.js", () => ({ WorkflowWebhookPanel: () => null }));
@@ -100,22 +97,18 @@ async function click(root: HTMLElement, label: string, exact = false): Promise<v
   await act(async () => { button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 
+async function forceClick(button: HTMLButtonElement): Promise<void> {
+  await act(async () => { button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+}
+
+function pressKey(target: Node, key: string, options: { shiftKey?: boolean; metaKey?: boolean } = {}): void {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+}
+
 const REVISIONS = [
-  {
-    id: "rev-3", number: 3, source: "update", restoredFromRevisionId: null,
-    changedKeys: ["name", "steps_json", "unknown_field"], actorAgentId: "agent-1", actorUserId: null,
-    createdAt: "2026-01-03T00:00:00.000Z",
-  },
-  {
-    id: "rev-2", number: 2, source: "restore", restoredFromRevisionId: "rev-1",
-    changedKeys: [], actorAgentId: null, actorUserId: "user-1",
-    createdAt: "2026-01-02T00:00:00.000Z",
-  },
-  {
-    id: "rev-1", number: 1, source: "create", restoredFromRevisionId: null,
-    changedKeys: null, actorAgentId: null, actorUserId: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  },
+  { id: "rev-3", number: 3, source: "update", restoredFromRevisionId: null, changedKeys: ["name", "steps_json", "unknown_field"], actorAgentId: "agent-1", actorUserId: null, createdAt: "2026-01-03T00:00:00.000Z" },
+  { id: "rev-2", number: 2, source: "restore", restoredFromRevisionId: "rev-1", changedKeys: [], actorAgentId: null, actorUserId: "user-1", createdAt: "2026-01-02T00:00:00.000Z" },
+  { id: "rev-1", number: 1, source: "create", restoredFromRevisionId: null, changedKeys: null, actorAgentId: null, actorUserId: null, createdAt: "2026-01-01T00:00:00.000Z" },
 ];
 
 const AGENTS = [{ id: "agent-1", name: "Rocket", companyId: "company-1" }];
@@ -173,10 +166,9 @@ describe("WorkflowHistoryPanel — list behaviour (acceptance 4)", () => {
     await act(async () => {});
 
     const text = mounted.text();
-    // 순서: 최신(number 내림차순)이 먼저다.
+    // 순서: 최신(number 내림차순)이 먼저다 — 최신 행 표시와 함께.
     expect(text.indexOf("Rocket")).toBeLessThan(text.indexOf("Board User"));
     expect(text.indexOf("Board User")).toBeLessThan(text.indexOf("기록 없음"));
-    // 최신 행 표시.
     expect(text).toContain("현재 버전");
     // 종류 라벨: 수정·복원(근거 리비전 번호 포함)·생성.
     expect(text).toContain("수정");
@@ -235,40 +227,40 @@ describe("WorkflowHistoryPanel — list behaviour (acceptance 4)", () => {
     expect(restoreButtons.map((button) => button.getAttribute("aria-label"))).toEqual(["리비전 2 복원", "리비전 1 복원"]);
     await mounted.unmount();
   });
+});
 
-  it("restore sends the newest revision id once, closes the dialog and reloads the list", async () => {
+describe("WorkflowHistoryPanel — the modal restore operation (acceptance 4, R2)", () => {
+  it("restore passes the newest revision id to the table once; the dialog closes only when the operation is done", async () => {
     const io = stubFetch();
-    const onRestoreSubmitted = vi.fn();
-    const onRestored = vi.fn();
-    const onRestoreRefused = vi.fn();
-    const mounted = await openPanel(io, { onRestoreSubmitted, onRestored, onRestoreRefused });
-    await resolveCall(io.calls.find(io.isAgents)!, AGENTS);
-    await resolveCall(io.calls.find(io.isMembers)!, MEMBERS);
-
+    let settleRun: ((outcome: WorkflowHistoryRestoreOutcome) => void) | null = null;
+    const onRestoreRun = vi.fn(() => new Promise<WorkflowHistoryRestoreOutcome>((resolve) => { settleRun = resolve; }));
+    const mounted = await openPanel(io, { onRestoreRun });
     await click(mounted.container, "리비전 1 복원", true);
     const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
     expect(dialog.textContent).toContain("1번 버전으로 되돌립니다.");
     expect(dialog.textContent).toContain("이름, 단계, 일정, 실행 한도, 상태가 이 버전의 값으로 복원됩니다.");
     expect(dialog.textContent).toContain("저장하지 않은 편집 내용은 사라집니다.");
     expect(dialog.textContent).toContain("이미 실행 중인 작업은 영향을 받지 않습니다.");
-    expect(io.restorePosts()).toHaveLength(0);
+    expect(onRestoreRun).not.toHaveBeenCalled();
 
-    // 확인 두 번 클릭 — 실행 중 두 번째 클릭은 아무 것도 보내지 않는다.
+    // 확인 두 번 클릭 — 두 번째 클릭은 아무 것도 보내지 않는다(진행 상태에는 버튼이 없다).
     const confirm = buttonByLabel(dialog, "복원", true);
-    await act(async () => { confirm.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-    await act(async () => { confirm.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-    expect(io.restorePosts()).toHaveLength(1);
-    expect(onRestoreSubmitted).toHaveBeenCalledTimes(1);
+    await forceClick(confirm);
+    await forceClick(confirm);
+    expect(onRestoreRun).toHaveBeenCalledTimes(1);
+    expect(onRestoreRun).toHaveBeenCalledWith({ workflowId: "wf-1", revisionId: "rev-1", expectedLatestRevisionId: "rev-3" });
 
-    const post = io.restorePosts()[0]!;
-    expect(post.url).toContain("/workflows/wf-1/revisions/rev-1/restore");
-    expect(JSON.parse(String(post.init!.body))).toEqual({ expectedLatestRevisionId: "rev-3" });
+    // 진행 상태 — 버튼이 없고 Escape·오버레이로 닫히지 않는다.
+    const working = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(working.textContent).toContain("복원하는 중입니다");
+    expect(working.querySelectorAll("button")).toHaveLength(0);
+    pressKey(document, "Escape");
+    working.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(mounted.container.querySelector('[role="dialog"]')).toBe(working);
 
-    await resolveCall(post, { id: "wf-1", name: "복원된 이름", status: "active" });
+    // 동작이 끝나야 대화상자가 닫히고 목록이 다시 로드된다.
+    await act(async () => { settleRun?.({ kind: "restored" }); });
     await act(async () => {});
-    expect(onRestored).toHaveBeenCalledWith({ workflowId: "wf-1", name: "복원된 이름", status: "active" });
-    expect(onRestoreRefused).not.toHaveBeenCalled();
-    // 대화상자는 닫히고 목록이 다시 로드된다.
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     expect(io.listGets()).toHaveLength(2);
     await resolveCall(io.listGets()[1]!, REVISIONS);
@@ -278,107 +270,86 @@ describe("WorkflowHistoryPanel — list behaviour (acceptance 4)", () => {
 
   it("cancel closes the dialog without a request", async () => {
     const io = stubFetch();
-    const onRestoreSubmitted = vi.fn();
-    const mounted = await openPanel(io);
+    const onRestoreRun = vi.fn();
+    const mounted = await openPanel(io, { onRestoreRun });
     await click(mounted.container, "리비전 1 복원", true);
     const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
     await click(dialog, "취소", true);
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
-    expect(io.restorePosts()).toHaveLength(0);
-    expect(onRestoreSubmitted).not.toHaveBeenCalled();
+    expect(onRestoreRun).not.toHaveBeenCalled();
+    await mounted.unmount();
+  });
+
+  it("a refresh failure keeps the dialog open with only a refresh retry; the retry never repeats the restore", async () => {
+    const io = stubFetch();
+    const restored = { workflowId: "wf-1", name: "복원된 이름", status: "active" };
+    const onRestoreRun = vi.fn(async (): Promise<WorkflowHistoryRestoreOutcome> =>
+      ({ kind: "refresh-failed", message: "network down", restored }));
+    const onRetryRefresh = vi.fn(async (): Promise<WorkflowHistoryRestoreOutcome> => ({ kind: "restored" }));
+    const mounted = await openPanel(io, { onRestoreRun, onRetryRefresh });
+    await click(mounted.container, "리비전 1 복원", true);
+    await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
+    await act(async () => {});
+
+    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("복원은 성공했습니다. 화면을 갱신하지 못했습니다");
+    expect(dialog.textContent).toContain("network down");
+    // 닫는 방법은 다시 시도뿐이다 — 취소 버튼도 Escape 도 오버레이도 없다.
+    expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["다시 시도"]);
+    pressKey(document, "Escape");
+    dialog.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(mounted.container.querySelector('[role="dialog"]')).toBe(dialog);
+
+    // 다시 시도는 갱신만 반복한다 — 복원(POST)은 다시 실행되지 않는다.
+    await click(dialog, "다시 시도", true);
+    expect(onRetryRefresh).toHaveBeenCalledWith(restored);
+    expect(onRestoreRun).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(io.listGets()).toHaveLength(2);
+    await resolveCall(io.listGets()[1]!, REVISIONS);
+    await act(async () => {});
     await mounted.unmount();
   });
 });
 
 describe("WorkflowHistoryPanel — restore refusals (acceptance 4)", () => {
-  const cases: Array<{ name: string; status: number; body: unknown; expectText: string }> = [
-    {
-      name: "outdated view (409)",
-      status: 409,
-      body: { error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one", details: { code: "workflow_definition_restore_outdated_view" } },
-      expectText: "최신 버전이 바뀌었습니다. 목록을 다시 불러와 주세요.",
-    },
-    {
-      name: "archived status (409)",
-      status: 409,
-      body: { error: "workflow_definition_restore_archived_status: archiving a definition goes through the archive guard", details: { code: "workflow_definition_restore_archived_status" } },
-      expectText: "이 버전은 보관 상태입니다. 보관은 별도의 보관 절차로만 적용됩니다.",
-    },
-    {
-      name: "masked value missing (422) names the fields, never a value",
-      status: 422,
-      body: {
-        error: "workflow_definition_restore_masked_value_missing",
-        details: { code: "workflow_definition_restore_masked_value_missing", fields: ['legacy_metadata.graphFlowEnvVariables[name="TOKEN"]'] },
-      },
-      expectText: '되돌리려는 버전에 현재 값이 없는 비밀값이 있습니다: legacy_metadata.graphFlowEnvVariables[name="TOKEN"]',
-    },
-    {
-      name: "missing reference (422)",
-      status: 422,
-      body: { error: "workflow_definition_restore_missing_reference", details: { code: "workflow_definition_restore_missing_reference", fields: ["project_id", "mission_id"] } },
-      expectText: "이 버전이 참조하는 항목이 이미 없습니다: project_id, mission_id",
-    },
-    {
-      name: "source not allowed (409)",
-      status: 409,
-      body: { error: "workflow_definition_restore_source_not_allowed: paqo", details: { code: "workflow_definition_restore_source_not_allowed" } },
-      expectText: "이 종류의 워크플로 정의는 되돌릴 수 없습니다.",
-    },
-    {
-      name: "target not found with code (404)",
-      status: 404,
-      body: { error: "workflow_definition_restore_target_not_found", details: { code: "workflow_definition_restore_target_not_found" } },
-      expectText: "워크플로 또는 버전을 찾을 수 없습니다.",
-    },
-    {
-      name: "route 404 without code is treated as target not found",
-      status: 404,
-      body: { error: "Workflow definition not found" },
-      expectText: "워크플로 또는 버전을 찾을 수 없습니다.",
-    },
-    {
-      name: "403 has no code and is told by its status alone",
-      status: 403,
-      body: { error: "Write access required" },
-      expectText: "이 작업은 쓰기 권한이 필요합니다.",
-    },
-    {
-      name: "anything else shows a general message",
-      status: 500,
-      body: { error: "Internal server error" },
-      expectText: "복원에 실패했습니다. 잠시 후 다시 시도해 주세요.",
-    },
+  const cases: Array<{ name: string; status: number; body: unknown; expectText: string; buttons?: string[] }> = [
+    { name: "outdated view (409)", status: 409, body: { error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one", details: { code: "workflow_definition_restore_outdated_view" } }, expectText: "최신 버전이 바뀌었습니다. 목록을 다시 불러와 주세요.", buttons: ["닫기", "목록 다시 불러오기"] },
+    { name: "archived status (409)", status: 409, body: { error: "workflow_definition_restore_archived_status: archiving a definition goes through the archive guard", details: { code: "workflow_definition_restore_archived_status" } }, expectText: "이 버전은 보관 상태입니다. 보관은 별도의 보관 절차로만 적용됩니다." },
+    { name: "masked value missing (422) names the fields, never a value", status: 422, body: { error: "workflow_definition_restore_masked_value_missing", details: { code: "workflow_definition_restore_masked_value_missing", fields: ['legacy_metadata.graphFlowEnvVariables[name="TOKEN"]'] } }, expectText: '되돌리려는 버전에 현재 값이 없는 비밀값이 있습니다: legacy_metadata.graphFlowEnvVariables[name="TOKEN"]' },
+    { name: "missing reference (422)", status: 422, body: { error: "workflow_definition_restore_missing_reference", details: { code: "workflow_definition_restore_missing_reference", fields: ["project_id", "mission_id"] } }, expectText: "이 버전이 참조하는 항목이 이미 없습니다: project_id, mission_id" },
+    { name: "source not allowed (409)", status: 409, body: { error: "workflow_definition_restore_source_not_allowed: paqo", details: { code: "workflow_definition_restore_source_not_allowed" } }, expectText: "이 종류의 워크플로 정의는 되돌릴 수 없습니다." },
+    { name: "target not found with code (404)", status: 404, body: { error: "workflow_definition_restore_target_not_found", details: { code: "workflow_definition_restore_target_not_found" } }, expectText: "워크플로 또는 버전을 찾을 수 없습니다." },
+    { name: "route 404 without code is treated as target not found", status: 404, body: { error: "Workflow definition not found" }, expectText: "워크플로 또는 버전을 찾을 수 없습니다." },
+    { name: "403 has no code and is told by its status alone", status: 403, body: { error: "Write access required" }, expectText: "이 작업은 쓰기 권한이 필요합니다." },
+    { name: "anything else shows a general message", status: 500, body: { error: "Internal server error" }, expectText: "복원에 실패했습니다. 잠시 후 다시 시도해 주세요." },
   ];
 
-  it.each(cases)("refusal $name shows its own Korean text and refuses", async ({ status, body, expectText }) => {
+  it.each(cases)("refusal $name shows its own Korean text in the refused state", async ({ status, body, expectText, buttons }) => {
     const io = stubFetch();
-    const onRestoreRefused = vi.fn();
-    const onRestored = vi.fn();
-    const mounted = await openPanel(io, { onRestored, onRestoreRefused });
+    const error = new ApiError(String((body as { error?: string }).error ?? "err"), status, body);
+    const onRestoreRun = vi.fn(async (): Promise<WorkflowHistoryRestoreOutcome> => ({ kind: "refused", error }));
+    const mounted = await openPanel(io, { onRestoreRun });
     await click(mounted.container, "리비전 1 복원", true);
-    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
-    await click(dialog, "복원", true);
-    await resolveCall(io.restorePosts()[0]!, body, status);
+    await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
     await act(async () => {});
 
     const dialogAfter = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
     expect(dialogAfter.textContent).toContain(expectText);
-    expect(onRestoreRefused).toHaveBeenCalledTimes(1);
-    expect(onRestored).not.toHaveBeenCalled();
+    // 거절 상태는 닫기(또는 409 의 경우 목록 다시 불러오기)로만 나간다.
+    expect([...dialogAfter.querySelectorAll("button")].map((button) => button.textContent)).toEqual(buttons ?? ["닫기"]);
+    expect(onRestoreRun).toHaveBeenCalledTimes(1);
     await mounted.unmount();
   });
 
   it("the 409 outdated view offers a reload button that reloads the list and closes the dialog", async () => {
     const io = stubFetch();
-    const mounted = await openPanel(io);
+    const error = new ApiError("workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one", 409, { error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one", details: { code: "workflow_definition_restore_outdated_view" } });
+    const onRestoreRun = vi.fn(async (): Promise<WorkflowHistoryRestoreOutcome> => ({ kind: "refused", error }));
+    const mounted = await openPanel(io, { onRestoreRun });
     await click(mounted.container, "리비전 1 복원", true);
-    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
-    await click(dialog, "복원", true);
-    await resolveCall(io.restorePosts()[0]!, {
-      error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one",
-      details: { code: "workflow_definition_restore_outdated_view" },
-    }, 409);
+    await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
     await act(async () => {});
 
     await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "목록 다시 불러오기");
@@ -390,7 +361,7 @@ describe("WorkflowHistoryPanel — restore refusals (acceptance 4)", () => {
   });
 });
 
-describe("WorkflowHistoryPanel — access and identity (acceptance 4)", () => {
+describe("WorkflowHistoryPanel — access, table actions and identity (acceptance 4, R2)", () => {
   it("a viewer without write access sees the list but no restore button", async () => {
     const io = stubFetch();
     const mounted = await mountTree(panelNode({}, false));
@@ -402,46 +373,53 @@ describe("WorkflowHistoryPanel — access and identity (acceptance 4)", () => {
     await mounted.unmount();
   });
 
-  it("an answer arriving after the workflow was switched still tells the table but changes no panel state", async () => {
+  it("an answer arriving after the workflow was switched changes no panel state", async () => {
     const io = stubFetch();
-    const onRestored = vi.fn();
-    const onRestoreRefused = vi.fn();
-    const onRestoreSubmitted = vi.fn(() => 7);
-    const mounted = await openPanel(io, { onRestoreSubmitted, onRestored, onRestoreRefused });
+    let settleRun: ((outcome: WorkflowHistoryRestoreOutcome) => void) | null = null;
+    const onRestoreRun = vi.fn(() => new Promise<WorkflowHistoryRestoreOutcome>((resolve) => { settleRun = resolve; }));
+    const mounted = await openPanel(io, { onRestoreRun });
     await click(mounted.container, "리비전 1 복원", true);
-    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
-    await click(dialog, "복원", true);
-    expect(io.restorePosts()).toHaveLength(1);
+    await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
+    expect(onRestoreRun).toHaveBeenCalledTimes(1);
 
-    // 워크플로 전환 — 셸의 key 마운트와 같은 방식으로 재마운트한다.
+    // 워크플로 전환 — 셸의 key 마운트와 같은 방식으로 재마운트한다. 모달 대화상자가 페이지를
+    // 막으므로 실제 UI 에서는 일어날 수 없는 강제 전환이다 — 그래도 패널 상태는 바뀌지 않는다.
     await mounted.rerender(
       <CompanyContext.Provider value={companyValue(true)}>
-        <WorkflowHistoryPanel key="wf-2" workflowId="wf-2" onRestored={onRestored} onRestoreRefused={onRestoreRefused} />
+        <WorkflowHistoryPanel key="wf-2" workflowId="wf-2" />
       </CompanyContext.Provider>,
     );
-    await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "늦은 답", status: "active" });
+    await act(async () => { settleRun?.({ kind: "restored" }); });
     await act(async () => {});
-    // [R1 커밋 B] 표는 요청의 끝을 항상 배운다 — 패널이 바뀌었어도 완료 콜백은 온다.
-    expect(onRestored).toHaveBeenCalledTimes(1);
-    expect(onRestoreRefused).not.toHaveBeenCalled();
-    // 패널 자신의 상태는 바뀌지 않는다: 새 인스턴스는 닫힌 상태로 다시 시작한다.
+    // 새 인스턴스는 닫힌 상태로 다시 시작한다 — 늦은 답은 아무 패널 상태도 바꾸지 않는다.
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
-    expect(mounted.text()).not.toContain("늦은 답");
+    expect(mounted.text()).not.toContain("복원되었습니다");
     expect(io.calls.filter((call) => call.url.includes("/workflows/wf-2/revisions"))).toHaveLength(0);
     await mounted.unmount();
   });
 
-  it("the restore buttons are disabled while the table holds a restore record for the workflow", async () => {
+  it("a table action in flight blocks the restore: the buttons are disabled and forced clicks send nothing", async () => {
     const io = stubFetch();
-    // 표가 레코드를 갖고 있다고 알려준 상태(restoreLocked) — 두 번째 복원은 시작할 수 없다.
-    const mounted = await openPanel(io, { restoreLocked: true });
-    const restoreButtons = [...mounted.container.querySelectorAll('button[aria-label^="리비전"]')];
-    expect(restoreButtons).toHaveLength(2);
-    for (const button of restoreButtons) {
-      expect((button as HTMLButtonElement).disabled, "row restore button must be disabled").toBe(true);
-    }
+    const onRestoreRun = vi.fn();
+    // 표 동작이 실행 중인 상태로 시작 — 행 복원 버튼이 막힌다.
+    const mounted = await openPanel(io, { onRestoreRun, tableActionPending: true });
+    const restoreButton = buttonByLabel(mounted.container, "리비전 1 복원", true);
+    expect(restoreButton.disabled).toBe(true);
+    await forceClick(restoreButton);
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(onRestoreRun).not.toHaveBeenCalled();
     // 목록 자체는 계속 동작한다.
     expect(mounted.text()).toContain("현재 버전");
+
+    // 대화상자가 열려 있는 상태에서 표 동작이 시작되면 확인 버튼이 막힌다.
+    await mounted.rerender(panelNode({ onRestoreRun }));
+    await click(mounted.container, "리비전 1 복원", true);
+    await mounted.rerender(panelNode({ onRestoreRun, tableActionPending: true }));
+    const confirm = buttonByLabel(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
+    expect(confirm.disabled).toBe(true);
+    await forceClick(confirm);
+    expect(onRestoreRun).not.toHaveBeenCalled();
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeTruthy();
     await mounted.unmount();
   });
 
@@ -478,46 +456,107 @@ describe("WorkflowHistoryPanel — access and identity (acceptance 4)", () => {
   });
 });
 
+describe("WorkflowHistoryPanel — the dialog blocks the page behind it (R2, gate 2)", () => {
+  /** 프레임 뒤의 페이지 keydown 수신자 — useGraphEditorShortcuts(창 버블, Delete 로 단계 삭제)와
+   *   CommandPalette(문서 버블, Cmd+K 로 열림)와 같은 위치·단계의 리스너를 재현한다. */
+  function recordBehindKeydown(): { seen: string[]; dispose: () => void } {
+    const seen: string[] = [];
+    const onWindow = (event: KeyboardEvent) => { seen.push(`window:${event.key}`); };
+    const onDocument = (event: KeyboardEvent) => { seen.push(`document:${event.key}`); };
+    window.addEventListener("keydown", onWindow);
+    document.addEventListener("keydown", onDocument);
+    return { seen, dispose: () => { window.removeEventListener("keydown", onWindow); document.removeEventListener("keydown", onDocument); } };
+  }
+
+  it.each(["confirm", "working", "refused", "refresh-failed"] as const)(
+    "Delete and Cmd+K behind the dialog change nothing in the $state state",
+    async (state) => {
+      const io = stubFetch();
+      let settleRun: ((outcome: WorkflowHistoryRestoreOutcome) => void) | null = null;
+      const onRestoreRun = vi.fn(() => new Promise<WorkflowHistoryRestoreOutcome>((resolve) => { settleRun = resolve; }));
+      const mounted = await mountTree(panelNode({ onRestoreRun }));
+      await click(mounted.container, "펼치기");
+      await resolveCall(io.listGets()[0]!, REVISIONS);
+      await act(async () => {});
+      await click(mounted.container, "리비전 1 복원", true);
+      if (state !== "confirm") {
+        await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
+        if (state === "refused") {
+          const error = new ApiError("workflow_definition_restore_target_not_found", 404, { error: "x", details: { code: "workflow_definition_restore_target_not_found" } });
+          await act(async () => { settleRun?.({ kind: "refused", error }); });
+        } else if (state === "refresh-failed") {
+          await act(async () => { settleRun?.({ kind: "refresh-failed", message: "down", restored: { workflowId: "wf-1", name: "복원된 이름", status: "active" } }); });
+        }
+      }
+      const keys = recordBehindKeydown();
+      try {
+        const behind = document.createElement("button");
+        behind.textContent = "뒤의 단추";
+        document.body.appendChild(behind);
+        pressKey(behind, "Delete");
+        pressKey(document, "k", { metaKey: true });
+        expect(keys.seen).toEqual([]);
+        behind.remove();
+        if (state === "working") {
+          // 진행 상태의 Tab — 초점은 대화상자 안(버튼이 없으면 프레임 자체)에 머문다.
+          pressKey(document, "Tab");
+          const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+          expect(dialog.contains(document.activeElement)).toBe(true);
+        }
+      } finally {
+        keys.dispose();
+        await act(async () => { settleRun?.({ kind: "abandoned" }); });
+        await mounted.unmount();
+      }
+    },
+  );
+});
+
 type WorkflowRow = WorkflowOverviewData["workflows"][number];
 
 function workflowRow(overrides: Record<string, unknown> = {}): WorkflowRow {
   return {
-    id: "wf-1",
-    name: "이전 이름",
-    description: "",
-    status: "active",
-    triggerLabels: [],
-    labelIds: [],
-    steps: [],
-    legacyMetadata: {},
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    ...overrides,
+    id: "wf-1", name: "이전 이름", description: "", status: "active", triggerLabels: [], labelIds: [],
+    steps: [], legacyMetadata: {}, updatedAt: "2026-01-01T00:00:00.000Z", ...overrides,
   } as unknown as WorkflowRow;
 }
 
+function restoredRow(): WorkflowRow {
+  return workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" });
+}
+
 type RefreshCall = { resolve: (rows: WorkflowRow[] | null, error?: Error) => void };
+type StrictCall = { resolve: (rows: WorkflowRow[]) => void; reject: (error: Error) => void };
 
 function createTableHarness(initialWorkflows: WorkflowRow[]) {
   const refreshCalls: RefreshCall[] = [];
+  const strictCalls: StrictCall[] = [];
   let setWorkflowsExternal: ((rows: WorkflowRow[]) => void) | null = null;
   const refreshOverview = vi.fn(() => new Promise<void>((resolve, reject) => {
-    refreshCalls.push({
-      resolve: (rows, error) => {
-        if (rows) setWorkflowsExternal?.(rows);
-        if (error) reject(error);
-        else resolve();
-      },
-    });
+    refreshCalls.push({ resolve: (rows, error) => { if (rows) setWorkflowsExternal?.(rows); if (error) reject(error); else resolve(); } });
   }));
+  // [R2] 표의 복원 동작이 기다리는 엄격 갱신 — 페이지의 조정기와 같은 계약. 불러온 데이터를
+  //   돌려주고(그 답의 행으로 초안을 채운다) 실패는 거절한다. 갱신 답은 prop 도 갱신한다.
+  const refreshOverviewStrict = vi.fn((): Promise<WorkflowOverviewData | undefined> =>
+    new Promise((resolve, reject) => {
+      strictCalls.push({
+        resolve: (rows) => { setWorkflowsExternal?.(rows); resolve({ workflows: rows, activeRuns: [], recentRuns: [], projects: [], labels: [] }); },
+        reject,
+      });
+    }),
+  );
   function Harness({ companyId: harnessCompanyId = "company-1" }: { companyId?: string } = {}): ReactElement {
     const [workflows, setWorkflows] = useState<WorkflowRow[]>(initialWorkflows);
     setWorkflowsExternal = setWorkflows;
     return (
       <CompanyContext.Provider value={companyValue(true, harnessCompanyId)}>
+        {/* [R2 A2] 페이지가 회사별 key 로 표를 다시 마운트하는 것과 같다 — 회사 전환은 새 표다. */}
         <DefinitionsTable
+          key={harnessCompanyId}
           workflows={workflows}
           companyId={harnessCompanyId}
           refreshOverview={refreshOverview}
+          refreshOverviewStrict={refreshOverviewStrict}
           projects={[]}
           labels={[]}
           refreshLabels={async () => []}
@@ -533,7 +572,7 @@ function createTableHarness(initialWorkflows: WorkflowRow[]) {
       </CompanyContext.Provider>
     );
   }
-  return { refreshOverview, refreshCalls, Harness };
+  return { refreshOverview, refreshCalls, refreshOverviewStrict, strictCalls, Harness };
 }
 
 const TABLE_REVISIONS = [
@@ -541,17 +580,21 @@ const TABLE_REVISIONS = [
   { id: "rev-1", number: 1, source: "create", restoredFromRevisionId: null, changedKeys: null, actorAgentId: null, actorUserId: null, createdAt: "2026-01-01T00:00:00.000Z" },
 ];
 
+/** 펼치기 → 목록 로드 → 리비전 1 복원 확인까지 진행하고 POST 를 대기 중으로 둔다. */
+async function startTableRestore(io: ReturnType<typeof stubFetch>, mounted: { container: HTMLElement }): Promise<void> {
+  await click(mounted.container, "펼치기");
+  await resolveCall(io.listGets()[io.listGets().length - 1]!, TABLE_REVISIONS);
+  await act(async () => {});
+  await click(mounted.container, "리비전 1 복원", true);
+  await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
+}
+
 async function driveTableRestore(
   io: ReturnType<typeof stubFetch>,
   mounted: { container: HTMLElement },
   postBody: { status?: number; body?: unknown } = {},
 ): Promise<FetchCall> {
-  await click(mounted.container, "펼치기");
-  await resolveCall(io.listGets()[0]!, TABLE_REVISIONS);
-  await act(async () => {});
-  await click(mounted.container, "리비전 1 복원", true);
-  const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
-  await click(dialog, "복원", true);
+  await startTableRestore(io, mounted);
   const post = io.restorePosts()[0]!;
   await resolveCall(post, postBody.body ?? { id: "wf-1", name: "복원된 이름", status: "active" }, postBody.status ?? 200);
   await act(async () => {});
@@ -568,7 +611,7 @@ function saveButton(container: HTMLElement): HTMLButtonElement {
   return buttonByLabel(container, "Save", true);
 }
 
-describe("DefinitionsTable — restore integration (acceptance 5)", () => {
+describe("DefinitionsTable — the restore operation (acceptance 5, R2)", () => {
   it("after a restore the editor holds the restored values and a save sends those", async () => {
     const io = stubFetch();
     const harness = createTableHarness([workflowRow()]);
@@ -576,29 +619,38 @@ describe("DefinitionsTable — restore integration (acceptance 5)", () => {
     await act(async () => {});
     expect(editorNameValue(mounted.container)).toBe("이전 이름");
 
-    await driveTableRestore(io, mounted);
-    // 갱신 조정(U2) — 복원 호출 뒤에 요청된 로드가 새 행(새 updatedAt)을 가져온다.
-    expect(harness.refreshCalls).toHaveLength(1);
-    await act(async () => { harness.refreshCalls[0]!.resolve([workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" })]); });
+    const post = await driveTableRestore(io, mounted);
+    // 표가 보내는 POST — 목록에 표시된 최신 리비전 id 를 기대값으로 담는다.
+    expect(post.url).toContain("/workflows/wf-1/revisions/rev-1/restore");
+    expect(JSON.parse(String(post.init!.body))).toEqual({ expectedLatestRevisionId: "rev-2" });
+    // POST 성공 — 갱신이 끝나고 복원된 행이 초안에 들어올 때까지 대화상자가 열려 있고 저장이 잠긴다.
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(saveButton(mounted.container).disabled).toBe(true);
+    expect(harness.strictCalls).toHaveLength(1);
+    await act(async () => { harness.strictCalls[0]!.resolve([restoredRow()]); });
     await act(async () => {});
 
     expect(editorNameValue(mounted.container)).toBe("복원된 이름");
     expect(mounted.text()).toContain("복원되었습니다.");
-    // 초안이 채워진 뒤에야 저장이 풀린다.
     expect(saveButton(mounted.container).disabled).toBe(false);
+    // 대화상자가 닫히고 패널의 목록도 다시 로드된다.
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(io.listGets().length).toBeGreaterThanOrEqual(2);
+    await resolveCall(io.listGets()[1]!, TABLE_REVISIONS);
+    await act(async () => {});
 
     await click(mounted.container, "Save", true);
     const patch = io.calls.find(io.isPatch)!;
-    const patchBody = JSON.parse(String(patch.init!.body)) as Record<string, unknown>;
-    expect(patchBody.name).toBe("복원된 이름");
-    expect(patchBody.name).not.toBe("이전 이름");
+    expect(JSON.parse(String(patch.init!.body)).name).toBe("복원된 이름");
     await resolveCall(patch, { id: "wf-1", name: "복원된 이름", status: "active" });
     await act(async () => {});
-    await act(async () => { harness.refreshCalls[1]!.resolve([workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" })]); });
+    await act(async () => { harness.refreshCalls[0]!.resolve([restoredRow()]); });
     await act(async () => {});
     expect(mounted.text()).toContain("저장되었습니다.");
-    // 저장 후 열려 있는 이력 목록은 다시 로드된다.
-    expect(io.listGets().length).toBeGreaterThanOrEqual(2);
+    // 정상 저장 후 열려 있는 이력 목록은 다시 로드된다.
+    expect(io.listGets().length).toBeGreaterThanOrEqual(3);
+    await resolveCall(io.listGets()[io.listGets().length - 1]!, TABLE_REVISIONS);
+    await act(async () => {});
     await mounted.unmount();
   });
 
@@ -613,84 +665,76 @@ describe("DefinitionsTable — restore integration (acceptance 5)", () => {
     expect(harness.refreshCalls).toHaveLength(1);
 
     await driveTableRestore(io, mounted);
-    // 복원의 갱신 호출은 이미 실행 중인 것을 기다린 뒤 한 번 더 로드한다(U2).
-    expect(harness.refreshCalls).toHaveLength(2);
-    // 저장은 클릭부터 초안이 채워질 때까지 잠겨 있다.
     expect(saveButton(mounted.container).disabled).toBe(true);
 
-    // 이미 실행 중이던 갱신이 "옛 행"(복원 전 updatedAt)을 가져온다 — 취하지 않는다.
+    // 이미 실행 중이던 갱신이 "옛 행"(복원 전 updatedAt)을 가져온다 — 표의 동작은 그 행을 취하지 않는다.
     await act(async () => { harness.refreshCalls[0]!.resolve([workflowRow()]); });
     await act(async () => {});
     expect(editorNameValue(mounted.container)).toBe("이전 이름");
     expect(saveButton(mounted.container).disabled).toBe(true);
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeTruthy();
 
-    // 후속 로드가 복원 이후의 새 행을 가져온다 — 이 행만 초안에 들어간다.
-    await act(async () => { harness.refreshCalls[1]!.resolve([workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" })]); });
+    // 동작의 엄격 갱신이 복원 이후의 새 행을 가져온다 — 이 답의 행만 초안에 들어간다.
+    expect(harness.strictCalls).toHaveLength(1);
+    await act(async () => { harness.strictCalls[0]!.resolve([restoredRow()]); });
     await act(async () => {});
     await earlyRefresh;
     expect(editorNameValue(mounted.container)).toBe("복원된 이름");
     expect(mounted.text()).toContain("복원되었습니다.");
     expect(saveButton(mounted.container).disabled).toBe(false);
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     await mounted.unmount();
   });
 
-  it("a failed refresh keeps the workflow locked; on return the table refreshes by itself and the lock ends when the row arrives", async () => {
+  it("a failed refresh keeps the dialog open; the retry repeats only the refresh and the draft ends restored", async () => {
     const io = stubFetch();
-    const harness = createTableHarness([
-      workflowRow(),
-      workflowRow({ id: "wf-2", name: "다른 워크플로", updatedAt: "2026-01-01T00:00:00.000Z" }),
-    ]);
+    const harness = createTableHarness([workflowRow()]);
     const mounted = await mountTree(<harness.Harness />);
     await act(async () => {});
 
     await driveTableRestore(io, mounted);
-    await act(async () => { harness.refreshCalls[0]!.resolve(null, new Error("network down")); });
+    await act(async () => { harness.strictCalls[0]!.reject(new Error("network down")); });
     await act(async () => {});
 
-    expect(mounted.text()).toContain("복원은 성공했습니다");
-    expect(mounted.text()).toContain("다시 불러와 주세요");
+    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("복원은 성공했습니다. 화면을 갱신하지 못했습니다");
+    expect(dialog.textContent).toContain("network down");
+    // 닫는 방법은 다시 시도뿐이고, 저장도 잠긴 채다 — 강제 클릭도 PATCH 를 보내지 않는다.
+    expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["다시 시도"]);
     expect(saveButton(mounted.container).disabled).toBe(true);
+    await forceClick(saveButton(mounted.container));
+    expect(io.calls.find(io.isPatch)).toBeUndefined();
 
-    // 갈아탄다 — 다른 워크플로는 이 잠금으로 잠기지 않는다.
-    await click(mounted.container, "Expand sidebar");
-    await click(mounted.container, "다른 워크플로");
+    // 다시 시도 — 갱신만 반복한다(POST 는 한 번뿐이다). 두 번 실패하고 세 번째에 성공한다.
+    await click(dialog, "다시 시도", true);
+    expect(harness.strictCalls).toHaveLength(2);
+    await act(async () => { harness.strictCalls[1]!.reject(new Error("still down")); });
     await act(async () => {});
-    expect(editorNameValue(mounted.container)).toBe("다른 워크플로");
-    expect(saveButton(mounted.container).disabled).toBe(false);
+    const dialogAgain = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialogAgain.textContent).toContain("still down");
+    expect(io.restorePosts()).toHaveLength(1);
 
-    // 돌아온다 — 여전히 잠겨 있다. 옛 행이 초안에 보이지만 저장은 불가능하다(옛 초안 되돌리기 금지).
-    await click(mounted.container, "이전 이름");
+    await click(dialogAgain, "다시 시도", true);
+    expect(harness.strictCalls).toHaveLength(3);
+    await act(async () => { harness.strictCalls[2]!.resolve([restoredRow()]); });
     await act(async () => {});
-    expect(editorNameValue(mounted.container)).toBe("이전 이름");
-    expect(saveButton(mounted.container).disabled).toBe(true);
-
-    // 표가 스스로 다시 갱신한다 — 그 갱신이 복원된 행을 가져온다.
-    expect(harness.refreshCalls).toHaveLength(2);
-    await act(async () => {
-      harness.refreshCalls[1]!.resolve([
-        workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" }),
-        workflowRow({ id: "wf-2", name: "다른 워크플로", updatedAt: "2026-01-01T00:00:00.000Z" }),
-      ]);
-    });
-    await act(async () => {});
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     expect(editorNameValue(mounted.container)).toBe("복원된 이름");
-    expect(mounted.text()).toContain("복원되었습니다.");
     expect(saveButton(mounted.container).disabled).toBe(false);
 
-    // 이후 저장은 복원된 값을 보낸다 — 옛 초안을 되돌리지 않는다.
     await click(mounted.container, "Save", true);
     const patch = io.calls.find(io.isPatch)!;
-    const patchBody = JSON.parse(String(patch.init!.body)) as Record<string, unknown>;
-    expect(patchBody.name).toBe("복원된 이름");
+    expect(JSON.parse(String(patch.init!.body)).name).toBe("복원된 이름");
     await resolveCall(patch, { id: "wf-1", name: "복원된 이름", status: "active" });
     await act(async () => {});
-    await act(async () => { harness.refreshCalls[2]!.resolve([workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" })]); });
+    await act(async () => { harness.refreshCalls[0]!.resolve([restoredRow()]); });
     await act(async () => {});
     expect(mounted.text()).toContain("저장되었습니다.");
+    expect(io.restorePosts()).toHaveLength(1);
     await mounted.unmount();
   });
 
-  it("archived to active follows the existing row change and shows the notice", async () => {
+  it("archived to active follows the existing row change and the notice survives the automatic opening of the first row", async () => {
     const io = stubFetch();
     const harness = createTableHarness([
       workflowRow({ status: "archived" }),
@@ -701,21 +745,37 @@ describe("DefinitionsTable — restore integration (acceptance 5)", () => {
     expect(editorNameValue(mounted.container)).toBe("이전 이름");
 
     await driveTableRestore(io, mounted, { body: { id: "wf-1", name: "복원된 이름", status: "active" } });
-    // 복원된 상태(active)가 보관 목록 밖으로 옮긴다 — wf-1 은 새 목록에 없다.
-    await act(async () => {
-      harness.refreshCalls[0]!.resolve([workflowRow({ id: "wf-2", name: "남은 보관 워크플로", status: "archived", updatedAt: "2026-01-01T00:00:00.000Z" })]);
-    });
+    // 복원된 상태(active)가 보관 목록 밖으로 옮긴다 — 갱신 답에는 wf-1 이 없다.
+    await act(async () => { harness.strictCalls[0]!.resolve([workflowRow({ id: "wf-2", name: "남은 보관 워크플로", status: "archived", updatedAt: "2026-01-01T00:00:00.000Z" })]); });
     await act(async () => {});
 
-    // 기존 동작: 편집기는 목록의 첫 행으로 이동한다.
+    // 기존 동작: 편집기는 목록의 첫 행으로 이동한다 — 안내는 자동 열림 뒤에도 최종 화면에 남는다.
     expect(editorNameValue(mounted.container)).toBe("남은 보관 워크플로");
     expect(mounted.text()).toContain("복원이 완료되어 활성 목록으로 이동했습니다");
-    // 남은 잠금도 없다.
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     expect(saveButton(mounted.container).disabled).toBe(false);
     await mounted.unmount();
   });
 
-  it("a refused restore unlocks saving and keeps the old draft", async () => {
+  it("when the restored workflow leaves an empty list behind, the editor closes and the notice survives", async () => {
+    const io = stubFetch();
+    const harness = createTableHarness([workflowRow({ status: "archived" })]);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    expect(editorNameValue(mounted.container)).toBe("이전 이름");
+
+    await driveTableRestore(io, mounted, { body: { id: "wf-1", name: "복원된 이름", status: "active" } });
+    await act(async () => { harness.strictCalls[0]!.resolve([]); });
+    await act(async () => {});
+
+    // 기존 동작: 목록이 비면 편집기가 닫힌다 — 안내는 빈 목록 화면에도 남는다.
+    expect(mounted.container.querySelector('input[aria-label="Workflow name"]')).toBeNull();
+    expect(mounted.text()).toContain("복원이 완료되어 활성 목록으로 이동했습니다");
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it("a refused restore unlocks saving, keeps the old draft and starts no refresh", async () => {
     const io = stubFetch();
     const harness = createTableHarness([workflowRow()]);
     const mounted = await mountTree(<harness.Harness />);
@@ -723,37 +783,54 @@ describe("DefinitionsTable — restore integration (acceptance 5)", () => {
 
     await driveTableRestore(io, mounted, {
       status: 409,
-      body: {
-        error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one",
-        details: { code: "workflow_definition_restore_outdated_view" },
-      },
+      body: { error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one", details: { code: "workflow_definition_restore_outdated_view" } },
     });
     await act(async () => {});
     // 거절 — 저장 잠금은 풀리고 갱신도 일어나지 않는다.
     expect(saveButton(mounted.container).disabled).toBe(false);
-    expect(harness.refreshOverview).toHaveBeenCalledTimes(0);
+    expect(harness.strictCalls).toHaveLength(0);
     expect(editorNameValue(mounted.container)).toBe("이전 이름");
-    // 거절 문구는 대화상자 안에 있다.
+    // 거절 문구는 대화상자 안에 있고 닫기로 나간다.
     const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
     expect(dialog.textContent).toContain("최신 버전이 바뀌었습니다");
+    await click(dialog, "닫기", true);
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     await mounted.unmount();
   });
-});
 
-describe("DefinitionsTable — restore lock records (R1 commit B)", () => {
-  /** 펼치기 → 목록 로드 → 리비전 1 복원 확인까지 진행하고 POST 를 대기 중으로 둔다. */
-  async function startTableRestore(
-    io: ReturnType<typeof stubFetch>,
-    mounted: { container: HTMLElement },
-  ): Promise<void> {
+  it("a save in flight blocks a restore (the restore buttons are refused while the PATCH runs)", async () => {
+    const io = stubFetch();
+    const harness = createTableHarness([workflowRow()]);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
     await click(mounted.container, "펼치기");
+    await resolveCall(io.listGets()[0]!, TABLE_REVISIONS);
+    await act(async () => {});
+
+    // 저장을 시작한다 — PATCH 가 대기 중이다.
+    await click(mounted.container, "Save", true);
+    const patch = io.calls.find(io.isPatch)!;
+    await act(async () => {});
+    // 복원 버튼이 막혀 있다 — 강제 클릭도 POST 를 보내지 않는다.
+    const restoreButton = buttonByLabel(mounted.container, "리비전 1 복원", true);
+    expect(restoreButton.disabled).toBe(true);
+    await forceClick(restoreButton);
+    expect(io.restorePosts()).toHaveLength(0);
+
+    // 저장이 끝나면(패치+갱신 완료) 복원을 다시 시작할 수 있다 — 저장 후 목록 재로드를 끝낸다.
+    await resolveCall(patch, { id: "wf-1", name: "이전 이름", status: "active" });
+    await act(async () => {});
+    await act(async () => { harness.refreshCalls[0]!.resolve([workflowRow()]); });
+    await act(async () => {});
+    expect(mounted.text()).toContain("저장되었습니다.");
     await resolveCall(io.listGets()[io.listGets().length - 1]!, TABLE_REVISIONS);
     await act(async () => {});
     await click(mounted.container, "리비전 1 복원", true);
-    await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
-  }
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeTruthy();
+    await mounted.unmount();
+  });
 
-  it("while a record exists the panel's restore buttons are disabled, so a second restore cannot start", async () => {
+  it("while a restore runs no second restore can start and only one POST is sent", async () => {
     const io = stubFetch();
     const harness = createTableHarness([workflowRow()]);
     const mounted = await mountTree(<harness.Harness />);
@@ -761,25 +838,50 @@ describe("DefinitionsTable — restore lock records (R1 commit B)", () => {
 
     await startTableRestore(io, mounted);
     expect(io.restorePosts()).toHaveLength(1);
-    // POST 성공 — 갱신은 아직 대기 중: 레코드는 복원된 행이 올 때까지 산다.
+    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("복원하는 중입니다");
+    expect(dialog.querySelectorAll("button")).toHaveLength(0);
+    // 뒤의 컨트롤을 누르는 행위는 오버레이에 착지한다 — 진행 중에는 아무 것도 하지 않는다.
+    dialog.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(mounted.container.querySelector('[role="dialog"]')).toBe(dialog);
+    // 행 복원 버튼도 막혀 있다 — 강제 클릭도 두 번째 대화상자를 열지 않는다.
+    const restoreButton = buttonByLabel(mounted.container, "리비전 1 복원", true);
+    expect(restoreButton.disabled).toBe(true);
+    await forceClick(restoreButton);
+    expect(mounted.container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(io.restorePosts()).toHaveLength(1);
+
+    // POST 성공 + 갱신 성공 — 하나의 POST 로 끝나고 잠긴 채 남지 않는다.
     await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
     await act(async () => {});
-    // 패널은 자기 목록을 다시 불러온다 — 그 로드까지 마치고 나서도 버튼은 여전히 막혀 있다.
-    expect(io.listGets()).toHaveLength(2);
-    await resolveCall(io.listGets()[1]!, TABLE_REVISIONS);
+    await act(async () => { harness.strictCalls[0]!.resolve([restoredRow()]); });
     await act(async () => {});
-
-    // 행 복원 버튼이 비활성화돼 있다 — 두 번째 복원은 시작할 수 없다.
-    const rowRestoreButtons = [...mounted.container.querySelectorAll('button[aria-label^="리비전"]')];
-    expect(rowRestoreButtons).toHaveLength(1); // TABLE_REVISIONS 에서 복원 가능한 행은 rev-1 하나다.
-    for (const button of rowRestoreButtons) {
-      expect((button as HTMLButtonElement).disabled, "row restore button must be disabled").toBe(true);
-    }
     expect(io.restorePosts()).toHaveLength(1);
+    expect(editorNameValue(mounted.container)).toBe("복원된 이름");
+    expect(saveButton(mounted.container).disabled).toBe(false);
     await mounted.unmount();
   });
 
-  it("a late success while another workflow is open refreshes, keeps only that workflow locked and leaves the open draft alone", async () => {
+  it("a pointer press behind the confirm dialog cancels it and never reaches the control behind it", async () => {
+    const io = stubFetch();
+    const harness = createTableHarness([workflowRow()]);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await click(mounted.container, "펼치기");
+    await resolveCall(io.listGets()[0]!, TABLE_REVISIONS);
+    await act(async () => {});
+    await click(mounted.container, "리비전 1 복원", true);
+    // 확인 상태에서 뒤의 컨트롤(예: 레일의 다른 워크플로)을 누르면 오버레이에 착지해
+    // 대화상자가 취소된다 — 뒤 컨트롤은 그 클릭을 받지 않는다.
+    const dialog = mounted.container.querySelector('[role="dialog"]') as HTMLElement;
+    dialog.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await act(async () => {});
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(io.restorePosts()).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it("two restores of different workflows each complete; no workflow stays locked afterwards", async () => {
     const io = stubFetch();
     const harness = createTableHarness([
       workflowRow(),
@@ -788,144 +890,97 @@ describe("DefinitionsTable — restore lock records (R1 commit B)", () => {
     const mounted = await mountTree(<harness.Harness />);
     await act(async () => {});
 
-    await startTableRestore(io, mounted);
-    expect(saveButton(mounted.container).disabled).toBe(true);
+    // wf-1 복원 — 끝까지 완료한다(대화상자가 닫히고 초안이 채워진다).
+    await driveTableRestore(io, mounted);
+    await act(async () => { harness.strictCalls[0]!.resolve([restoredRow(), workflowRow({ id: "wf-2", name: "다른 워크플로", updatedAt: "2026-01-01T00:00:00.000Z" })]); });
+    await act(async () => {});
+    expect(editorNameValue(mounted.container)).toBe("복원된 이름");
+    expect(saveButton(mounted.container).disabled).toBe(false);
+    await resolveCall(io.listGets()[1]!, TABLE_REVISIONS);
+    await act(async () => {});
 
-    // wf-2 로 갈아탄다 — 다른 워크플로는 잠기지 않는다.
+    // wf-2 로 갈아탄다(첫 복원의 대화상자가 닫혔으므로 가능하다) — 그리고 wf-2 도 복원해 완료한다.
     await click(mounted.container, "Expand sidebar");
     await click(mounted.container, "다른 워크플로");
     await act(async () => {});
     expect(editorNameValue(mounted.container)).toBe("다른 워크플로");
+    await startTableRestore(io, mounted);
+    expect(io.restorePosts()).toHaveLength(2);
+    await resolveCall(io.restorePosts()[1]!, { id: "wf-2", name: "wf-2 복원됨", status: "active" });
+    await act(async () => {});
+    await act(async () => { harness.strictCalls[1]!.resolve([restoredRow(), workflowRow({ id: "wf-2", name: "wf-2 복원됨", updatedAt: "2026-01-06T00:00:00.000Z" })]); });
+    await act(async () => {});
+    expect(editorNameValue(mounted.container)).toBe("wf-2 복원됨");
     expect(saveButton(mounted.container).disabled).toBe(false);
 
-    // 늦은 성공 — 패널은 이미 바뀌었지만 표는 요청의 끝을 배우고 갱신을 돌린다.
-    await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
-    await act(async () => {});
-    expect(harness.refreshCalls).toHaveLength(1);
-    await act(async () => {
-      harness.refreshCalls[0]!.resolve([
-        workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" }),
-        workflowRow({ id: "wf-2", name: "다른 워크플로", updatedAt: "2026-01-01T00:00:00.000Z" }),
-      ]);
-    });
-    await act(async () => {});
-
-    // 열려 있는 다른 워크플로의 초안은 대체되지 않고 잠기지도 않는다.
-    expect(editorNameValue(mounted.container)).toBe("다른 워크플로");
-    expect(saveButton(mounted.container).disabled).toBe(false);
-
-    // wf-1 로 돌아온다 — 새 행이 이미 도착했으므로 초안이 채워지고 잠금이 끝난다.
+    // wf-1 로 돌아온다 — 잠긴 워크플로 없이 초안이 채워져 있다.
     await click(mounted.container, "복원된 이름");
     await act(async () => {});
     expect(editorNameValue(mounted.container)).toBe("복원된 이름");
     expect(saveButton(mounted.container).disabled).toBe(false);
-    expect(mounted.text()).toContain("복원되었습니다.");
-    // 재진입했지만 새 행이 이미 있으므로 추가 갱신은 일어나지 않는다.
-    expect(harness.refreshCalls).toHaveLength(1);
     await mounted.unmount();
   });
 
-  it("the refusal of one request releases only that request's lock, not another workflow's", async () => {
-    const io = stubFetch();
-    const harness = createTableHarness([
-      workflowRow(),
-      workflowRow({ id: "wf-2", name: "다른 워크플로", updatedAt: "2026-01-01T00:00:00.000Z" }),
-    ]);
-    const mounted = await mountTree(<harness.Harness />);
-    await act(async () => {});
-
-    // wf-1 복원 시작 — POST #1 대기 중(레코드 wf-1#1).
-    await startTableRestore(io, mounted);
-    expect(saveButton(mounted.container).disabled).toBe(true);
-
-    // wf-2 로 갈아탄다 — 다른 워크플로는 잠기지 않는다 — 그리고 wf-2 복원도 시작한다(레코드 wf-2#2).
-    await click(mounted.container, "Expand sidebar");
-    await click(mounted.container, "다른 워크플로");
-    await act(async () => {});
-    expect(saveButton(mounted.container).disabled).toBe(false);
-    await startTableRestore(io, mounted);
-    expect(io.restorePosts()).toHaveLength(2);
-    expect(saveButton(mounted.container).disabled).toBe(true);
-
-    // wf-2 요청이 거절된다 — wf-2 의 잠금만 풀려야 한다(wf-1 의 레코드는 그 요청의 끝이 아니다).
-    await resolveCall(io.restorePosts()[1]!, {
-      error: "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one",
-      details: { code: "workflow_definition_restore_outdated_view" },
-    }, 409);
-    await act(async () => {});
-    expect(saveButton(mounted.container).disabled).toBe(false);
-    expect(harness.refreshOverview).toHaveBeenCalledTimes(0);
-
-    // wf-1 로 돌아온다 — wf-1 의 잠금은 여전히 살아 있다(옆 요청의 거절로 사라지지 않는다).
-    await click(mounted.container, "이전 이름");
-    await act(async () => {});
-    expect(editorNameValue(mounted.container)).toBe("이전 이름");
-    expect(saveButton(mounted.container).disabled).toBe(true);
-
-    // wf-1 요청이 성공해 새 행이 오면 — 그제야 wf-1 의 잠금이 끝난다.
-    await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
-    await act(async () => {});
-    expect(harness.refreshCalls).toHaveLength(1);
-    await act(async () => {
-      harness.refreshCalls[0]!.resolve([
-        workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" }),
-        workflowRow({ id: "wf-2", name: "다른 워크플로", updatedAt: "2026-01-01T00:00:00.000Z" }),
-      ]);
-    });
-    await act(async () => {});
-    expect(editorNameValue(mounted.container)).toBe("복원된 이름");
-    expect(saveButton(mounted.container).disabled).toBe(false);
-    expect(mounted.text()).toContain("복원되었습니다.");
-    await mounted.unmount();
-  });
-
-  it("the table still learns the end when the panel was replaced meanwhile", async () => {
+  it("a company change unmounts the table: the late POST answer starts no refresh and the new company shows nothing", async () => {
     const io = stubFetch();
     const harness = createTableHarness([workflowRow()]);
     const mounted = await mountTree(<harness.Harness />);
     await act(async () => {});
 
     await startTableRestore(io, mounted);
-    // 편집기를 닫는다 — 자동 열기 효과가 같은 워크플로를 다시 열지만 패널 인스턴스는 교체된다
-    // (접힌 새 인스턴스). POST 는 대기 중이다.
-    await click(mounted.container, "Close", true);
-    await act(async () => {});
-    expect(buttonByLabel(mounted.container, "펼치기")).toBeTruthy();
-
-    // 늦은 성공 — 표는 요청의 끝을 배우고 갱신을 돌린다.
-    await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
-    await act(async () => {});
-    expect(harness.refreshCalls).toHaveLength(1);
-    await act(async () => { harness.refreshCalls[0]!.resolve([workflowRow({ name: "복원된 이름", updatedAt: "2026-01-05T00:00:00.000Z" })]); });
-    await act(async () => {});
-
-    // 복원된 행이 초안에 채워지고 잠금은 끝나 있다(패널은 교체됐어도 표가 끝을 배웠다).
-    expect(editorNameValue(mounted.container)).toBe("복원된 이름");
-    expect(saveButton(mounted.container).disabled).toBe(false);
-    expect(mounted.text()).toContain("복원되었습니다.");
-    await mounted.unmount();
-  });
-
-  it("a change of company drops the restore records; a late completion of the old company changes nothing", async () => {
-    const io = stubFetch();
-    const harness = createTableHarness([workflowRow()]);
-    const mounted = await mountTree(<harness.Harness />);
-    await act(async () => {});
-
-    await startTableRestore(io, mounted);
-    expect(saveButton(mounted.container).disabled).toBe(true);
-
-    // 회사 전환 — 레코드는 모두 버려진다(편집 중이던 워크플로의 잠금도 사라진다).
+    const strictCallsBefore = harness.strictCalls.length;
+    // 회사 전환 — 표는 회사별 key 로 새로 마운트된다. 옛 표의 동작은 죽는다.
     await mounted.rerender(<harness.Harness companyId="company-2" />);
     await act(async () => {});
     expect(saveButton(mounted.container).disabled).toBe(false);
 
-    // 옛 회사의 늦은 완료 — 무시된다(갱신도 안내도 없다).
+    // 옛 회사의 늦은 POST 답 — 갱신을 시작하지도 않고 안내도 남지 않는다.
     await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
     await act(async () => {});
-    expect(harness.refreshOverview).toHaveBeenCalledTimes(0);
+    expect(harness.strictCalls.length).toBe(strictCallsBefore);
     expect(mounted.text()).not.toContain("복원되었습니다");
     expect(mounted.text()).not.toContain("복원이 완료되어");
+
+    // A→B→A 왕복 — 옛 동작은 여전히 아무 일도 하지 않는다.
+    await mounted.rerender(<harness.Harness />);
+    await act(async () => {});
+    expect(harness.strictCalls.length).toBe(strictCallsBefore);
+    expect(mounted.text()).not.toContain("복원되었습니다");
     await mounted.unmount();
   });
+});
+
+describe("DefinitionsTable — leaving the page during each dialog state (R2)", () => {
+  it.each(["confirm", "working", "refused", "refresh-failed"] as const)(
+    "leaving the page during the $state state leaves no unhandled rejection",
+    async (state) => {
+      const io = stubFetch();
+      const harness = createTableHarness([workflowRow()]);
+      const mounted = await mountTree(<harness.Harness />);
+      await act(async () => {});
+      await click(mounted.container, "펼치기");
+      await resolveCall(io.listGets()[0]!, TABLE_REVISIONS);
+      await act(async () => {});
+      await click(mounted.container, "리비전 1 복원", true);
+      if (state === "confirm") {
+        // 확인 상태에서 페이지를 떠난다.
+        await mounted.unmount();
+        return;
+      }
+      await click(mounted.container.querySelector('[role="dialog"]') as HTMLElement, "복원", true);
+      if (state === "refused") {
+        await resolveCall(io.restorePosts()[0]!, { error: "workflow_definition_restore_target_not_found", details: { code: "workflow_definition_restore_target_not_found" } }, 404);
+      } else if (state === "refresh-failed") {
+        await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
+        await act(async () => { harness.strictCalls[0]!.reject(new Error("down")); });
+      }
+      await act(async () => {});
+      await mounted.unmount();
+      // 페이지를 떠난 뒤 도착하는 늦은 POST 답 — 미처리 거절도 상태 변화도 없다(afterEach 가 확인한다).
+      if (state === "working") {
+        await resolveCall(io.restorePosts()[0]!, { id: "wf-1", name: "복원된 이름", status: "active" });
+      }
+      await act(async () => {});
+    },
+  );
 });
