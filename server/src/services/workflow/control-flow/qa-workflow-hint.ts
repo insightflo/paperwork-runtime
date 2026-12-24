@@ -18,6 +18,7 @@ type WorkflowExecutionHintInput = {
   contextGeneration?: number | null;
   contextSource?: unknown;
   inheritedCloseoutRetryVerified?: boolean;
+  adapterFallbackCloseoutVerified?: boolean;
   wake?: WakeWorkflowHint | null;
   wakeRef?: unknown;
 };
@@ -32,6 +33,20 @@ export function isCloseoutRetryWakeReason(reason: unknown): boolean {
   return reason === "process_lost_retry" || reason === "adapter_failed_retry";
 }
 
+/** S1-11: intermediate wake reasons allowed while walking retryOfRunId up to the closeout run. */
+const CLOSEOUT_CHAIN_INTERMEDIATE_WAKE_REASONS = new Set([
+  "process_lost_retry", "adapter_failed_retry", "provider_403_retry", "adapter_fallback",
+]);
+/** S1-11: fixed ancestor-walk bound; a chain longer than this is not verified (fail closed). */
+const CLOSEOUT_CHAIN_HOP_BOUND = 8;
+
+/**
+ * Verified closeout ancestry: walk retryOfRunId up to CLOSEOUT_CHAIN_HOP_BOUND hops. Every hop
+ * must match company, agent, issue, context source "mission_supervision_closeout" and the same
+ * context workflow run id; intermediate wake reasons are limited to the retry/fallback kinds and
+ * the walk must terminate on a "mission_terminal_run_closeout" run. A cycle, a missing parent or
+ * the bound being reached means not verified.
+ */
 export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
   companyId: string;
   agentId: string;
@@ -40,19 +55,31 @@ export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
   workflowRunId: string | null;
 }): Promise<boolean> {
   if (!input.retryOfRunId || !input.workflowRunId || input.issueId === null) return false;
-  const [parent] = await db.select({
-    agentId: heartbeatRuns.agentId,
-    issueId: heartbeatRuns.issueId,
-    contextSnapshot: heartbeatRuns.contextSnapshot,
-  }).from(heartbeatRuns).where(and(
-    eq(heartbeatRuns.id, input.retryOfRunId),
-    eq(heartbeatRuns.companyId, input.companyId),
-  )).limit(1);
-  if (!parent || parent.issueId === null || parent.agentId !== input.agentId || parent.issueId !== input.issueId) return false;
-  const parentContext = parseObject(parent.contextSnapshot);
-  return parentContext.source === "mission_supervision_closeout"
-    && parentContext.wakeReason === "mission_terminal_run_closeout"
-    && parentContext.workflowRunId === input.workflowRunId;
+  const visited = new Set<string>();
+  let ancestorRunId: string | null = input.retryOfRunId;
+  for (let hops = 0; ancestorRunId !== null && hops < CLOSEOUT_CHAIN_HOP_BOUND; hops += 1) {
+    if (visited.has(ancestorRunId)) return false;
+    visited.add(ancestorRunId);
+    const [ancestor] = await db.select({
+      agentId: heartbeatRuns.agentId,
+      issueId: heartbeatRuns.issueId,
+      retryOfRunId: heartbeatRuns.retryOfRunId,
+      contextSnapshot: heartbeatRuns.contextSnapshot,
+    }).from(heartbeatRuns).where(and(
+      eq(heartbeatRuns.id, ancestorRunId),
+      eq(heartbeatRuns.companyId, input.companyId),
+    )).limit(1);
+    if (!ancestor || ancestor.issueId === null || ancestor.agentId !== input.agentId
+      || ancestor.issueId !== input.issueId) return false;
+    const ancestorContext = parseObject(ancestor.contextSnapshot);
+    if (ancestorContext.source !== "mission_supervision_closeout"
+      || ancestorContext.workflowRunId !== input.workflowRunId) return false;
+    if (ancestorContext.wakeReason === "mission_terminal_run_closeout") return true;
+    if (typeof ancestorContext.wakeReason !== "string"
+      || !CLOSEOUT_CHAIN_INTERMEDIATE_WAKE_REASONS.has(ancestorContext.wakeReason)) return false;
+    ancestorRunId = typeof ancestor.retryOfRunId === "string" && ancestor.retryOfRunId ? ancestor.retryOfRunId : null;
+  }
+  return false;
 }
 
 export async function classifyWorkflowExecutionHint(db: Db, identity: {
@@ -67,7 +94,15 @@ export async function classifyWorkflowExecutionHint(db: Db, identity: {
     && typeof input.contextRunId === "string" && wake.workflowRunId === input.contextRunId
     ? await verifyInheritedCloseoutRetryWorkflowRunId(db, { ...identity, workflowRunId: input.contextRunId })
     : false;
-  return hasWorkflowExecutionHint({ ...input, inheritedCloseoutRetryVerified });
+  // S1-11: the real adapter_fallback enqueue always writes a NULL wake workflow run id, so the
+  // fallback is exempted as context-only only in that shape and only with verified ancestry. A
+  // wake carrying any workflow run id stays workflow execution (queued-run-claim-stall contract).
+  const adapterFallbackCloseoutVerified = input.contextSource === "mission_supervision_closeout"
+    && wake !== null && wake.reason === "adapter_fallback" && wake.requestKind === "adapter_fallback"
+    && wake.workflowRunId == null && typeof input.contextRunId === "string"
+    ? await verifyInheritedCloseoutRetryWorkflowRunId(db, { ...identity, workflowRunId: input.contextRunId })
+    : false;
+  return hasWorkflowExecutionHint({ ...input, inheritedCloseoutRetryVerified, adapterFallbackCloseoutVerified });
 }
 
 export function hasWorkflowExecutionHint(input: WorkflowExecutionHintInput): boolean {
@@ -75,8 +110,12 @@ export function hasWorkflowExecutionHint(input: WorkflowExecutionHintInput): boo
   const inheritedCloseoutRetry = input.inheritedCloseoutRetryVerified === true
     && input.contextSource === "mission_supervision_closeout"
     && isCloseoutRetryWakeReason(wake?.reason);
+  const adapterFallbackCloseout = input.adapterFallbackCloseoutVerified === true
+    && input.contextSource === "mission_supervision_closeout"
+    && wake !== null && wake.reason === "adapter_fallback" && wake.requestKind === "adapter_fallback"
+    && wake.workflowRunId == null;
   const contextOnlyWake = wake !== null && wake.reason === wake.requestKind
-    && (wake.reason === "mission_terminal_run_closeout" || wake.reason === "provider_403_retry" || inheritedCloseoutRetry);
+    && (wake.reason === "mission_terminal_run_closeout" || wake.reason === "provider_403_retry" || inheritedCloseoutRetry || adapterFallbackCloseout);
   const contextOnly = contextOnlyWake
     && !input.workflowStepRunId && input.workflowExecutionGeneration == null
     && !input.contextStepRunId && input.contextGeneration == null
@@ -89,4 +128,44 @@ export function hasWorkflowExecutionHint(input: WorkflowExecutionHintInput): boo
     || wakeRunId || wake?.workflowStepRunId
     || wake?.workflowExecutionGeneration !== null && wake?.workflowExecutionGeneration !== undefined
     || input.wakeRef);
+}
+
+/**
+ * S1-11 settlement exception for positivelyClassifiesNonworkflowV1: a mission closeout run's own
+ * wake carries the context workflow run id (heartbeat.wakeup mirrors it), which used to block
+ * cleanup settlement for every closeout run and its verified retries. The exception holds only
+ * when the context source is the mission supervision closeout, the wake's workflow run id equals
+ * the context's, no step id or generation exists anywhere, and the same claim classification
+ * verifies the run as non-workflow execution.
+ */
+export async function isExemptCloseoutSettlementWake(db: Db, run: {
+  companyId: string;
+  agentId: string;
+  issueId: string | null;
+  retryOfRunId: string | null;
+  workflowStepRunId: string | null;
+  workflowExecutionGeneration: number | null;
+  contextSnapshot: unknown;
+}, wake: WakeWorkflowHint | null): Promise<boolean> {
+  if (!wake) return false;
+  const context = parseObject(run.contextSnapshot);
+  const contextRunId = typeof context.workflowRunId === "string" ? context.workflowRunId : null;
+  if (context.source !== "mission_supervision_closeout" || !contextRunId) return false;
+  if (wake.workflowRunId !== contextRunId) return false;
+  const contextStepRunId = typeof context.workflowStepRunId === "string" ? context.workflowStepRunId : null;
+  const contextGeneration = typeof context.workflowExecutionGeneration === "number" ? context.workflowExecutionGeneration : null;
+  if (contextStepRunId !== null || contextGeneration !== null
+    || run.workflowStepRunId !== null || run.workflowExecutionGeneration !== null
+    || wake.workflowStepRunId != null || wake.workflowExecutionGeneration != null) return false;
+  return !(await classifyWorkflowExecutionHint(db, {
+    companyId: run.companyId, agentId: run.agentId, issueId: run.issueId, retryOfRunId: run.retryOfRunId,
+  }, {
+    workflowStepRunId: run.workflowStepRunId,
+    workflowExecutionGeneration: run.workflowExecutionGeneration,
+    contextStepRunId,
+    contextRunId,
+    contextGeneration,
+    contextSource: context.source,
+    wake,
+  }));
 }

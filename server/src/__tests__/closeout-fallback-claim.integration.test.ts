@@ -1,0 +1,207 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  agents, agentWakeupRequests, companies, createDb, heartbeatRuns, instanceSettings,
+  issues, missions, workflowDefinitions, workflowRuns, type Db,
+} from "@paperwork/db";
+import type { AdapterExecutionContext } from "../adapters/types.js";
+import { heartbeatService } from "../services/heartbeat.js";
+import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
+import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+
+// S1-11 real-path regression: a mission closeout run whose primary adapter fails must have its
+// adapter_fallback successor queued by the real enqueue (wake workflow_run_id NULL) and claimed,
+// and closeout runs (plus their process_lost_retry children) must settle at cleanup.
+const adapter = vi.hoisted(() => vi.fn());
+vi.mock("../adapters/index.js", () => ({
+  getServerAdapter: () => ({ supportsLocalAgentJwt: false, execute: adapter }),
+  runningProcesses: new Map(),
+}));
+
+const completed = {
+  exitCode: 0, signal: null, timedOut: false, usage: null,
+  provider: "test", model: "test", resultJson: null, runtimeServices: [],
+};
+
+let db: Db;
+let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
+let root: string;
+
+beforeAll(async () => {
+  temp = await startEmbeddedPostgresTestDatabase("closeout-fallback-");
+  db = createDb(temp.connectionString);
+  root = await mkdtemp(path.join(os.tmpdir(), "closeout-fallback-"));
+  vi.stubEnv("PAPERCLIP_HOME", root);
+  vi.stubEnv("PAPERCLIP_STORAGE_PROVIDER", "local_disk");
+  vi.stubEnv("PAPERCLIP_STORAGE_LOCAL_DIR", path.join(root, "storage"));
+  vi.stubEnv("PAPERCLIP_SECRETS_MASTER_KEY", "11".repeat(32));
+  await db.insert(instanceSettings).values({ singletonKey: "default" });
+  await db.update(instanceSettings).set({ experimental: { enableHeartbeatFinalizationV1: true } });
+}, 60_000);
+
+beforeEach(() => { adapter.mockReset().mockResolvedValue(completed); });
+
+afterAll(async () => {
+  await waitForHeartbeatExecutionsToDrain(db, 20_000).catch(() => undefined);
+  await db?.$client.end();
+  await temp?.cleanup();
+  if (root) await rm(root, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+}, 60_000);
+
+function invocationRunIds() {
+  return adapter.mock.calls.map(([ctx]) => (ctx as AdapterExecutionContext).runId);
+}
+
+async function seedWorld() {
+  const companyId = randomUUID();
+  const agentId = randomUUID();
+  const missionId = randomUUID();
+  const workflowRunId = randomUUID();
+  await db.insert(companies).values({ id: companyId, name: "S1-11 closeout fallback", issuePrefix: randomUUID(), status: "active" });
+  await db.insert(agents).values({
+    id: agentId, companyId, name: "S1-11 closeout owner", status: "idle", adapterType: "codex_local",
+    adapterConfig: { cwd: root, promptTemplate: "S1-11 closeout fallback", fallback: { order: [{ command: "/bin/echo" }] } },
+    runtimeConfig: { heartbeat: { maxConcurrentRuns: 5, sessionCompaction: { maxRawInputTokens: 0 } } },
+    permissions: {},
+  });
+  await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "S1-11 mission", status: "active" });
+  const workflowDefinitionId = randomUUID();
+  await db.insert(workflowDefinitions).values({ id: workflowDefinitionId, companyId, name: "S1-11 workflow", status: "active", stepsJson: [] });
+  await db.insert(workflowRuns).values({
+    id: workflowRunId, workflowId: workflowDefinitionId, companyId, missionId,
+    status: "failed", triggeredBy: "test", startedAt: new Date(Date.now() - 7_300_000), completedAt: new Date(Date.now() - 6_900_000),
+  });
+  const [issue] = await db.insert(issues).values({
+    companyId, missionId, title: "closeout oversight", status: "in_progress", assigneeAgentId: agentId,
+    originKind: "mission_main_executor_oversight",
+  }).returning();
+  return { companyId, agentId, missionId, workflowRunId, issueId: issue!.id };
+}
+
+/** Real mission-supervision closeout wake + run, exactly as app.ts requests it. */
+async function startCloseoutRun(world: Awaited<ReturnType<typeof seedWorld>>) {
+  const closeoutRun = await heartbeatService(db).wakeup(world.agentId, {
+    source: "assignment",
+    triggerDetail: "system",
+    reason: "mission_terminal_run_closeout",
+    payload: {
+      issueId: world.issueId,
+      missionId: world.missionId,
+      mutation: "mission_terminal_run_closeout",
+      workflowRunId: world.workflowRunId,
+      runStatus: "failed",
+      planUnitKey: "unit-1",
+    },
+    requestedByActorType: "system",
+    requestedByActorId: "mission-owner-supervision-monitor",
+    contextSnapshot: {
+      missionId: world.missionId,
+      source: "mission_supervision_closeout",
+      workflowRunId: world.workflowRunId,
+      runStatus: "failed",
+      planUnitKey: "unit-1",
+    },
+  });
+  if (!closeoutRun?.id || !closeoutRun.wakeupRequestId) throw new Error("closeout wake did not bind a durable run");
+  return closeoutRun;
+}
+
+async function runRow(id: string) {
+  return (await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id)))[0] ?? null;
+}
+
+async function fallbackDescendants(parentRunId: string) {
+  return db.select().from(heartbeatRuns).where(and(
+    eq(heartbeatRuns.companyId, (await runRow(parentRunId))!.companyId),
+    eq(heartbeatRuns.retryOfRunId, parentRunId),
+  ));
+}
+
+it("claims an adapter_fallback run queued by the real enqueue after a closeout adapter failure", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  // The live defect shape: the primary adapter rejects (devin weekly quota), so the failure
+  // path queues the adapter_fallback successor through the real enqueue function.
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    if (ctx.runId === closeoutRun.id) throw new Error("primary adapter exited unexpectedly");
+    return completed;
+  });
+
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const fallbacks = await fallbackDescendants(closeoutRun.id);
+  if (fallbacks.length !== 1) throw new Error(`expected exactly one fallback successor, found ${fallbacks.length}`);
+  const fallback = fallbacks[0]!;
+  const [wake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, fallback.wakeupRequestId!));
+  expect(wake).toMatchObject({ reason: "adapter_fallback", requestKind: "adapter_fallback", workflowRunId: null });
+
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === fallback.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const settledFallback = await runRow(fallback.id);
+  expect(settledFallback?.status).toBe("succeeded");
+  expect(settledFallback?.startedAt).not.toBeNull();
+}, 30_000);
+
+it("settles a successful closeout run at cleanup instead of the recovery lane", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const settled = await runRow(closeoutRun.id);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+}, 30_000);
+
+it("settles a process_lost_retry closeout child at cleanup", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const wakeId = randomUUID();
+  const retryRunId = randomUUID();
+  await db.insert(agentWakeupRequests).values({
+    id: wakeId, companyId: world.companyId, agentId: world.agentId, source: "automation", triggerDetail: "system",
+    reason: "process_lost_retry", payload: { issueId: world.issueId, retryOfRunId: closeoutRun.id },
+    status: "queued", runId: retryRunId, requestKind: "process_lost_retry",
+    issueId: world.issueId, missionId: world.missionId, workflowRunId: world.workflowRunId,
+    requestedByActorType: "system",
+  });
+  await db.insert(heartbeatRuns).values({
+    id: retryRunId, companyId: world.companyId, agentId: world.agentId, issueId: world.issueId,
+    invocationSource: "automation", triggerDetail: "system", status: "queued", wakeupRequestId: wakeId,
+    retryOfRunId: closeoutRun.id, processLossRetryCount: 1,
+    contextSnapshot: {
+      issueId: world.issueId, missionId: world.missionId, retryOfRunId: closeoutRun.id,
+      workflowRunId: world.workflowRunId, wakeReason: "process_lost_retry",
+      wakeSource: "assignment", wakeTriggerDetail: "system", source: "mission_supervision_closeout",
+      dispatchGeneration: 10,
+    },
+  });
+  await db.update(issues).set({ executionRunId: retryRunId, checkoutRunId: closeoutRun.id })
+    .where(eq(issues.id, world.issueId));
+
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === retryRunId)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const settled = await runRow(retryRunId);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+}, 30_000);

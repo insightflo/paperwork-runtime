@@ -1,0 +1,389 @@
+import type { Db } from "@paperwork/db";
+import { describe, expect, it } from "vitest";
+import {
+  classifyWorkflowExecutionHint,
+  hasWorkflowExecutionHint,
+  isExemptCloseoutSettlementWake,
+} from "../services/workflow/control-flow/qa-workflow-hint.js";
+
+// S1-11 unit contracts: the adapter_fallback closeout exemption, the retryOfRunId chain rule,
+// and the settlement wake exception. The fake Db serves the chain query by inspecting the
+// drizzle condition's bound primitives (run id + company id), so forged ancestry fails closed.
+const companyId = "company-1";
+const agentId = "agent-1";
+const issueId = "issue-1";
+const workflowRunId = "workflow-run-1";
+
+type RunRow = {
+  id: string;
+  agentId: string;
+  issueId: string | null;
+  companyId?: string;
+  retryOfRunId?: string | null;
+  contextSnapshot: Record<string, unknown>;
+};
+
+function collectChunkPrimitives(chunk: unknown, out: string[] = []): string[] {
+  if (typeof chunk === "string") out.push(chunk);
+  else if (Array.isArray(chunk)) for (const item of chunk) collectChunkPrimitives(item, out);
+  else if (chunk && typeof chunk === "object") {
+    const record = chunk as { queryChunks?: unknown; value?: unknown };
+    if ("queryChunks" in record) collectChunkPrimitives(record.queryChunks, out);
+    else if ("value" in record) collectChunkPrimitives(record.value, out);
+  }
+  return out;
+}
+
+function chainDb(runs: RunRow[]): Db {
+  return {
+    select: () => ({
+      from: () => ({
+        where: (condition: unknown) => ({
+          limit: async () => {
+            const bound = collectChunkPrimitives(condition);
+            const row = runs.find(candidate => bound.includes(candidate.id)
+              && (!candidate.companyId || bound.includes(candidate.companyId)));
+            return row ? [row] : [];
+          },
+        }),
+      }),
+    }),
+  } as unknown as Db;
+}
+
+function closeoutRun(id: string, overrides: Partial<RunRow> = {}): RunRow {
+  return {
+    id,
+    agentId,
+    issueId,
+    companyId,
+    contextSnapshot: {
+      source: "mission_supervision_closeout",
+      wakeReason: "mission_terminal_run_closeout",
+      workflowRunId,
+    },
+    ...overrides,
+  };
+}
+
+function intermediateRun(id: string, wakeReason: string, retryOfRunId: string | null): RunRow {
+  return {
+    id,
+    agentId,
+    issueId,
+    companyId,
+    retryOfRunId,
+    contextSnapshot: {
+      source: "mission_supervision_closeout",
+      wakeReason,
+      workflowRunId,
+    },
+  };
+}
+
+const fallbackWake = {
+  reason: "adapter_fallback",
+  requestKind: "adapter_fallback",
+  workflowRunId: null,
+  workflowStepRunId: null,
+  workflowExecutionGeneration: null,
+};
+
+async function classifyCloseoutChild(runs: RunRow[], input: {
+  wake?: Record<string, unknown>;
+  retryOfRunId?: string;
+  contextSource?: unknown;
+  contextRunId?: unknown;
+  issueId?: string | null;
+} = {}): Promise<boolean> {
+  return classifyWorkflowExecutionHint(chainDb(runs), {
+    companyId, agentId, issueId: input.issueId ?? issueId, retryOfRunId: input.retryOfRunId ?? "child-run",
+  }, {
+    workflowStepRunId: null,
+    workflowExecutionGeneration: null,
+    contextStepRunId: null,
+    contextRunId: input.contextRunId ?? workflowRunId,
+    contextGeneration: null,
+    contextSource: input.contextSource ?? "mission_supervision_closeout",
+    wake: input.wake ?? fallbackWake,
+    wakeRef: null,
+  });
+}
+
+describe("adapter_fallback closeout claim classification", () => {
+  it("exempts a verified adapter_fallback wake whose workflowRunId is NULL", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run")])).resolves.toBe(false);
+  });
+
+  it("keeps an adapter_fallback wake with any workflowRunId classified as workflow execution", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run")], {
+      wake: { ...fallbackWake, workflowRunId },
+    })).resolves.toBe(true);
+  });
+
+  it("keeps an adapter_fallback wake fail-closed when requestKind differs from the reason", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run")], {
+      wake: { ...fallbackWake, requestKind: "issue_assigned" },
+    })).resolves.toBe(true);
+  });
+
+  it("keeps an adapter_fallback wake fail-closed without the closeout context source", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run")], {
+      contextSource: "issue_wakeup",
+    })).resolves.toBe(true);
+  });
+
+  it("keeps an adapter_fallback wake fail-closed when the chain is unverified at the pure hint level", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: workflowRunId,
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      wake: fallbackWake,
+      wakeRef: null,
+    })).toBe(true);
+  });
+
+  it("treats a verified adapter_fallback wake without a step identity as context-only", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: workflowRunId,
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      adapterFallbackCloseoutVerified: true,
+      wake: fallbackWake,
+      wakeRef: null,
+    })).toBe(false);
+  });
+
+  it("keeps a verified adapter_fallback wake with a workflowRunId fail-closed at the pure hint level", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: workflowRunId,
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      adapterFallbackCloseoutVerified: true,
+      wake: { ...fallbackWake, workflowRunId },
+      wakeRef: null,
+    })).toBe(true);
+  });
+});
+
+describe("forged closeout ancestry stays workflow execution", () => {
+  it("rejects a parent run of another issue", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run", { issueId: "issue-2" })])).resolves.toBe(true);
+  });
+
+  it("rejects a parent run of another agent", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run", { agentId: "agent-2" })])).resolves.toBe(true);
+  });
+
+  it("rejects a parent run of another company", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run", { companyId: "company-2" })])).resolves.toBe(true);
+  });
+
+  it("rejects a parent run with another context workflowRunId", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run", {
+      contextSnapshot: {
+        source: "mission_supervision_closeout",
+        wakeReason: "mission_terminal_run_closeout",
+        workflowRunId: "workflow-run-2",
+      },
+    })])).resolves.toBe(true);
+  });
+
+  it("rejects a parent that is not a mission closeout run", async () => {
+    await expect(classifyCloseoutChild([intermediateRun("child-run", "issue_assigned", null)])).resolves.toBe(true);
+  });
+
+  it("rejects a parent without the mission supervision closeout source", async () => {
+    await expect(classifyCloseoutChild([closeoutRun("child-run", {
+      contextSnapshot: { source: "issue_wakeup", wakeReason: "mission_terminal_run_closeout", workflowRunId },
+    })])).resolves.toBe(true);
+  });
+});
+
+describe("closeout retryOfRunId chain rule", () => {
+  it("verifies an adapter_fallback two hops below the closeout run", async () => {
+    const runs = [
+      intermediateRun("child-run", "adapter_fallback", "fallback-1"),
+      intermediateRun("fallback-1", "adapter_fallback", "closeout-1"),
+      closeoutRun("closeout-1"),
+    ];
+    await expect(classifyCloseoutChild(runs)).resolves.toBe(false);
+  });
+
+  it("verifies a process_lost_retry of an adapter_fallback through the chain", async () => {
+    const runs = [
+      intermediateRun("child-run", "process_lost_retry", "fallback-1"),
+      intermediateRun("fallback-1", "adapter_fallback", "closeout-1"),
+      closeoutRun("closeout-1"),
+    ];
+    await expect(classifyCloseoutChild(runs, {
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId,
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+    })).resolves.toBe(false);
+  });
+
+  it("verifies a provider_403_retry intermediate hop", async () => {
+    const runs = [
+      intermediateRun("child-run", "adapter_fallback", "ladder-1"),
+      intermediateRun("ladder-1", "provider_403_retry", "closeout-1"),
+      closeoutRun("closeout-1"),
+    ];
+    await expect(classifyCloseoutChild(runs)).resolves.toBe(false);
+  });
+
+  it("rejects a retry chain whose intermediate wake reason is not allowed", async () => {
+    const runs = [
+      intermediateRun("child-run", "adapter_fallback", "foreign-1"),
+      intermediateRun("foreign-1", "issue_assigned", "closeout-1"),
+      closeoutRun("closeout-1"),
+    ];
+    await expect(classifyCloseoutChild(runs)).resolves.toBe(true);
+  });
+
+  it("rejects a chain that never reaches a closeout (missing parent)", async () => {
+    await expect(classifyCloseoutChild([])).resolves.toBe(true);
+  });
+
+  it("rejects a cycle", async () => {
+    const runs = [
+      intermediateRun("a", "adapter_fallback", "b"),
+      intermediateRun("b", "adapter_fallback", "a"),
+    ];
+    await expect(classifyCloseoutChild(runs, { retryOfRunId: "a" })).resolves.toBe(true);
+  });
+
+  it("verifies a chain of seven intermediates before the closeout", async () => {
+    const runs: RunRow[] = [intermediateRun("child-run", "adapter_fallback", "i1")];
+    for (let index = 1; index <= 5; index += 1) {
+      runs.push(intermediateRun(`i${index}`, "adapter_fallback", `i${index + 1}`));
+    }
+    runs.push(intermediateRun("i6", "adapter_fallback", "closeout-1"));
+    runs.push(closeoutRun("closeout-1"));
+    await expect(classifyCloseoutChild(runs)).resolves.toBe(false);
+  });
+
+  it("rejects a chain that reaches the closeout only after the eight-hop bound", async () => {
+    const runs: RunRow[] = [intermediateRun("child-run", "adapter_fallback", "i1")];
+    for (let index = 1; index <= 6; index += 1) {
+      runs.push(intermediateRun(`i${index}`, "adapter_fallback", `i${index + 1}`));
+    }
+    runs.push(intermediateRun("i7", "adapter_fallback", "closeout-1"));
+    runs.push(closeoutRun("closeout-1"));
+    await expect(classifyCloseoutChild(runs)).resolves.toBe(true);
+  });
+});
+
+describe("closeout settlement wake exception", () => {
+  const closeoutWake = {
+    reason: "mission_terminal_run_closeout",
+    requestKind: "mission_terminal_run_closeout",
+    workflowRunId,
+    workflowStepRunId: null,
+    workflowExecutionGeneration: null,
+  };
+  const retryWake = {
+    reason: "process_lost_retry",
+    requestKind: "process_lost_retry",
+    workflowRunId,
+    workflowStepRunId: null,
+    workflowExecutionGeneration: null,
+  };
+
+  function settlementRun(overrides: Record<string, unknown> = {}) {
+    return {
+      companyId,
+      agentId,
+      issueId,
+      retryOfRunId: null,
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextSnapshot: {
+        source: "mission_supervision_closeout",
+        wakeReason: "mission_terminal_run_closeout",
+        workflowRunId,
+      },
+      ...overrides,
+    };
+  }
+
+  it("exempts a closeout run whose wake carries the context workflow run id", async () => {
+    await expect(isExemptCloseoutSettlementWake(chainDb([]), settlementRun(), closeoutWake)).resolves.toBe(true);
+  });
+
+  it("exempts a verified process_lost_retry closeout child", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([closeoutRun("parent-run")]),
+      settlementRun({ retryOfRunId: "parent-run", contextSnapshot: {
+        source: "mission_supervision_closeout", wakeReason: "process_lost_retry", workflowRunId,
+      } }),
+      retryWake,
+    )).resolves.toBe(true);
+  });
+
+  it("does not exempt a wake whose workflowRunId differs from the context", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]), settlementRun(), { ...closeoutWake, workflowRunId: "workflow-run-2" },
+    )).resolves.toBe(false);
+  });
+
+  it("does not exempt a run without the closeout context source", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]),
+      settlementRun({ contextSnapshot: { source: "issue_wakeup", wakeReason: "mission_terminal_run_closeout", workflowRunId } }),
+      closeoutWake,
+    )).resolves.toBe(false);
+  });
+
+  it("does not exempt a run or wake that carries a step id or generation", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]), settlementRun({ workflowStepRunId: "step-1" }), closeoutWake,
+    )).resolves.toBe(false);
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]), settlementRun({ workflowExecutionGeneration: 2 }), closeoutWake,
+    )).resolves.toBe(false);
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]), settlementRun({ contextSnapshot: {
+        source: "mission_supervision_closeout", wakeReason: "mission_terminal_run_closeout",
+        workflowRunId, workflowStepRunId: "step-1",
+      } }), closeoutWake,
+    )).resolves.toBe(false);
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]), settlementRun(), { ...closeoutWake, workflowStepRunId: "step-1" },
+    )).resolves.toBe(false);
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]), settlementRun(), { ...closeoutWake, workflowExecutionGeneration: 1 },
+    )).resolves.toBe(false);
+  });
+
+  it("does not exempt a genuine workflow step wake", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([]),
+      settlementRun(),
+      { reason: "workflow_step_runnable", requestKind: "workflow_step_runnable", workflowRunId, workflowStepRunId: null, workflowExecutionGeneration: null },
+    )).resolves.toBe(false);
+  });
+
+  it("does not exempt an unverified process_lost_retry of a non-closeout parent", async () => {
+    await expect(isExemptCloseoutSettlementWake(
+      chainDb([intermediateRun("parent-run", "issue_assigned", null)]),
+      settlementRun({ retryOfRunId: "parent-run", contextSnapshot: {
+        source: "mission_supervision_closeout", wakeReason: "process_lost_retry", workflowRunId,
+      } }),
+      retryWake,
+    )).resolves.toBe(false);
+  });
+});

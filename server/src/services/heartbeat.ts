@@ -338,6 +338,7 @@ import { isC5PreInvocationRollback, QaRemediationAdmissionHold, readC5NotInvoked
   type QaRemediationSharedAdmissionRuntime }
   from "./workflow/control-flow/qa-remediation-admission-root.js";
 import type { QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";
+import { isExemptCloseoutSettlementWake } from "./workflow/control-flow/qa-workflow-hint.js";
 import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { createHeartbeatQueuedStaleRecovery } from "./heartbeat-queued-stale-recovery.js";
 import {
@@ -591,7 +592,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       )).limit(1);
       if (!wake || wake.id !== supplied.wakeupRequestId || wake.companyId !== supplied.companyId
         || wake.agentId !== supplied.agentId || wake.issueId !== supplied.issueId || wake.runId !== supplied.id
-        || wake.status === "coalesced" || wake.workflowRunId !== null || wake.workflowStepRunId !== null
+        || wake.status === "coalesced" || (wake.workflowRunId !== null
+          && !(await isExemptCloseoutSettlementWake(db, current, wake).catch(() => false)))
+        || wake.workflowStepRunId !== null
         || wake.workflowExecutionGeneration !== null) return false;
     }
     return producedExecutionScopeKind(supplied, wake) === scope;
