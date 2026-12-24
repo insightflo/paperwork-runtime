@@ -48,26 +48,26 @@ const markTerminal = (wakeId: string, runId: string) => db.transaction(async tx 
 it("waits out a claimed wake whose run only appears after a rows-only settle window would have closed (run 43279531666 shape)", async () => {
   const wakeId = await seedQueuedWake();
   const runId = randomUUID();
-  // 정황 재현: 200ms 에 wake claim(아직 run 행 없음) → 650ms 에 queued run 등장(claim→run 생성 지연,
-  //   CI 부하에서 500ms settle 창보다 길어지는 간격) → 1400ms 에 종결. 행 표면만 보면 ~450ms 에
-  //   조기 반환되지만, wake 서면이 200ms 에 전환됐으므로 창은 run 종결까지 다시 돌아간다.
+  // 정황 재현: 900ms 에 wake claim(아직 run 행 없음) → 2250ms 에 queued run 등장(claim→run 생성 지연,
+  //   CI 부하에서도 1800ms settle 창보다 길어지는 간격) → 2950ms 에 종결. 행 표면만 보면 ~1850ms 에
+  //   조기 반환되지만, wake 서명이 900ms 에 전환됐으므로 창은 run 종결까지 다시 돌아간다.
   const conversion = new Promise<void>(resolve => {
     setTimeout(async () => {
       await db.update(agentWakeupRequests).set({ status: "claimed", runId, claimedAt: new Date(), updatedAt: new Date() })
         .where(eq(agentWakeupRequests.id, wakeId));
-    }, 200);
+    }, 900);
     setTimeout(async () => {
       await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId, wakeupRequestId: wakeId,
         invocationSource: "assignment", triggerDetail: "w3-contract", status: "queued", contextSnapshot: {} });
-    }, 650);
-    setTimeout(async () => { await markTerminal(wakeId, runId); resolve(); }, 1400);
+    }, 2250);
+    setTimeout(async () => { await markTerminal(wakeId, runId); resolve(); }, 2950);
   });
   const startedAt = Date.now();
-  await drainHeartbeatRuns(db, 8000, 400);
+  await drainHeartbeatRuns(db, 8000, 1800);
   const durationMs = Date.now() - startedAt;
   await conversion;
-  // 조기 종결 금지: run 등장(650ms) 전에는 종결되면 안 된다 — 행 표면만 보던 구현은 ~450ms 에 반환해 실패한다.
-  expect(durationMs).toBeGreaterThan(1100);
+  // 조기 종결 금지: run 종결(2950ms) 전에는 종결되면 안 된다 — 행 표면만 보던 구현은 ~1850ms 에 반환해 실패한다.
+  expect(durationMs).toBeGreaterThan(2950);
 }, 10000);
 
 it("does not hang on a dormant wake that never transitions", async () => {
