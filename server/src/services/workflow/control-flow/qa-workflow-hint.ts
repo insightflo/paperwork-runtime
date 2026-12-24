@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { heartbeatRuns, issues, type Db } from "@paperwork/db";
 import { isUuidLike } from "@paperwork/shared";
+import { lifecycleInFlightClause } from "../../heartbeat-finalization/lifecycle-active.js";
 import { parseObject } from "../../../adapters/utils.js";
 
 type WakeWorkflowHint = {
@@ -107,17 +108,42 @@ export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
 }
 
 /**
- * S1-11 rework 1: a finished (succeeded) mission-supervision closeout run settles at cleanup, but
- * it must not release an issue another run owns. The legacy release path selects the issue by
- * issues.id = run.issueId and clears executionRunId/checkoutRunId without an owner check, so a
- * live owner that took the issue while the closeout adapter ran would be erased (issue to todo).
- * The decision is made on a row locked FOR UPDATE inside the release transaction, never on the
- * earlier unlocked snapshot: an owner change between read and write cannot be lost — either the
- * competing owner commits before the lock (the decision sees it and holds) or it waits for this
- * transaction and wins after the release writes. Holds only for a succeeded run whose context
- * source is the mission supervision closeout, that does not own the issue (neither owner column
- * is this run) while another run does. Failed runs (guarded elsewhere) and every other run kind
- * are out of scope.
+ * S1-11 rework 1 + S1-12: a finished (succeeded) run settles at cleanup, but it must not release
+ * an issue another run owns. The legacy release path selects the issue by issues.id = run.issueId
+ * and clears executionRunId/checkoutRunId without an owner check, so an owner that took the issue
+ * while this run's adapter ran (pause-child transfer, review checkout, adopted checkout) would be
+ * erased and the issue auto-completed out from under it. The decision is made on a row locked
+ * FOR UPDATE inside the release transaction, never on the earlier unlocked snapshot: an owner
+ * change between read and write cannot be lost — either the competing owner commits before the
+ * lock (the decision sees it and holds) or it waits for this transaction and wins after the
+ * release writes. The name stays `shouldHoldCloseoutIssueForOtherOwner` (kept by the plan's gate
+ * notes) even though S1-12 widened it past the closeout source. Failed, cancelled and timed-out
+ * runs stay with the CMP-328 guard in heartbeat.ts.
+ *
+ * Which succeeded runs hold (the run itself always settles normally; a held release returns before
+ * any gate, comment, activity, auto-completion or wake promotion and touches nothing):
+ * - context source `mission_supervision_closeout` (S1-11, unchanged): holds for ANY other owner,
+ *   live or not;
+ * - every other succeeded run (S1-12): holds only while the other owner is LIVE by the repository's
+ *   shared in-flight rule (`lifecycleInFlightClause`: queued or running, plus — under the
+ * finalization V1 flag — a terminal-but-unsettled v1 run). The owner's row is read with a plain
+ * SELECT, no lock: the release transaction already takes heartbeat_runs KEY SHARE before issues
+ * FOR UPDATE, and a lock on the owner's run row here could reverse that order.
+ *
+ * Liveness windows that stay open, by design of this scope:
+ * - If the owner ends between the plain liveness read and this transaction's commit, the hold
+ *   decision already made stands: the owner's own release then waits for this transaction's
+ *   issues FOR UPDATE row (this transaction commits without touching the issue) and performs the
+ *   release and deferred-wake promotion afterwards — nothing is lost.
+ * - With the V1 flag off, or for a non-v1 owner, an owner that is already terminal while its own
+ *   release is still pending reads as not LIVE — this release then clears the columns exactly as
+ *   today, and that owner's later terminalSource v1 release re-throws
+ *   `terminal_release_exact_issue_owner_unproven` on every retry (pre-existing residual window;
+ *   the v1 in-flight rule closes it only for v1 owners while the flag is on).
+ * - A missing owner row behaves as today (not LIVE, no hold): otherwise a leftover lock would stop
+ *   the auto-completion of the issue. (Both owner columns carry FK references with onDelete: set
+ *   null, so in practice a deleted owner row leaves the columns null and the guard is bypassed by
+ *   the owner check instead.)
  */
 export async function shouldHoldCloseoutIssueForOtherOwner(tx: Pick<Db, "select">, run: {
   id: string;
@@ -126,7 +152,7 @@ export async function shouldHoldCloseoutIssueForOtherOwner(tx: Pick<Db, "select"
 }, issue: { id: string; companyId: string }, options: { readonly skipLocked?: boolean } = {}):
   Promise<boolean> {
   if (run.status !== "succeeded") return false;
-  if (parseObject(run.contextSnapshot).source !== "mission_supervision_closeout") return false;
+  const isCloseoutSource = parseObject(run.contextSnapshot).source === "mission_supervision_closeout";
   const lockConfig = options.skipLocked === true ? { skipLocked: true as const } : undefined;
   const [owner] = await tx
     .select({ executionRunId: issues.executionRunId, checkoutRunId: issues.checkoutRunId })
@@ -138,9 +164,25 @@ export async function shouldHoldCloseoutIssueForOtherOwner(tx: Pick<Db, "select"
   // and let the next recovery tick retry. Normal lane: a missing row makes later writes no-ops.
   if (!owner) return options.skipLocked === true;
   const isOwner = owner.executionRunId === run.id || owner.checkoutRunId === run.id;
-  const ownedByOtherRun = (owner.executionRunId != null && owner.executionRunId !== run.id)
-    || (owner.checkoutRunId != null && owner.checkoutRunId !== run.id);
-  return !isOwner && ownedByOtherRun;
+  if (isOwner) return false;
+  const otherOwnerRunIds = [...new Set([owner.executionRunId, owner.checkoutRunId]
+    .filter((ownerRunId): ownerRunId is string => ownerRunId != null))];
+  if (otherOwnerRunIds.length === 0) return false;
+  // S1-11 (unchanged): the mission supervision closeout source holds for any other owner.
+  if (isCloseoutSource) return true;
+  // S1-12: every other succeeded run holds only while the other owner is LIVE by the shared
+  // in-flight rule. Plain read, no heartbeat_runs lock (see the doc comment above).
+  const inFlight = await lifecycleInFlightClause(tx);
+  const [liveOwner] = await tx
+    .select({ id: heartbeatRuns.id })
+    .from(heartbeatRuns)
+    .where(and(
+      eq(heartbeatRuns.companyId, issue.companyId),
+      inArray(heartbeatRuns.id, otherOwnerRunIds),
+      inFlight,
+    ))
+    .limit(1);
+  return liveOwner != null;
 }
 
 export async function classifyWorkflowExecutionHint(db: Db, identity: {

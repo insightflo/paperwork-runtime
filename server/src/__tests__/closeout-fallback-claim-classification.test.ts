@@ -54,15 +54,29 @@ function chainDb(runs: RunRow[]): Db {
 
 // S1-11 rework 1: fake release transaction that serves the locked issue-owner read
 // (select → from → where → for → limit). Empty means the row could not be locked/read.
-function issueOwnerDb(issue: { executionRunId: string | null; checkoutRunId: string | null } | null): Db {
+// S1-12: the widened helper additionally reads the finalization flag (select → from → where,
+// thenable, resolved as no settings row → flag off) and the other owner's liveness
+// (select {id} → from → where → limit; the in-flight SQL clause is modeled by which owner
+// rows the fake returns — no rows means the owner is not LIVE / its row is missing).
+function issueOwnerDb(
+  issue: { executionRunId: string | null; checkoutRunId: string | null } | null,
+  ownerRuns: Array<{ id: string }> = [],
+): Db {
   return {
-    select: () => ({
+    select: (fields: Record<string, unknown>) => ({
       from: () => ({
-        where: () => ({
-          for: () => ({
-            limit: async () => (issue ? [issue] : []),
-          }),
-        }),
+        where: (condition: unknown) => {
+          if ("experimental" in fields) {
+            return Promise.resolve([] as unknown[]);
+          }
+          const bound = collectChunkPrimitives(condition);
+          if ("id" in fields) {
+            return { limit: async () => ownerRuns.filter((row) => bound.includes(row.id)) };
+          }
+          return {
+            for: () => ({ limit: async () => (issue ? [issue] : []) }),
+          };
+        },
       }),
     }),
   } as unknown as Db;
@@ -190,7 +204,10 @@ describe("succeeded closeout release holds an issue another run owns", () => {
     )).resolves.toBe(false);
   });
 
-  it("does not hold for a succeeded run without the closeout context source", async () => {
+  it("does not hold for a succeeded non-closeout run when the other owner row is missing or not live", async () => {
+    // S1-12: without the closeout source the hold needs a LIVE other owner. The fake serves no
+    // heartbeat_runs rows, so the other owner is missing/not live and the release proceeds as
+    // today (a leftover lock must not stop the auto-completion of the issue).
     await expect(shouldHoldCloseoutIssueForOtherOwner(
       issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }),
       { ...releaseRun, contextSnapshot: { source: "issue_wakeup", workflowRunId } },
@@ -198,6 +215,19 @@ describe("succeeded closeout release holds an issue another run owns", () => {
     )).resolves.toBe(false);
     await expect(shouldHoldCloseoutIssueForOtherOwner(
       issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }),
+      { ...releaseRun, contextSnapshot: null },
+      releaseIssue,
+    )).resolves.toBe(false);
+  });
+
+  it("holds for a succeeded non-closeout run when the in-flight rule returns the other owner", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }, [{ id: "other-run" }]),
+      { ...releaseRun, contextSnapshot: { source: "issue_wakeup", workflowRunId } },
+      releaseIssue,
+    )).resolves.toBe(true);
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }, [{ id: "unrelated-run" }]),
       { ...releaseRun, contextSnapshot: null },
       releaseIssue,
     )).resolves.toBe(false);
