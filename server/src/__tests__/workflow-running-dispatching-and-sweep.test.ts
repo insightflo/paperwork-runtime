@@ -155,8 +155,8 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
     expect(events[0]!.toStatus).toBe("pending");
   });
 
-  it("Bug C1: keeps the cleared outcome for a running step whose issue is done, cancelled, blocked, in_review or missing", async () => {
-    for (const issueStatus of ["done", "cancelled", "blocked", "in_review", "none"] as const) {
+  it("Bug C1: settles a lost running step whose issue is done, cancelled, blocked or in_review through the run sync; only a missing issue keeps the cleared outcome", async () => {
+    for (const issueStatus of ["done", "cancelled", "blocked", "in_review"] as const) {
       const old = new Date(Date.now() - ORPHAN_DISPATCHING_GRACE_MS - 5_000);
       const world = await seedRunningDispatchingStepWithIssue(old, issueStatus);
 
@@ -164,24 +164,63 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
 
       const after = await readStep(world.stepRunId);
       const meta = after.metadata as Record<string, unknown>;
-      expect(after.status).toBe("running");
+      // Rule 1: the issue can no longer be woken, so the orphan pass settles the run
+      // through syncWorkflowRunState before the retry record is ever cleared. The step
+      // ends in the sync's own terminal state instead of staying running without a retry.
+      expect(after.status).toBe(issueStatus === "done" ? "completed" : "failed");
       expect(after.startedAt).not.toBeNull();
+      expect(after.completedAt).not.toBeNull();
       expect(after.retryCount).toBe(1);
       expect(meta.keep).toBe(true);
-      expect(meta).not.toHaveProperty("workflowRetry");
-      expect(meta).not.toHaveProperty("workflowRetryDispatchingAt");
+      if (issueStatus === "done") {
+        expect(meta.workflowRetry).toBeUndefined();
+        expect(isStepRunAwaitingRetry(after.metadata)).toBe(false);
+      } else {
+        // This fixture has no step definition, so the retry pass cannot re-arm or exhaust
+        // the failed step; the dispatching record is left exactly as the sync wrote it.
+        expect(meta.workflowRetry).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+        expect(meta.workflowRetryDispatchingAt).toBe(old.toISOString());
+        expect(isStepRunAwaitingRetry(after.metadata)).toBe(true);
+      }
       expect(hasPendingWorkflowRetryAuthority(after)).toBe(false);
-      expect(isStepRunAwaitingRetry(after.metadata)).toBe(false);
       const events = await db.select().from(workflowTransitionEvents).where(and(
         eq(workflowTransitionEvents.workflowStepRunId, world.stepRunId),
         eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_cleared"),
       ));
-      expect(events).toHaveLength(1);
-      expect(events[0]!.idempotencyKey)
-        .toBe(`workflow-retry-dispatching-orphan-cleared:${world.stepRunId}:1:2`);
-      expect(events[0]!.fromStatus).toBe("running");
-      expect(events[0]!.toStatus).toBe("running");
+      expect(events).toHaveLength(0);
+      const reverted = await db.select().from(workflowTransitionEvents).where(and(
+        eq(workflowTransitionEvents.workflowStepRunId, world.stepRunId),
+        eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_reverted"),
+      ));
+      expect(reverted).toHaveLength(0);
     }
+
+    // Without an issue the step cannot be settled by the run sync, so every present
+    // assertion of the legacy cleared outcome is kept.
+    const old = new Date(Date.now() - ORPHAN_DISPATCHING_GRACE_MS - 5_000);
+    const world = await seedRunningDispatchingStepWithIssue(old, "none");
+
+    await reconcileDueWorkflowStepRetries(db, new Date());
+
+    const after = await readStep(world.stepRunId);
+    const meta = after.metadata as Record<string, unknown>;
+    expect(after.status).toBe("running");
+    expect(after.startedAt).not.toBeNull();
+    expect(after.retryCount).toBe(1);
+    expect(meta.keep).toBe(true);
+    expect(meta).not.toHaveProperty("workflowRetry");
+    expect(meta).not.toHaveProperty("workflowRetryDispatchingAt");
+    expect(hasPendingWorkflowRetryAuthority(after)).toBe(false);
+    expect(isStepRunAwaitingRetry(after.metadata)).toBe(false);
+    const events = await db.select().from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.workflowStepRunId, world.stepRunId),
+      eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_cleared"),
+    ));
+    expect(events).toHaveLength(1);
+    expect(events[0]!.idempotencyKey)
+      .toBe(`workflow-retry-dispatching-orphan-cleared:${world.stepRunId}:1:2`);
+    expect(events[0]!.fromStatus).toBe("running");
+    expect(events[0]!.toStatus).toBe("running");
   });
 
   it("Bug C1: preserves dispatching retry on a running step while a live heartbeat or unclosed wakeup exists", async () => {

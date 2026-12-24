@@ -53,8 +53,9 @@ export function classifyDueWorkflowRetryRelease(
 }
 
 type OrphanDispatchingRow = {
-  stepRunId: string; workflowRunId: string; companyId: string; issueId: string | null;
-  retryCount: number; executionGeneration: number; metadata: unknown; lastDispatchAcceptedAt: Date | null;
+  stepRunId: string; workflowRunId: string; companyId: string; status: string;
+  issueId: string | null; retryCount: number; executionGeneration: number; metadata: unknown;
+  lastDispatchAcceptedAt: Date | null;
 };
 
 async function orphanAgeInput(
@@ -118,11 +119,16 @@ function clearOrphanedDispatchingRetryMetadata(metadata: unknown): Record<string
 }
 
 /** [S1-17] Issue states in which a running step's lost dispatching retry is still
- *  recoverable: the issue can be re-woken (workflow-step-wake admits todo, and the
- *  promoted execution leaves in_progress), so the retry goes back to waiting instead
+ *  directly recoverable: the issue can be re-woken (workflow-step-wake admits todo, and
+ *  the promoted execution leaves in_progress), so the retry goes back to waiting instead
  *  of being cleared, exactly like a pending step's orphaned dispatching retry.
- *  Every other issue state (done, cancelled, blocked, in_review, no issue) keeps the
- *  legacy `cleared` outcome. */
+ *  [S1-18 rework] Every other issue state (done, blocked, cancelled, in_review) is first
+ *  settled through syncWorkflowRunState in settleOrphanedRunningStepThroughRunSync, so
+ *  the sync's own issue-state rules complete or fail the step (and run the counted
+ *  retry/exhaustion path) instead of leaving it running without a retry record. Only a
+ *  step that is still running with the same dispatching retry after that sync keeps the
+ *  legacy `cleared` outcome, as does a running step without an issue, which no issue
+ *  state can settle. */
 const RUNNING_STEP_RETRY_RECOVERY_ISSUE_STATUSES = ["todo", "in_progress"] as const;
 
 /** Durable dispatch token for the revert event key. Read from the LOCKED step row so two
@@ -143,6 +149,37 @@ async function readIssueStatusWithoutLock(db: Db, companyId: string, issueId: st
   const [issue] = await db.select({ status: issues.status }).from(issues)
     .where(and(eq(issues.id, issueId), eq(issues.companyId, companyId))).limit(1);
   return issue?.status ?? null;
+}
+
+/**
+ * [S1-18 rework] A running step whose lost dispatching retry can no longer be woken by its
+ * issue (done, blocked, cancelled, in_review) must not be left running after the retry
+ * record is cleared: due retries and runnable wakeups only look at pending steps, so
+ * nothing would ever settle it. Settle the workflow run through the normal sync FIRST,
+ * outside the row transaction — the sync's issue-state rules complete the step for a done
+ * issue, fail it for blocked/cancelled/in_review, and run the counted retry or the
+ * exhaustion path. revertOneOrphanedDispatchingRetry then re-reads the row under lock: a
+ * step that has moved on is left alone; only a step still running with the same
+ * dispatching retry is cleared as before. A pending step, a step without an issue, a
+ * live heartbeat/wake, and todo/in_progress issues never reach the sync.
+ *
+ * A thrown sync propagates to the caller's per-row catch, which reports the run `failed`
+ * and leaves the retry record untouched, so the next pass tries again.
+ */
+async function settleOrphanedRunningStepThroughRunSync(
+  db: Db,
+  row: OrphanDispatchingRow,
+  now: Date,
+): Promise<void> {
+  if (row.status !== "running" || !row.issueId) return;
+  if (await hasLiveRetryExecutionSignal(db, {
+    companyId: row.companyId, stepRunId: row.stepRunId, issueId: row.issueId, now,
+  })) return;
+  const issueStatus = await readIssueStatusWithoutLock(db, row.companyId, row.issueId);
+  if (issueStatus === null || (RUNNING_STEP_RETRY_RECOVERY_ISSUE_STATUSES as readonly string[]).includes(issueStatus)) {
+    return;
+  }
+  await syncWorkflowRunState(db, row.workflowRunId, "workflow_retry");
 }
 
 async function revertOneOrphanedDispatchingRetry(
@@ -215,7 +252,7 @@ async function revertOneOrphanedDispatchingRetry(
 async function revertOrphanedDispatchingRetries(db: Db, now: Date): Promise<ReconciliationResult[]> {
   const rows = await db.select({
     stepRunId: workflowStepRuns.id, workflowRunId: workflowStepRuns.workflowRunId, companyId: workflowRuns.companyId,
-    issueId: workflowStepRuns.issueId, retryCount: workflowStepRuns.retryCount,
+    status: workflowStepRuns.status, issueId: workflowStepRuns.issueId, retryCount: workflowStepRuns.retryCount,
     executionGeneration: workflowStepRuns.executionGeneration, metadata: workflowStepRuns.metadata,
     lastDispatchAcceptedAt: workflowStepRuns.lastDispatchAcceptedAt,
   }).from(workflowStepRuns)
@@ -229,6 +266,10 @@ async function revertOrphanedDispatchingRetries(db: Db, now: Date): Promise<Reco
   for (const row of rows) {
     if (!isOrphanedDispatchingRetry(await orphanAgeInput(db, row, row.companyId, row.stepRunId), now)) continue;
     try {
+      // [S1-18 rework] Settle a lost running step through the run sync before the retry
+      // record is ever touched; a thrown sync is reported by the catch below and the
+      // record survives for the next pass.
+      await settleOrphanedRunningStepThroughRunSync(db, row, now);
       const outcome = await revertOneOrphanedDispatchingRetry(db, row, now);
       if (outcome) {
         results.push({

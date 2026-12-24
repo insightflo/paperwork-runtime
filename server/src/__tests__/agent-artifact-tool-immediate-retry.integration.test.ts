@@ -35,6 +35,34 @@ vi.mock("../adapters/index.js", async (original) => {
 // The fake adapter never settles: the run stays running while the test drives the tool.
 executeSpy.mockImplementation(() => new Promise(() => {}));
 
+// Settlement-sync probe: records every syncWorkflowRunState call and can be armed to fail
+// the first settlement sync of one run. Used by the lost-run tests to prove (I) a throwing
+// settlement sync is reported as a failed pass and (J) a live execution signal means no
+// sync at all. Product code is never changed for the injection.
+const { syncStateProbe } = vi.hoisted(() => ({
+  syncStateProbe: { failOnceForRunId: null as string | null, calls: [] as string[] },
+}));
+vi.mock("../services/workflow/dag-engine.js", async (original) => {
+  const actual = await original<typeof import("../services/workflow/dag-engine.js")>();
+  const actualSyncWorkflowRunState = actual.syncWorkflowRunState;
+  return {
+    ...actual,
+    syncWorkflowRunState: (
+      db: Parameters<typeof actualSyncWorkflowRunState>[0],
+      runId: Parameters<typeof actualSyncWorkflowRunState>[1],
+      source?: Parameters<typeof actualSyncWorkflowRunState>[2],
+      options?: Parameters<typeof actualSyncWorkflowRunState>[3],
+    ) => {
+      syncStateProbe.calls.push(runId);
+      if (syncStateProbe.failOnceForRunId === runId) {
+        syncStateProbe.failOnceForRunId = null;
+        return Promise.reject(new Error("injected settlement sync failure"));
+      }
+      return actualSyncWorkflowRunState(db, runId, source, options);
+    },
+  };
+});
+
 vi.setConfig({ testTimeout: 60_000 });
 
 type Fixture = Awaited<ReturnType<typeof agentArtifactFixture>>;
@@ -128,6 +156,44 @@ async function loseRun(w: World, heartbeatRunId: string, wakeId: string) {
   await w.db.update(agentWakeupRequests).set({
     status: "failed", finishedAt: lostFinishedAt, error: "process lost", updatedAt: lostFinishedAt,
   }).where(eq(agentWakeupRequests.id, wakeId));
+}
+
+// A real immediate retry that stored a tool result: the run is still live and the step
+// is running. "issueStatus" is applied after the tool call only for the non-wakeable
+// states; "in_progress" keeps the issue recoverable on purpose (the S1-17 revert path).
+async function dispatchImmediateRetryWithToolResult(opts: { maxRetries?: number } = {}) {
+  const w = await seedImmediateRetry({ maxRetries: opts.maxRetries });
+  const { run: dispatchedRun, wake } = await dispatchDueRetry(w);
+  const run = await ensureRunning(w, dispatchedRun);
+  expect((await callTool(w, run.id)).status).toBe(200);
+  const before = await readStep(w.db, w.stepRunId);
+  expect(before.status).toBe("running");
+  expect((before.metadata as Record<string, unknown>).toolResult).toBeTruthy();
+  return { w, run, wake };
+}
+
+// The run is then lost while its issue already moved to a state the retry can no longer
+// wake, and no settlement sync happens.
+async function loseRunAfterStoredToolResult(opts: { issueStatus: "done" | "blocked" | "cancelled" | "in_review" | "in_progress"; maxRetries?: number }) {
+  const { w, run, wake } = await dispatchImmediateRetryWithToolResult({ maxRetries: opts.maxRetries });
+  if (opts.issueStatus !== "in_progress") {
+    await w.db.update(issues).set({
+      status: opts.issueStatus,
+      ...(opts.issueStatus === "done" ? { completedAt: new Date() } : {}),
+    }).where(eq(issues.id, w.issueId));
+  }
+  await loseRun(w, run.id, wake.id);
+  await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
+  return w;
+}
+
+async function wakesWithRetryNumber(w: World, retryNumber: number) {
+  return w.db.select().from(agentWakeupRequests)
+    .where(eq(agentWakeupRequests.idempotencyKey, retryKey(w.stepRunId, retryNumber)));
+}
+
+async function runsForWake(w: World, wakeId: string) {
+  return w.db.select().from(heartbeatRuns).where(eq(heartbeatRuns.wakeupRequestId, wakeId));
 }
 
 describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)", () => {
@@ -319,5 +385,140 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
     await reconcileWorkflow(w.db, { timeoutMinutes: 60 });
     expect(await w.db.select().from(agentWakeupRequests)
       .where(eq(agentWakeupRequests.idempotencyKey, retryKey(w.stepRunId, 1)))).toHaveLength(2);
+  });
+
+  it("H: a lost run whose issue is done settles the step to completed with no new wake", async () => {
+    const w = await loseRunAfterStoredToolResult({ issueStatus: "done" });
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("completed");
+    expect(after.completedAt).not.toBeNull();
+    expect(after.metadata.workflowRetry).toBeUndefined();
+    expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
+    expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+  });
+
+  it("H: a lost run whose issue is blocked counts one more attempt and dispatches it", async () => {
+    const w = await loseRunAfterStoredToolResult({ issueStatus: "blocked" });
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("pending");
+    expect(after.retryCount).toBe(2);
+    expect(retryOf(after)).toMatchObject({ state: "dispatching", retryNumber: 2, maxRetries: 2 });
+    const wakes = await wakesWithRetryNumber(w, 2);
+    expect(wakes).toHaveLength(1);
+    expect(await runsForWake(w, wakes[0]!.id)).toHaveLength(1);
+  });
+
+  it("H: a lost run whose issue is cancelled counts one more attempt and leaves the retry waiting", async () => {
+    const w = await loseRunAfterStoredToolResult({ issueStatus: "cancelled" });
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("pending");
+    expect(after.retryCount).toBe(2);
+    expect(retryOf(after)).toMatchObject({ state: "waiting", retryNumber: 2, maxRetries: 2 });
+    expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
+    expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+  });
+
+  it("H: a lost run whose issue is in_review counts one more attempt and leaves the retry waiting", async () => {
+    const w = await loseRunAfterStoredToolResult({ issueStatus: "in_review" });
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("pending");
+    expect(after.retryCount).toBe(2);
+    expect(retryOf(after)).toMatchObject({ state: "waiting", retryNumber: 2, maxRetries: 2 });
+    expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
+    expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+  });
+
+  it("H: a lost run whose issue is blocked with no retries left ends failed with the exhaustion record", async () => {
+    const w = await loseRunAfterStoredToolResult({ issueStatus: "blocked", maxRetries: 1 });
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("failed");
+    expect(after.retryCount).toBe(1);
+    expect(after.metadata.workflowRetry).toBeUndefined();
+    expect(after.metadata.workflowRetryExhaustion).toEqual({ attempts: 2, maxRetries: 1 });
+    expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+  });
+
+  it("I: a failing settlement sync keeps the dispatching retry, reports the run failed, and other runs of the pass are still handled", async () => {
+    // Both worlds are dispatched first and only then lost, so no interleaved reconcile
+    // pass settles one of them before the armed pass below.
+    const blocked = await dispatchImmediateRetryWithToolResult();
+    const recoverable = await dispatchImmediateRetryWithToolResult();
+    await blocked.w.db.update(issues).set({ status: "blocked" }).where(eq(issues.id, blocked.w.issueId));
+    await loseRun(blocked.w, blocked.run.id, blocked.wake.id);
+    await loseRun(recoverable.w, recoverable.run.id, recoverable.wake.id);
+    await sweepOrphanedLocks(blocked.w.db, { now: new Date(), graceMs: 120_000 });
+
+    syncStateProbe.calls.length = 0;
+    syncStateProbe.failOnceForRunId = blocked.w.runId;
+    const first = await reconcileDueWorkflowStepRetries(blocked.w.db);
+
+    const kept = await readStep(blocked.w.db, blocked.w.stepRunId);
+    expect(kept.status).toBe("running");
+    expect(retryOf(kept)).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+    expect((kept.metadata as Record<string, unknown>).workflowRetryDispatchingAt).toBeTruthy();
+    const failed = first.find((result) => result.runId === blocked.w.runId && result.action === "failed");
+    expect(failed, JSON.stringify(first)).toBeTruthy();
+    expect(failed!.reason).toContain("orphan retry revert error");
+
+    expect(first).toContainEqual({
+      runId: recoverable.w.runId, action: "recovered",
+      reason: "orphaned dispatching workflow retry reverted to waiting",
+    });
+    // The recoverable issue was released to todo by the sweep, so the reverted retry is
+    // re-dispatched within the same pass, exactly like test F.
+    const recoverableStep = await readStep(recoverable.w.db, recoverable.w.stepRunId);
+    expect(recoverableStep.status).toBe("pending");
+    expect(retryOf(recoverableStep)).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+
+    // The next pass settles the step instead of leaving it running without a retry record.
+    await reconcileDueWorkflowStepRetries(blocked.w.db);
+    const settled = await readStep(blocked.w.db, blocked.w.stepRunId);
+    expect(settled.status).toBe("pending");
+    expect(settled.retryCount).toBe(2);
+    expect(retryOf(settled)).toMatchObject({ state: "dispatching", retryNumber: 2, maxRetries: 2 });
+  });
+
+  it("J: a live heartbeat or open wake on the lost step means no sync and no change", async () => {
+    // The live signal is inserted before the second world's seeding reconcile so the
+    // interleaved pass cannot settle the first world's lost step either.
+    const withHeartbeat = await loseRunAfterStoredToolResult({ issueStatus: "blocked" });
+    await withHeartbeat.db.insert(heartbeatRuns).values({
+      companyId: withHeartbeat.f.companyId, agentId: withHeartbeat.f.agentId,
+      workflowStepRunId: withHeartbeat.stepRunId, issueId: withHeartbeat.issueId,
+      status: "running", startedAt: new Date(), invocationSource: "test",
+    });
+    const withWake = await loseRunAfterStoredToolResult({ issueStatus: "cancelled" });
+    await withWake.db.insert(agentWakeupRequests).values({
+      companyId: withWake.f.companyId, agentId: withWake.f.agentId, source: "test", status: "queued",
+      workflowRunId: withWake.runId, workflowStepRunId: withWake.stepRunId,
+      issueId: withWake.issueId, requestKind: "workflow_resume",
+    });
+
+    syncStateProbe.calls.length = 0;
+    await reconcileDueWorkflowStepRetries(withHeartbeat.db);
+
+    for (const lost of [withHeartbeat, withWake]) {
+      const step = await readStep(lost.db, lost.stepRunId);
+      const meta = step.metadata as Record<string, unknown>;
+      expect(step.status).toBe("running");
+      expect(retryOf(step)).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+      expect(meta.workflowRetryDispatchingAt).toBeTruthy();
+      expect(syncStateProbe.calls).not.toContain(lost.runId);
+    }
   });
 });
