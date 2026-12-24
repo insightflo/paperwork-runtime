@@ -69,11 +69,34 @@ describe("owner human admission versus scheduled workflow retry", () => {
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
+    let signalBlockerHolds!: () => void;
+    const blockerHolds = new Promise<void>((resolve) => { signalBlockerHolds = resolve; });
     const blockerDb = fixture.openConnection();
     const blocker = blockerDb.transaction(async (tx) => {
       await tx.select().from(missions).where(and(eq(missions.id, scope.missionId), eq(missions.companyId, scope.companyId))).for("update");
+      signalBlockerHolds();
       await blockerGate;
     });
+    // The scheduler connection must open only after the blocker owns the mission
+    // row: without this barrier the scheduler can win the row and finish before
+    // the admission starts, so only one waiter ever appears (CI shard 6, PR 1683).
+    // If the blocker transaction fails before holding the lock, fail with that
+    // error instead of hanging on the barrier.
+    await Promise.race([blockerHolds, blocker]);
+
+    // A wait timeout must not leave the blocker transaction open for cleanup to
+    // force-close (that produced the CI's two CONNECTION_CLOSED rejections that
+    // buried the real timeout error). Release the blocker, let the started
+    // transactions drain, then rethrow the original timeout.
+    const waitForLockWaitersOrRelease = async (count: number, pending: Array<Promise<unknown>>) => {
+      try {
+        await waitForLockWaiters(count);
+      } catch (error) {
+        releaseBlocker();
+        await Promise.allSettled(pending);
+        throw error;
+      }
+    };
 
     const schedulerDb = fixture.openConnection();
     const scheduled = scheduleWorkflowStepRetry(schedulerDb, {
@@ -83,7 +106,7 @@ describe("owner human admission versus scheduled workflow retry", () => {
       observedCompletedAt: stepRun!.completedAt, observedLastDispatchRequestId: null,
       observedMetadataSnapshot: metadata, errorSummary: "typed timeout", observedExecutionGeneration: 0,
     });
-    await waitForLockWaiters(1);
+    await waitForLockWaitersOrRelease(1, [blocker, scheduled]);
 
     const admissionDb = fixture.openConnection();
     const admission = admissionDb.transaction(async (tx) => {
@@ -96,7 +119,7 @@ describe("owner human admission versus scheduled workflow retry", () => {
         authority: { targetKind: "oversight", agentId: scope.agentId },
       });
     });
-    await waitForLockWaiters(2);
+    await waitForLockWaitersOrRelease(2, [blocker, scheduled, admission]);
     releaseBlocker();
 
     await expect(scheduled).resolves.toMatchObject({ result: "scheduled", retryNumber: 1 });
