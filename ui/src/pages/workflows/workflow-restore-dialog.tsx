@@ -2,45 +2,53 @@ import { useEffect, useId, useRef, type CSSProperties, type JSX, type KeyboardEv
 import type { WorkflowRestoreKind, WorkflowSummary } from "./workflow-page-types.js";
 import { buttonStyle, mutedTextStyle, primaryButtonStyle } from "./workflow-page-styles.js";
 
-const FOCUSABLE_SELECTOR =
-  "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+const FOCUSABLE_SELECTOR = "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const FOCUS_RING_CLASS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const workflowConfirmOverlayStyle: CSSProperties = {
-  position: "fixed", inset: 0, zIndex: 60, display: "grid", placeItems: "center",
-  padding: "24px", background: "rgb(var(--pw-token-sheet-shadow-rgb) / 0.62)",
-};
-const workflowConfirmDialogStyle: CSSProperties = {
-  display: "grid", gap: "12px", width: "min(520px, 100%)", padding: "16px",
-  border: "1px solid var(--pw-token-border)", borderRadius: "10px",
-  background: "var(--pw-token-bg-surface)", boxShadow: "0 18px 48px rgb(var(--pw-token-sheet-shadow-rgb) / 0.36)",
-};
-const workflowConfirmActionsStyle: CSSProperties = {
-  display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: "8px",
-};
+const workflowConfirmOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 60, display: "grid", placeItems: "center", padding: "24px", background: "rgb(var(--pw-token-sheet-shadow-rgb) / 0.62)" };
+const workflowConfirmDialogStyle: CSSProperties = { display: "grid", gap: "12px", width: "min(520px, 100%)", padding: "16px", border: "1px solid var(--pw-token-border)", borderRadius: "10px", background: "var(--pw-token-bg-surface)", boxShadow: "0 18px 48px rgb(var(--pw-token-sheet-shadow-rgb) / 0.36)" };
+const workflowConfirmActionsStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: "8px" };
 
-/** [S7-1 U2] 확인 대화상자 프레임(초점 trap·Escape·오버레이) — 두 확인 대화상자가 공유한다. */
-export function WorkflowConfirmDialogFrame({ title, subtitle, onCancel, children }: {
-  title: string; subtitle?: string; onCancel: () => void; children: ReactNode;
+/** [S7-1 U2/R2] 확인 대화상자 프레임(초점 trap·Escape·오버레이) — 두 확인 대화상자가 공유한다.
+ *   [R2] 밖에서 시작한 keydown 은 창 캡처 단계에서 끊는다(그래프 Delete·팔레트 Cmd+K 금지),
+ *   Tab 은 문서 수준에서 프레임 안으로 되돌리며, 버튼이 없거나 사라지면 초점은 프레임 자체에
+ *   머문다. cancelDisabled(복원 실행 중·갱신 실패)에서는 Escape 와 오버레이로 닫히지 않는다. */
+export function WorkflowConfirmDialogFrame({ title, subtitle, onCancel, cancelDisabled = false, children }: {
+  title: string; subtitle?: string; onCancel: () => void; cancelDisabled?: boolean; children: ReactNode;
 }): JSX.Element {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<Element | null>(null);
-  const onCancelRef = useRef(onCancel);
-  onCancelRef.current = onCancel;
+  const onCancelRef = useRef(onCancel); onCancelRef.current = onCancel;
+  const cancelDisabledRef = useRef(cancelDisabled); cancelDisabledRef.current = cancelDisabled;
+
+  function focusInside(shiftKey: boolean): void {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusables = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)];
+    (focusables.length === 0 ? dialog : (shiftKey ? focusables[focusables.length - 1]! : focusables[0]!)).focus();
+  }
 
   useEffect(() => {
     previousFocusRef.current = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     if (previousOverflow !== "hidden") document.body.style.overflow = "hidden";
     dialogRef.current?.focus();
-    const onDocumentKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
-      event.preventDefault();
-      onCancelRef.current();
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (!dialog || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof Node && dialog.contains(target)) return; // 안의 키는 그대로 둔다.
+      event.stopPropagation(); // 밖의 키는 캡처 단계에서 끊는다 — 뒤가 반응하지 않는다.
+      if (event.key === "Escape") {
+        if (!cancelDisabledRef.current) { event.preventDefault(); onCancelRef.current(); }
+      } else if (event.key === "Tab") {
+        event.preventDefault(); // 문서 수준 Tab 처리 — 초점을 프레임 안으로 되돌린다.
+        focusInside(event.shiftKey);
+      }
     };
-    document.addEventListener("keydown", onDocumentKeyDown);
+    window.addEventListener("keydown", onKeyDownCapture, true);
     return () => {
-      document.removeEventListener("keydown", onDocumentKeyDown);
+      window.removeEventListener("keydown", onKeyDownCapture, true);
       if (previousOverflow !== "hidden") document.body.style.overflow = previousOverflow;
       if (previousFocusRef.current instanceof HTMLElement && previousFocusRef.current.isConnected) {
         previousFocusRef.current.focus();
@@ -48,35 +56,38 @@ export function WorkflowConfirmDialogFrame({ title, subtitle, onCancel, children
     };
   }, []);
 
+  // [R2] 초점 유지 — 버튼이 사라져 초점이 프레임 밖으로 내려가면 프레임 자체가 받는다.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    if (dialog && !(active instanceof Node && dialog.contains(active))) dialog.focus();
+  });
+
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onCancel();
+      if (!cancelDisabled) onCancel();
       return;
     }
     if (event.key !== "Tab") return;
     const dialog = dialogRef.current;
-    const focusables = dialog?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    if (!dialog || !focusables || focusables.length === 0) { event.preventDefault(); return; }
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
+    const focusables = dialog ? [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)] : [];
+    if (!dialog || focusables.length === 0) { event.preventDefault(); return; }
     const active = document.activeElement;
-    if (event.shiftKey) {
-      if (active === first || active === dialog || !dialog.contains(active)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (active === last || active === dialog || !dialog.contains(active)) {
-      event.preventDefault();
-      first.focus();
-    }
+    const outside = !(active instanceof Node && dialog.contains(active));
+    const atEdge = event.shiftKey
+      ? active === focusables[0] || active === dialog || outside
+      : active === focusables[focusables.length - 1] || active === dialog || outside;
+    if (!atEdge) return;
+    event.preventDefault();
+    focusInside(event.shiftKey);
   }
 
   return (
     <div key="workflow-confirm-overlay" style={workflowConfirmOverlayStyle}
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+      onMouseDown={(event) => { if (event.target === event.currentTarget && !cancelDisabled) onCancel(); }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
         className={FOCUS_RING_CLASS} style={workflowConfirmDialogStyle} onKeyDown={handleKeyDown}>
         <div style={{ display: "grid", gap: "4px" }}>

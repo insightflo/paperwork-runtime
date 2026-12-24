@@ -59,6 +59,27 @@ function deferredLoad() {
   };
 }
 
+function deferredDataLoad<T>() {
+  const starts: number[] = [];
+  const pending: Array<{ resolve: (value: T) => void; reject: (error: Error) => void }> = [];
+  const startLoad = () => new Promise<T>((resolve, reject) => {
+    starts.push(starts.length + 1);
+    pending.push({ resolve, reject });
+  });
+  return {
+    starts,
+    startLoad,
+    settle: async (value: T) => {
+      const entry = pending.shift();
+      await act(async () => { entry?.resolve(value); });
+    },
+    fail: async (error: Error) => {
+      const entry = pending.shift();
+      await act(async () => { entry?.reject(error); });
+    },
+  };
+}
+
 describe("createSharedRefreshCoordinator", () => {
   it("a call while a refresh runs waits for it and then loads exactly once more", async () => {
     const io = deferredLoad();
@@ -497,6 +518,89 @@ const RUN_DETAIL = {
   ],
 };
 
+describe("createSharedRefreshCoordinator — the refresh returns the loaded data (R2 A2)", () => {
+  it("the first caller gets the first load's data and waiting callers share the one further load's data", async () => {
+    const io = deferredDataLoad<string>();
+    const refresh = createSharedRefreshCoordinator(io.startLoad);
+
+    const first = refresh();
+    const second = refresh();
+    const third = refresh(); // 대기 호출자 셋은 같은 후속 로드 하나를 공유한다.
+    await io.settle("v1");
+    await io.settle("v2");
+    expect(io.starts).toHaveLength(2);
+    expect(await first).toBe("v1");
+    expect(await second).toBe("v2");
+    expect(await third).toBe("v2");
+  });
+
+  it("a failed load still rejects its own caller; the follow-up load returns its data to the waiting callers", async () => {
+    const io = deferredDataLoad<string>();
+    const refresh = createSharedRefreshCoordinator(io.startLoad);
+
+    const firstOutcome = refresh().then(
+      () => "resolved",
+      (error: Error) => `rejected:${error.message}`,
+    );
+    const second = refresh();
+    await io.fail(new Error("down"));
+    await io.settle("v2");
+    expect(await firstOutcome).toBe("rejected:down");
+    expect(await second).toBe("v2");
+    expect(io.starts).toHaveLength(2);
+  });
+});
+
+describe("usePluginData — the refresh resolves with the data it loaded (R2 A2)", () => {
+  it("a successful refresh resolves with the loaded data", async () => {
+    const io = deferredFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
+    await io.respond({ workflows: [{ id: "wf-1" }] });
+    expect(mounted.text()).toContain("wf-1");
+
+    let resolved: unknown = "unset";
+    await act(async () => {
+      const outcome = harness.api.latest!.refresh().then(
+        (data) => { resolved = data; return "resolved"; },
+        (error: Error) => `rejected:${error.message}`,
+      );
+      expect(io.calls.length).toBeGreaterThan(0);
+      await io.respond({ workflows: [{ id: "wf-2" }] });
+      expect(await outcome).toBe("resolved");
+    });
+    // 갱신은 불러온 데이터를 돌려준다 — 호출자(이력 복원 동작)가 그 답의 행으로 초안을 채운다.
+    expect(resolved).toEqual({ workflows: [{ id: "wf-2" }] });
+    await mounted.unmount();
+  });
+
+  it("an answer dropped because the company changed resolves undefined, so the caller does nothing", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness companyId="company-1" />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+
+    let resolved: unknown = "unset";
+    let outcome: Promise<string> | undefined;
+    await act(async () => {
+      outcome = harness.api.latest!.refresh().then(
+        (data) => { resolved = data; return "resolved"; },
+        (error: Error) => `rejected:${error.message}`,
+      );
+    });
+    // 호출이 시작된 뒤에 회사가 바뀐다 — 옛 요청의 답은 폐기되고 갱신은 undefined 로 끝난다.
+    await mounted.rerender(<harness.Harness companyId="company-2" />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1-late" }] });
+    expect(await outcome).toBe("resolved");
+    expect(resolved).toBeUndefined();
+    // 새 회사의 데이터만 보인다 — 폐기된 옛 답은 아무 것도 바꾸지 않았다.
+    await io.respondFor("companies/company-2/workflows/overview", { workflows: [{ id: "wf-2" }] });
+    expect(mounted.text()).toContain("wf-2");
+    expect(mounted.text()).not.toContain("wf-1-late");
+    await mounted.unmount();
+  });
+});
+
 describe("WorkflowRunDetailPanel — rerun success is not a false failure (R1 commit A)", () => {
   it("a successful step rerun whose overview refresh fails is not reported as a step rerun failure", async () => {
     const io = routedFetch();
@@ -541,6 +645,35 @@ describe("WorkflowRunDetailPanel — rerun success is not a false failure (R1 co
 
     expect(mounted.text()).not.toContain("Step rerun 실패");
     expect(mounted.text()).toContain("Failed to load step details");
+    await mounted.unmount();
+  });
+});
+
+describe("WorkflowPage — the definitions table is remounted per company (R2 A2)", () => {
+  it("a company round trip leaves no stale table state: each company opens its own first workflow", async () => {
+    const io = routedFetch();
+    const mounted = await mountPage("company-1");
+    await io.respondFor("companies/company-1/workflows/overview", PAGE_OVERVIEW);
+    await io.respondFor("companies/company-1/workflows/tools", { tools: [], grants: [], sources: {} });
+    await act(async () => {});
+    expect(editorNameInput(mounted.container)?.value).toBe("A사 워크플로");
+
+    // B 사 — 다른 워크플로 세트. 표는 회사별 key 로 새로 마운트된다.
+    await mounted.rerenderCompany("company-2");
+    await io.respondFor("companies/company-2/workflows/overview", {
+      workflows: [{ ...PAGE_WORKFLOW, id: "wf-b", name: "B사 워크플로" }],
+      activeRuns: [], recentRuns: [], projects: [], labels: [],
+    });
+    await io.respondFor("companies/company-2/workflows/tools", { tools: [], grants: [], sources: {} });
+    await act(async () => {});
+    expect(editorNameInput(mounted.container)?.value).toBe("B사 워크플로");
+
+    // 다시 A 사 — 새 마운트는 A 의 첫 워크플로를 다시 연다.
+    await mounted.rerenderCompany("company-1");
+    await io.respondFor("companies/company-1/workflows/overview", PAGE_OVERVIEW);
+    await io.respondFor("companies/company-1/workflows/tools", { tools: [], grants: [], sources: {} });
+    await act(async () => {});
+    expect(editorNameInput(mounted.container)?.value).toBe("A사 워크플로");
     await mounted.unmount();
   });
 });

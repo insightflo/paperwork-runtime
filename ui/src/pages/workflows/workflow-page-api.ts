@@ -22,7 +22,9 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
   data: T | null;
   loading: boolean;
   error: Error | null;
-  refresh: () => Promise<void>;
+  /** [S7-1 R2] 갱신은 불러온 데이터를 돌려준다 — 호출자(표의 이력 복원 동작)가 그 답의 행으로
+   *   초안을 채운다. 회사가 바뀌는 등 폐기된 답은 undefined 로 끝나며 호출자는 아무 것도 하지 않는다. */
+  refresh: () => Promise<T | null | undefined>;
 } {
   const paramsKey = JSON.stringify(params);
   // [S7-1 R1] 요청 신원(key+params) — 데이터와 오류가 어느 요청에 속하는지 기억한다. 회사나
@@ -34,7 +36,7 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
   const latestRequestKeyRef = useRef(requestKey);
   latestRequestKeyRef.current = requestKey;
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<T | null | undefined> => {
     // 이 클로저의 요청 신원 — 렌더 시점의 paramsKey 와 함께 고정된다.
     const refreshKey = `${key}\u0000${paramsKey}`;
     const parsedParams = JSON.parse(paramsKey) as Record<string, unknown>;
@@ -58,8 +60,9 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
       } else {
         throw new Error(`Unsupported workflow data key: ${key}`);
       }
-      if (latestRequestKeyRef.current !== refreshKey) return; // 늦은 옛 답 — 폐기한다.
+      if (latestRequestKeyRef.current !== refreshKey) return undefined; // 늦은 옛 답 — 폐기한다.
       setLoaded({ requestKey: refreshKey, data: nextData, error: null });
+      return nextData;
     } catch (nextError) {
       const error = nextError instanceof Error ? nextError : new Error(String(nextError));
       if (latestRequestKeyRef.current === refreshKey) {

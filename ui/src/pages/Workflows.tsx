@@ -150,13 +150,16 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
  *   (U3)이 새 행을 읽는 전제다. startLoad 는 매 호출마다 실제 로드를 시작하고 그 결과(거절
  *   포함)를 그대로 돌려줘야 한다. 선행 로드가 실패해도 후속 로드는 계속된다 — 선행 실패는 선행을
  *   기다린 최초 호출자에게 이미 전달됐기 때문이다.
+ * [S7-1 R2] 갱신은 불러온 데이터를 돌려준다 — 첫 호출자는 첫 로드의 데이터를, 대기 호출자들은
+ *   공유된 그 후속 로드 하나의 데이터를 받는다. startLoad 가 undefined 로 끝나면(회사가 바뀌어
+ *   답이 폐기됨) 호출자도 undefined 를 받고 아무 것도 하지 않는다.
  */
-export function createSharedRefreshCoordinator(
-  startLoad: () => Promise<void>,
-): () => Promise<void> {
-  let inflight: Promise<void> | null = null;
-  let followUp: Promise<void> | null = null;
-  async function refresh(): Promise<void> {
+export function createSharedRefreshCoordinator<Data>(
+  startLoad: () => Promise<Data | undefined>,
+): () => Promise<Data | undefined> {
+  let inflight: Promise<Data | undefined> | null = null;
+  let followUp: Promise<Data | undefined> | null = null;
+  async function refresh(): Promise<Data | undefined> {
     if (inflight) {
       if (!followUp) {
         followUp = (async () => {
@@ -168,17 +171,17 @@ export function createSharedRefreshCoordinator(
             followUp = null;
             inflight = null;
           }
-          await refresh();
+          return await refresh();
         })();
       }
       return followUp;
     }
     const load = (async () => {
-      await startLoad();
+      return await startLoad();
     })();
     inflight = load;
     try {
-      await load;
+      return await load;
     } finally {
       if (inflight === load) inflight = null;
     }
@@ -216,11 +219,12 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   //   overview.refresh 는 companyId(paramsKey)가 바뀔 때만 교체되므로 조정기도 그 때 새로 만든다.
   //   setIsRefreshing 은 useState setter 라 안정적이다(의존성 목록에 넣지 않는다).
   // [S7-1 R1] 거절하는 갱신(refreshOverviewStrict)은 이력 복원 흐름만 쓴다 — 아래 참조.
+  // [S7-1 R2] 조정기는 불러온 데이터를 돌려준다 — 이력 복원 동작(B2)이 그 답의 행으로 초안을 채운다.
   const refreshOverviewStrict = useMemo(
     () => createSharedRefreshCoordinator(async () => {
       setIsRefreshing(true);
       try {
-        await overview.refresh();
+        return await overview.refresh();
       } finally {
         setIsRefreshing(false);
       }
@@ -407,11 +411,14 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
               <WorkflowCreateForm companyId={companyId} projects={data.projects ?? []} toolSystem={toolSystem} availableTools={availableTools} availableToolGrants={availableToolGrants} renderGraphEditor={renderLazyWorkflowGraphEditor} onCreated={refreshOverview} onCancel={() => setShowNewWorkflowForm(false)} onLabelsRefresh={refreshLabels} />
             ) : (
               <DefinitionsTable
-                key="definitions-table"
+                key={companyId}
                 workflows={filteredWorkflows}
                 companyId={companyId}
                 refreshOverview={refreshOverview}
-                refreshOverviewStrict={refreshOverviewStrict}
+                // [S7-1 R2 A2] 표의 갱신 계약은 아직 void 다 — 데이터를 돌려주는 조정기를 임시로
+                //   값 버리는 래퍼로 넘기고, B2 가 표 계약을 데이터 반환형으로 바꾸며 직접 전달한다.
+                //   회사별 key 로 표를 다시 마운트한다(두 번째 안전장치 — 로딩 화면이 이미 언마운트한다).
+                refreshOverviewStrict={async (): Promise<void> => { await refreshOverviewStrict(); }}
                 projects={data.projects ?? []}
                 labels={labels}
                 refreshLabels={refreshLabels}
