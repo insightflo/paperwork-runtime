@@ -6,7 +6,7 @@
 
 import type { Db } from "@paperwork/db";
 import { eq, and, desc, inArray, or, sql } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { isWorkflowRetryDue, readWorkflowRetryMetadata, hasMalformedWorkflowRetry, sanitizeErrorSummary } from "./retry-policy.js";
 import { COALESCED_NULL_RUN_MAX_AGE_MS, isOrphanedDispatchingRetry, revertDispatchingRetryToWaiting } from "./retry-metadata.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
@@ -117,6 +117,34 @@ function clearOrphanedDispatchingRetryMetadata(metadata: unknown): Record<string
   return next;
 }
 
+/** [S1-17] Issue states in which a running step's lost dispatching retry is still
+ *  recoverable: the issue can be re-woken (workflow-step-wake admits todo, and the
+ *  promoted execution leaves in_progress), so the retry goes back to waiting instead
+ *  of being cleared, exactly like a pending step's orphaned dispatching retry.
+ *  Every other issue state (done, cancelled, blocked, in_review, no issue) keeps the
+ *  legacy `cleared` outcome. */
+const RUNNING_STEP_RETRY_RECOVERY_ISSUE_STATUSES = ["todo", "in_progress"] as const;
+
+/** Durable dispatch token for the revert event key. Read from the LOCKED step row so two
+ *  reconcilers of one loss compute the same key, while a second loss of the same retry
+ *  number and generation (a new markRetryDispatching write) produces a different one.
+ *  Fallback order matches isOrphanedDispatchingRetry: workflowRetryDispatchingAt, then
+ *  lastDispatchAcceptedAt, else "legacy". */
+function orphanRevertDispatchToken(stepRun: typeof workflowStepRuns.$inferSelect): string {
+  const dispatchingAt = (stepRun.metadata as Record<string, unknown> | null)?.workflowRetryDispatchingAt;
+  if (typeof dispatchingAt === "string" && dispatchingAt.length > 0) return dispatchingAt;
+  if (stepRun.lastDispatchAcceptedAt) return stepRun.lastDispatchAcceptedAt.toISOString();
+  return "legacy";
+}
+
+async function readIssueStatusWithoutLock(db: Db, companyId: string, issueId: string): Promise<string | null> {
+  // No FOR UPDATE: the promotion locks issue before step, so locking the issue after the
+  // step row here would invert the established lock order (Gate-1).
+  const [issue] = await db.select({ status: issues.status }).from(issues)
+    .where(and(eq(issues.id, issueId), eq(issues.companyId, companyId))).limit(1);
+  return issue?.status ?? null;
+}
+
 async function revertOneOrphanedDispatchingRetry(
   db: Db, candidate: OrphanDispatchingRow, now: Date,
 ): Promise<"reverted" | "cleared" | null> {
@@ -137,11 +165,24 @@ async function revertOneOrphanedDispatchingRetry(
       companyId: candidate.companyId, stepRunId: stepRun.id, issueId: stepRun.issueId, now,
     })) return null;
     const isRunning = stepRun.status === "running";
-    const nextMetadata = isRunning
-      ? clearOrphanedDispatchingRetryMetadata(stepRun.metadata)
-      : revertDispatchingRetryToWaiting(stepRun.metadata, now);
+    // [S1-17] A running step whose issue can still be woken (todo / in_progress) reverts
+    // to pending + waiting like a pending step, so the lost retry is re-dispatched by the
+    // normal due-retry pass instead of leaving the step running for ever without a run.
+    const issueStatus = isRunning && stepRun.issueId
+      ? await readIssueStatusWithoutLock(tx, candidate.companyId, stepRun.issueId)
+      : null;
+    const revertToWaiting = !isRunning
+      || (issueStatus !== null && (RUNNING_STEP_RETRY_RECOVERY_ISSUE_STATUSES as readonly string[]).includes(issueStatus));
+    const nextMetadata = revertToWaiting
+      ? revertDispatchingRetryToWaiting(stepRun.metadata, now)
+      : clearOrphanedDispatchingRetryMetadata(stepRun.metadata);
     if (!nextMetadata) return null;
-    const updated = await tx.update(workflowStepRuns).set({ metadata: nextMetadata }).where(and(
+    const updated = await tx.update(workflowStepRuns).set({
+      // step-retry-scheduler semantics for running → pending: the lost attempt's start
+      // time is cleared so the next attempt records its own.
+      ...(isRunning && revertToWaiting ? { status: "pending" as const, startedAt: null, completedAt: null } : {}),
+      metadata: nextMetadata,
+    }).where(and(
       eq(workflowStepRuns.id, stepRun.id),
       eq(workflowStepRuns.status, stepRun.status),
       eq(workflowStepRuns.retryCount, stepRun.retryCount),
@@ -149,22 +190,25 @@ async function revertOneOrphanedDispatchingRetry(
       sql`${workflowStepRuns.metadata} = ${JSON.stringify(stepRun.metadata)}::jsonb`,
     )).returning({ id: workflowStepRuns.id });
     if (updated.length === 0) return null;
-    const eventType = isRunning ? "workflow_retry_dispatching_orphan_cleared" : "workflow_retry_dispatching_orphan_reverted";
+    const eventType = revertToWaiting
+      ? "workflow_retry_dispatching_orphan_reverted"
+      : "workflow_retry_dispatching_orphan_cleared";
     await tx.insert(workflowTransitionEvents).values({
       companyId: candidate.companyId, workflowRunId: stepRun.workflowRunId, workflowStepRunId: stepRun.id,
       issueId: stepRun.issueId, executionGeneration: stepRun.executionGeneration,
       eventType, layer: "workflow_retry",
-      fromStatus: stepRun.status, toStatus: stepRun.status, decision: isRunning ? "clear" : "retry",
-      reason: isRunning ? "orphaned_dispatching_retry_cleared" : "orphaned_dispatching_retry_reverted",
+      fromStatus: stepRun.status, toStatus: isRunning && revertToWaiting ? "pending" : stepRun.status,
+      decision: revertToWaiting ? "retry" : "clear",
+      reason: revertToWaiting ? "orphaned_dispatching_retry_reverted" : "orphaned_dispatching_retry_cleared",
       reasonCode: eventType,
-      idempotencyKey: isRunning
-        ? `workflow-retry-dispatching-orphan-cleared:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}`
-        : `workflow-retry-dispatching-orphan:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}`,
-      payload: isRunning
-        ? { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, clearedAt: now.toISOString() }
-        : { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, revertedAt: now.toISOString() },
+      idempotencyKey: revertToWaiting
+        ? `workflow-retry-dispatching-orphan:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}:${orphanRevertDispatchToken(stepRun)}`
+        : `workflow-retry-dispatching-orphan-cleared:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}`,
+      payload: revertToWaiting
+        ? { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, revertedAt: now.toISOString() }
+        : { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, clearedAt: now.toISOString() },
     }).onConflictDoNothing();
-    return isRunning ? "cleared" : "reverted";
+    return revertToWaiting ? "reverted" : "cleared";
   });
 }
 
