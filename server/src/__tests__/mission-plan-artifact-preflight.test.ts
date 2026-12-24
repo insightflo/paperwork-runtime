@@ -212,6 +212,88 @@ describeQualityDb("mission plan artifact materialization preflight", () => {
     await noExecution(w);
   });
 
+  // [2026-12-24 run 856d9437 shape] A QA-tool-only step without toolArtifactContract/workProductSelectors
+  // passed submission and always failed at dispatch with qa_artifact_input_contract_required.
+  it("refuses a QA tool step with no declaration, then accepts the corrected plan", async () => {
+    const w = await world();
+    const result = await w.submit(changed(w, { toolArtifactContract: undefined, workProductSelectors: undefined }));
+    expect(result.status).toBe("invalid");
+    if (result.status !== "invalid") throw new Error("Undeclared QA tool step was not refused");
+    expect(result.reason).toBe("tool_artifact_contract_required");
+    expect(result.diagnostics).toHaveLength(1);
+    const diagnostic = result.diagnostics[0]!;
+    const stepId = (diagnostic as { details?: { stepId?: string } }).details?.stepId;
+    expect(typeof stepId).toBe("string");
+    expect(diagnostic).toMatchObject({ code: "tool_artifact_contract_required", severity: "invalid",
+      details: { stepId, toolName: "local-review", registeredRole: "qa",
+        registeredResultSchemaVersion: "manual-onboarding.qa.v1" } });
+    // The message must be immediately actionable: step, tool, both missing fields with the exact
+    // JSON shape to add, and the modify guidance for steps reused from an earlier run by id only.
+    expect(diagnostic.message).toContain(stepId!);
+    expect(diagnostic.message).toContain("local-review");
+    expect(diagnostic.message).toContain('"role":"qa"');
+    expect(diagnostic.message).toContain('"schemaVersion":"manual-onboarding.qa.v1"');
+    expect(diagnostic.message).toContain('"inputStepId"');
+    expect(diagnostic.message).toContain("workProductSelectors");
+    expect(diagnostic.message).toContain("modify");
+    const [ledger] = await testDb.db.select().from(missionPlanDecisionSubmissions).where(eq(missionPlanDecisionSubmissions.missionId, w.missionId));
+    expect(ledger).toMatchObject({ status: "rejected", rejectionReason: "tool_artifact_contract_required",
+      diagnostics: result.diagnostics, sourceCommentId: null });
+    await noExecution(w);
+    // The corrected plan (declaration + selector, the 1c8d71ae qa-2 shape) is accepted for review.
+    const corrected = await w.submit();
+    expect(corrected.status).toBe("plan_qa_pending");
+  }, 60_000);
+
+  // [acceptance e] Undeclared publication/publication-verify steps, and multi-tool steps, keep
+  // today's result: only undeclared single-tool QA steps are refused.
+  it("accepts an undeclared publication-verify tool step as before", async () => {
+    const w = await world(false, { ...registeredReviewContract, role: "publication-verify",
+      resultFileName: "verified.json", resultSchemaVersion: "workflow.verified-result.v1" });
+    const result = await w.submit(changed(w, { toolArtifactContract: undefined, workProductSelectors: undefined }));
+    expect(result.status).toBe("plan_qa_pending");
+  }, 60_000);
+
+  it("accepts an undeclared publication tool step with a downstream verify consumer as before", async () => {
+    const w = await world(false, null), db = testDb.db;
+    const publicationContract = { ...registeredReviewContract, role: "publication", resultFileName: "published.json",
+      resultSchemaVersion: "workflow.publication-result.v1", consumerParams: { receipt: "review", content: "source" },
+      publication: { identity: { param: "entry" }, bindings: [{ resultPointer: "/date", parameter: "day" }],
+        publishedAt: { resultPointer: "/publishedAt", dateParam: "day", suffix: "T00:00:00Z" } } };
+    const verifyContract = { ...registeredReviewContract, role: "publication-verify", resultFileName: "verified.json",
+      resultSchemaVersion: "workflow.verified-result.v1", consumerParams: { receipt: "publishResultPath" } };
+    const registered = await db.insert(toolDefinitions).values([
+      { companyId: w.companyId, name: "local-publisher", description: "Local publication tool",
+        adapterType: "builtin", adapterConfig: { artifactContract: publicationContract }, enabled: true },
+      { companyId: w.companyId, name: "local-verify", description: "Local verify tool",
+        adapterType: "builtin", adapterConfig: { artifactContract: verifyContract }, enabled: true },
+    ]).returning();
+    for (const tool of registered) await db.insert(agentToolGrants).values({ companyId: w.companyId, agentId: w.otherAgentId, toolId: tool.id, grantedBy: "board" });
+    const units: Record<string, unknown>[] = [
+      w.units[0]!,
+      { id: "semantic", kind: "mission_plan_unit", title: "Semantic review", type: "qa", qaType: "semantic",
+        assigneeAgentId: w.otherAgentId, sourceRef: { type: "mission_plan_unit", id: "semantic" }, dependencies: ["write"] },
+      { id: "publish", kind: "mission_plan_unit", title: "Publish", type: "action", assigneeAgentId: w.otherAgentId,
+        sourceRef: { type: "mission_plan_unit", id: "publish" }, toolNames: ["local-publisher"],
+        dependencies: ["write", "semantic"], toolArgs: { review: "{$steps.write.workProductPath}", entry: "article", day: "2026-10-01" } },
+      { id: "verify", kind: "mission_plan_unit", title: "Verify", type: "action", assigneeAgentId: w.otherAgentId,
+        sourceRef: { type: "mission_plan_unit", id: "verify" }, toolNames: ["local-verify"], dependencies: ["publish"],
+        toolArgs: { publishResultPath: "{$steps.publish.workProductPath}" } },
+    ];
+    const result = await w.submit(units);
+    expect(result.status).toBe("plan_qa_pending");
+  }, 60_000);
+
+  it("accepts a step with several tool names as before", async () => {
+    const w = await world(), db = testDb.db;
+    const [tool] = await db.insert(toolDefinitions).values({ companyId: w.companyId, name: "local-verify",
+      description: "Local verify tool", adapterType: "builtin", adapterConfig: {}, enabled: true }).returning();
+    await db.insert(agentToolGrants).values({ companyId: w.companyId, agentId: w.otherAgentId, toolId: tool!.id, grantedBy: "board" });
+    const result = await w.submit(changed(w, { toolNames: ["local-review", "local-verify"],
+      toolArtifactContract: undefined, workProductSelectors: undefined }));
+    expect(result.status).toBe("plan_qa_pending");
+  }, 60_000);
+
   it("reenters a fixed historical invalid PASS, replans once, then starts only the corrected reviewed plan", async () => {
     // Historical incomplete input is frozen BEFORE PASS, not corruption of a valid approved plan.
     const w = await world(), db = testDb.db, incomplete = w.decision(changed(w, { workProductSelectors: undefined }));

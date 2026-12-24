@@ -17,7 +17,9 @@ type ToolArtifactContractDiagnostic = RecordLatestAuthorizedMissionOwnerPlanDeci
 /** Mirror the dispatch-time freeze rules (freezeArtifactAttempt plus freezeCompanyArtifactAttempt's
  *  company-scoped tool lookup) at plan submission: a step's declared toolArtifactContract must match
  *  the tool registration's role/resultSchemaVersion, a declaration without any registered contract is
- *  rejected, and steps without a declaration stay untouched. [2026-10-17 manual-onboarding incident]
+ *  rejected, and a step whose only tool has a registered QA contract must declare its input contract
+ *  and selectors up front (steps without a declaration for other roles stay untouched).
+ *  [2026-10-17 manual-onboarding incident]
  *  a QA step declared schemaVersion "manual-onboarding.qa.v1" while the registration pinned
  *  "workflow.qa-result.v1"; preflight passed and the plan failed only at tool dispatch
  *  (422 artifact_contract_step_mismatch), delaying publication. Rejections must name the step id,
@@ -28,22 +30,31 @@ async function findToolArtifactContractRegistrationRejection(input: {
   const { db, companyId, steps } = input;
   if (!steps) return null;
   const declaredSteps: Array<{ stepId: string; toolName: string; declared: Record<string, unknown> }> = [];
+  // [plan-tool-binding S1-9, run 856d9437] Undeclared single-tool steps are inspected against the
+  // registration too: a QA tool without a step declaration always fails at dispatch
+  // (qa_artifact_input_contract_required) after the agent already spent its turns.
+  const undeclaredSteps: Array<{ stepId: string; toolName: string }> = [];
   for (const step of steps) {
     // The persisted contract field is intentionally read structurally: WorkflowStep does not
     // type it, and dispatch parses the same JSON shape at freeze time.
     const declared = (step as { toolArtifactContract?: unknown }).toolArtifactContract;
-    if (declared === undefined) continue;
     const toolNames = Array.isArray(step.toolNames) ? step.toolNames.map(name => name.trim()).filter(Boolean) : [];
     // Dispatch requires exactly one toolName per tool step; a declaration on a step without a
     // single resolvable toolName never reaches a tool registration and stays outside this mirror.
+    // Steps with no tool or several tools keep today's result for the undeclared rule as well.
     if (toolNames.length !== 1) continue;
+    if (declared === undefined) {
+      undeclaredSteps.push({ stepId: step.id, toolName: toolNames[0]! });
+      continue;
+    }
     declaredSteps.push({ stepId: step.id, toolName: toolNames[0]!, declared: readObject(declared) });
   }
-  if (declaredSteps.length === 0) return null;
+  if (declaredSteps.length === 0 && undeclaredSteps.length === 0) return null;
   // One batched registration lookup for every referenced tool — never per-step queries.
   const rows = await db.select({ name: toolDefinitions.name, adapterConfig: toolDefinitions.adapterConfig })
     .from(toolDefinitions)
-    .where(and(eq(toolDefinitions.companyId, companyId), inArray(toolDefinitions.name, declaredSteps.map(step => step.toolName))));
+    .where(and(eq(toolDefinitions.companyId, companyId), inArray(toolDefinitions.name,
+      [...new Set([...declaredSteps, ...undeclaredSteps].map(step => step.toolName))])));
   const registeredContracts = new Map(rows.map(row => [row.name, readObject(row.adapterConfig).artifactContract]));
   const diagnostics: ToolArtifactContractDiagnostic[] = [];
   for (const { stepId, toolName, declared } of declaredSteps) {
@@ -63,6 +74,20 @@ async function findToolArtifactContractRegistrationRejection(input: {
         details: { stepId, toolName, declaredRole: declared.role, declaredSchemaVersion: declared.schemaVersion,
           registeredRole: contract.role, registeredResultSchemaVersion: contract.resultSchemaVersion } });
     }
+  }
+  for (const { stepId, toolName } of undeclaredSteps) {
+    const registered = registeredContracts.get(toolName);
+    // An unregistered contract keeps today's result (no declaration to compare, dispatch mirrors it).
+    if (registered === undefined) continue;
+    const contract = readObject(registered);
+    // Only the QA role has a machine input contract that a declaration must supply; publication and
+    // publication-verify steps without a declaration keep today's acceptance.
+    if (contract.role !== "qa") continue;
+    diagnostics.push({ code: "tool_artifact_contract_required", severity: "invalid",
+      message: `Step "${stepId}" runs only the tool "${toolName}", whose registered artifact contract has role "qa", but the step declares neither toolArtifactContract nor workProductSelectors, so tool dispatch would always fail with qa_artifact_input_contract_required. Add to the step: toolArtifactContract: {"role":"qa","schemaVersion":"${String(contract.resultSchemaVersion)}","inputStepId":"<id of the step whose work product this step consumes>"} and workProductSelectors: {"<same inputStepId>":{"type":"<work product type>","title":"<work product title>"}}, then resubmit. A step reused from an earlier run by id only must be submitted as modify with these fields.`,
+      details: { stepId, toolName, registeredRole: contract.role,
+        registeredResultSchemaVersion: contract.resultSchemaVersion,
+        missingFields: ["toolArtifactContract", "workProductSelectors"] } });
   }
   if (diagnostics.length === 0) return null;
   return { reason: diagnostics[0]!.code, diagnostics };

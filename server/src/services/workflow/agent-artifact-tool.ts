@@ -1,22 +1,53 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
-import { heartbeatRuns, issues, workflowStepRuns, type Db } from '@paperwork/db';
+import { heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from '@paperwork/db';
 import { HttpError, unprocessable, conflict } from '../../errors.js';
 import { logger } from '../../middleware/logger.js';
 import { producerAttempt } from '../work-products/producer-attempt.js';
 import { lockProducerSelection } from '../work-products/producer-selection-lock.js';
 import { artifactAttemptMetadata, freezeCompanyArtifactAttempt } from './artifact-attempt-start.js';
 import { captureQaDispatch } from './qa-dispatch-guard.js';
-import { loadExecutionDefinition } from './execution-definition.js';
+import { loadExecutionDefinition, type LoadedExecutionDefinition } from './execution-definition.js';
+import type { FrozenArtifactAttempt } from './artifact-contract-runtime.js';
 import { readObject, resolveWorkflowRunStepEnv } from './core-tool-context.js';
 import { resolveWorkflowToolStepArgs } from './tool-step-args.js';
+import { collectArtifactReferences } from './step-artifact-references.js';
 import { verifyArtifactStepCompletion } from './artifact-step-result.js';
 import type { executeCoreWorkflowTool, CoreWorkflowToolExecutionResult } from './core-tool-executor.js';
 
 type CoreInput = Parameters<typeof executeCoreWorkflowTool>[0];
 type Binding = Awaited<ReturnType<typeof bindAttempt>>;
 const bindingRequired = () => unprocessable('artifact_tool_step_binding_required');
+
+/** [plan-tool-binding S1-9, run 1c8d71ae] A publication-verify tool called by the agent resolves
+ *  exactly its receipt argument from the step definition through the frozen registered contract:
+ *  the verified machine tool result overrides whatever the agent sent for it (raw template, copy
+ *  path, or stale value), every other argument stays exactly as the agent sent it, and an
+ *  unresolved receipt refuses the call before anything is stored. The step's own selectors are
+ *  passed as undefined for this one call: only the receipt argument is resolved here, so the
+ *  step's selectors for other arguments would fail as workproduct_selector_unused_reference, and
+ *  the receipt must come only from the tool result, never from a fallback copy. */
+async function resolveAgentVerifyReceiptArguments(db: Db, input: {
+  run: typeof workflowRuns.$inferSelect;
+  step: LoadedExecutionDefinition['steps'][number];
+  steps: LoadedExecutionDefinition['steps'];
+  frozen: FrozenArtifactAttempt;
+  stepRunId: string;
+  agentParameters: unknown;
+}): Promise<unknown> {
+  const contract = input.frozen.contract;
+  if (contract.role !== 'publication-verify') return input.agentParameters;
+  const receiptParam = contract.consumerParams?.receipt;
+  if (typeof receiptParam !== 'string') return input.agentParameters;
+  const template = readObject(input.step.toolArgs)[receiptParam];
+  // A literal value or no value keeps today's behavior: the agent's arguments are used as sent.
+  if (typeof template !== 'string' || collectArtifactReferences(template).size === 0) return input.agentParameters;
+  const resolved = await resolveWorkflowToolStepArgs({ db, run: input.run, consumerStepRunId: input.stepRunId,
+    workflowSteps: input.steps, step: { ...input.step, workProductSelectors: undefined,
+      toolArgs: { [receiptParam]: template } }, consumerArtifactContract: contract });
+  return { ...readObject(input.agentParameters), [receiptParam]: readObject(resolved)[receiptParam] };
+}
 
 async function bindAttempt(input: CoreInput) {
   const { db, companyId } = input;
@@ -65,10 +96,14 @@ async function bindAttempt(input: CoreInput) {
     const frozen = await freezeCompanyArtifactAttempt({ db: tx as unknown as Db, companyId, toolName: input.toolName,
       step, executionGeneration: stepRun.executionGeneration, requestId });
     if (!frozen) throw unprocessable('artifact_contract_required');
+    // [plan-tool-binding S1-9] Resolve the publication-verify receipt from the step definition
+    // before the attempt is stored: a refusal must leave no invocation, claim or dispatch evidence.
+    const parameters = await resolveAgentVerifyReceiptArguments(tx as unknown as Db, {
+      run, step, steps: execution.steps, frozen, stepRunId: stepRun.id, agentParameters: input.parameters });
     const metadata = artifactAttemptMetadata(stepRun.metadata, frozen);
     // A later invocation supersedes only this step's evidence, never an earlier QA step's.
     delete metadata.toolArtifactRequest; delete metadata.toolArtifactReceipt; delete metadata.toolResult; delete metadata.cacheHit;
-    Object.assign(metadata, { toolInvocation: { requestId, toolName: input.toolName, args: input.parameters,
+    Object.assign(metadata, { toolInvocation: { requestId, toolName: input.toolName, args: parameters,
       dispatchedAt: now.toISOString() }, toolQueue: { status: 'claimed', claimedAt: now.toISOString(), heartbeatRunId: heartbeat.id,
         executionGeneration: stepRun.executionGeneration, retryCount: stepRun.retryCount, iterationIndex: stepRun.iterationIndex } });
     await tx.update(workflowStepRuns).set({ lastDispatchRequestId: requestId, lastDispatchAttemptAt: now,
@@ -85,7 +120,7 @@ async function bindAttempt(input: CoreInput) {
       await resolveWorkflowToolStepArgs({ db: tx as unknown as Db, run, consumerStepRunId: scope.stepRunId,
         workflowSteps: execution.steps, step: { ...step, toolArgs: { input: `{$steps.${contract.inputStepId}.workProductPath}` } } });
     }
-    return { scope, run, stepRun, step, dispatch };
+    return { scope, run, stepRun, step, dispatch, parameters };
   });
 }
 
@@ -125,7 +160,8 @@ export async function executeAgentArtifactTool(input: CoreInput, execute: typeof
     const { scope } = binding;
     const { heartbeatRunId: _, ...coreInput } = input;
     const stepEnv = await resolveWorkflowRunStepEnv(input.db, scope);
-    const result = await execute({ ...coreInput, ...scope, artifactDispatch: binding.dispatch, issueId: binding.stepRun.issueId,
+    const result = await execute({ ...coreInput, parameters: binding.parameters, ...scope,
+      artifactDispatch: binding.dispatch, issueId: binding.stepRun.issueId,
       stepEnv: { ...stepEnv, PAPERCLIP_WORKFLOW_STEP_ID: scope.stepId } });
     return await storeResult(input.db, binding, result);
   } catch (error) {

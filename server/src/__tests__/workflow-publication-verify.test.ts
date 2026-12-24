@@ -3,11 +3,13 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
-import { effectIntents, issues, toolDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns } from '@paperwork/db';
+import { effectIntents, issues, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns } from '@paperwork/db';
 import type { ArtifactContract, ArtifactPublicationConfig } from '@paperwork/shared';
 import { fixture, database } from './helpers/qa-receipt-fixture.js';
+import { agentArtifactFixture } from './helpers/agent-artifact-tool-fixture.js';
 import { freezeArtifactAttempt } from '../services/workflow/artifact-contract-runtime.js';
 import { executeCoreWorkflowTool } from '../services/workflow/core-tool-executor.js';
+import { readObject } from '../services/workflow/core-tool-context.js';
 import { resolveWorkflowToolStepArgs } from '../services/workflow/tool-step-args.js';
 import { workProductService } from '../services/work-products.js';
 import { resolveMissionWorkProductPaths } from '../services/work-products/output-paths.js';
@@ -194,6 +196,145 @@ const verifyIdentity: ArtifactPublicationConfig['identity'] = {
   param: 'id', format: 'date-prefixed-slug', dateParam: 'expectedDate',
   sourcePathParam: 'idSourcePath', sourceFieldParam: 'idSourceField',
 };
+
+// [S1-9 part 1 / run 1c8d71ae] An undeclared verify step is governed by its frozen registered
+// contract: the receipt argument is a receipt reference, so the machine tool result wins over any
+// agent-registered copy, and an unresolved receipt never falls back to one.
+async function writePublisherCopy(sourcePath: string): Promise<string> {
+  const copyPath = path.join(path.dirname(sourcePath), '..', 'copy', 'published.json');
+  await mkdir(path.dirname(copyPath), { recursive: true });
+  await writeFile(copyPath, await readFile(sourcePath, 'utf8'));
+  return copyPath;
+}
+
+async function registerPublisherCopyOnNewIssue(f: Awaited<ReturnType<typeof setup>>, sourcePath: string): Promise<string> {
+  const db = database(), copyPath = await writePublisherCopy(sourcePath);
+  const [issue] = await db.insert(issues).values({ companyId: f.companyId, missionId: f.missionId,
+    title: 'Publish', status: 'done' }).returning();
+  await db.update(workflowStepRuns).set({ issueId: issue.id }).where(eq(workflowStepRuns.id, f.publishId));
+  await workProductService(db).createForIssue(issue.id, f.companyId, { provider: 'local_file',
+    type: 'document', title: 'published.json', status: 'active', metadata: { path: copyPath } });
+  return copyPath;
+}
+
+it('resolves an undeclared verify step receipt from the tool result when a copy competes', async () => {
+  const f = await setup(), db = database();
+  const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, f.runId));
+  await registerPublisherCopyOnNewIssue(f, f.published.artifactPath!);
+  const publisher = { id: 'publisher', toolArtifactContract: { schemaVersion: f.contract.resultSchemaVersion,
+    role: f.contract.role, inputStepId: 'source' } };
+  const verify = { id: 'inspector', dependsOn: ['publisher'],
+    toolArgs: { publishResultPath: '{$steps.publisher.workProductPath}' } };
+  const parameters = await resolveWorkflowToolStepArgs({ db, run, step: verify,
+    workflowSteps: [publisher, verify], consumerArtifactContract: f.verifyContract });
+  expect(parameters).toEqual({ publishResultPath: f.published.artifactPath });
+  const result = await f.invoke(parameters as Record<string, unknown>);
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  expect(result.artifactPath).toMatch(/\/verified.json$/);
+}, 45000);
+
+it('resolves an undeclared verify step with another argument and a selector on a different step', async () => {
+  const f = await setup(), db = database();
+  const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, f.runId));
+  await registerPublisherCopyOnNewIssue(f, f.published.artifactPath!);
+  const write = { id: 'write' };
+  const publisher = { id: 'publisher', dependencies: ['write'], toolArtifactContract: { schemaVersion: f.contract.resultSchemaVersion,
+    role: f.contract.role, inputStepId: 'source' } };
+  const verify = { id: 'inspector', dependsOn: ['publisher', 'write'],
+    toolArgs: { publishResultPath: '{$steps.publisher.workProductPath}', source: '{$steps.write.workProductPath}' },
+    workProductSelectors: { write: { type: 'document', title: 'content.json' } } };
+  const parameters = await resolveWorkflowToolStepArgs({ db, run, step: verify,
+    workflowSteps: [write, publisher, verify], consumerArtifactContract: f.verifyContract });
+  expect(parameters).toEqual({ publishResultPath: f.published.artifactPath, source: f.content });
+  const result = await f.invoke(parameters as Record<string, unknown>);
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+}, 45000);
+
+it('refuses an undeclared verify step whose publish step has no tool result, never the copy', async () => {
+  const f = await setup(), db = database();
+  const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, f.runId));
+  await registerPublisherCopyOnNewIssue(f, f.published.artifactPath!);
+  await db.update(workflowStepRuns).set({ metadata: {} }).where(eq(workflowStepRuns.id, f.publishId));
+  const publisher = { id: 'publisher' };
+  const verify = { id: 'inspector', dependsOn: ['publisher'],
+    toolArgs: { publishResultPath: '{$steps.publisher.workProductPath}' } };
+  await expect(resolveWorkflowToolStepArgs({ db, run, step: verify,
+    workflowSteps: [publisher, verify], consumerArtifactContract: f.verifyContract }))
+    .rejects.toThrow('could not resolve an active local workProduct');
+}, 45000);
+
+// Agent path: the agent calls the tool itself, so the server resolves the receipt argument from
+// the step definition and the frozen contract, overriding whatever the agent sent for it.
+async function redefineInspector<T extends { db: ReturnType<typeof database>; runId: string }>(
+  f: T, patch: Record<string, unknown>): Promise<void> {
+  const [run] = await f.db.select().from(workflowRuns).where(eq(workflowRuns.id, f.runId));
+  const [definition] = await f.db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, run.workflowId));
+  const steps = definition!.stepsJson as Array<Record<string, unknown>>;
+  await f.db.update(workflowDefinitions).set({ stepsJson: steps.map(step => step.id === 'inspector'
+    ? { ...step, toolArtifactContract: undefined, ...patch } : step) }).where(eq(workflowDefinitions.id, run.workflowId));
+}
+
+async function prepareAgentVerifyRun(f: Awaited<ReturnType<typeof agentArtifactFixture>>): Promise<{ publishedPath: string; copyPath: string }> {
+  const qa = await f.call('qa');
+  expect(qa.status, JSON.stringify(qa.body)).toBe(200);
+  await f.finish('qa');
+  const published = await f.call('publisher', f.publishArgs(qa.body.data.artifactPath));
+  expect(published.status, JSON.stringify(published.body)).toBe(200);
+  await f.finish('publisher');
+  const copyPath = await writePublisherCopy(published.body.data.artifactPath as string);
+  await workProductService(f.db).createForIssue(f.calls.publisher.issueId, f.companyId, { provider: 'local_file',
+    type: 'document', title: 'published.json', status: 'active', metadata: { path: copyPath } });
+  return { publishedPath: published.body.data.artifactPath as string, copyPath };
+}
+
+it('agent verify without declaration resolves the raw template the agent sent', async () => {
+  const f = await agentArtifactFixture();
+  await redefineInspector(f, {});
+  const { publishedPath } = await prepareAgentVerifyRun(f);
+  const verified = await f.call('inspector', { publishedRecord: '{$steps.publisher.workProductPath}' });
+  expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+  const step = await f.step('inspector');
+  expect(readObject(step.metadata.toolInvocation).args).toEqual({ publishedRecord: publishedPath });
+  expect(verified.body.data.scope).toMatchObject({ stepRunId: f.verifyId, requestId: step.lastDispatchRequestId });
+}, 45000);
+
+it('agent verify without declaration overrides the copy path the agent sent', async () => {
+  const f = await agentArtifactFixture();
+  await redefineInspector(f, {});
+  const { publishedPath, copyPath } = await prepareAgentVerifyRun(f);
+  const verified = await f.call('inspector', { publishedRecord: copyPath });
+  expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+  expect(readObject((await f.step('inspector')).metadata.toolInvocation).args)
+    .toEqual({ publishedRecord: publishedPath });
+}, 45000);
+
+it('agent verify without declaration keeps other agent arguments with a selector on another step', async () => {
+  const f = await agentArtifactFixture();
+  await redefineInspector(f, { workProductSelectors: { write: { type: 'document', title: 'content.json' } } });
+  const { publishedPath } = await prepareAgentVerifyRun(f);
+  const verified = await f.call('inspector', { publishedRecord: '{$steps.publisher.workProductPath}', expectedDate: '2026-10-01' });
+  expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+  expect(readObject((await f.step('inspector')).metadata.toolInvocation).args)
+    .toEqual({ publishedRecord: publishedPath, expectedDate: '2026-10-01' });
+}, 45000);
+
+it('agent verify without declaration refuses an unresolved receipt without storing an attempt', async () => {
+  const f = await agentArtifactFixture();
+  await redefineInspector(f, {});
+  const { copyPath } = await prepareAgentVerifyRun(f);
+  // The publish step no longer has a durable tool result: only the registered copy remains.
+  const publisherRow = await f.step('publisher');
+  const { toolResult: _dropped, ...keptMetadata } = publisherRow.metadata ?? {};
+  await f.db.update(workflowStepRuns).set({ metadata: keptMetadata }).where(eq(workflowStepRuns.id, f.publishId));
+  const before = await f.step('inspector');
+  const refused = await f.call('inspector', { publishedRecord: copyPath });
+  expect(refused.status).toBe(422);
+  expect(String(refused.body.error)).toContain('qa_publication_receipt_unavailable');
+  const after = await f.step('inspector');
+  expect(after.lastDispatchRequestId).toBe(before.lastDispatchRequestId);
+  expect(after.metadata?.toolInvocation).toBeUndefined();
+  expect(after.metadata?.toolQueue).toBeUndefined();
+}, 45000);
 
 it('resolves runOutputDir for publication-verify idSourcePath without creating effectIntents', async () => {
   const f = await setup('publishResultPath', '', { publishId: '20261001-article', verifyIdentity }), db = database();
