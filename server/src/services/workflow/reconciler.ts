@@ -6,7 +6,7 @@
  */
 
 import { type Db, workflowRuns, workflowStepRuns } from "@paperwork/db";
-import { eq, and, lt, sql } from "drizzle-orm";
+import { eq, and, lt, gte, inArray, or, sql } from "drizzle-orm";
 import { reconcileDeadlockedWorkflowRuns } from "./deadlock-reconciler.js";
 import { reconcileRunnableWorkflowStepWakeups } from "./runnable-step-wakeups-reconciler.js";
 import { reconcileDueWorkflowStepRetries } from "./retry-reconciler.js";
@@ -53,9 +53,13 @@ export interface ReconciliationResult {
  *
  * [주의] stuck 판정은 status='running' 이고 startedAt 이 (now - timeoutMinutes) 보다
  *        오래된 run. workflow_runs 에 updatedAt 이 없어 startedAt(시작시각) 기준이다.
- *        정상 진행 중이더라도 시작 후 timeoutMinutes(기본 60분)가 넘은 장기 워크플로우는
- *        stuck 으로 오판되어 force-fail 될 수 있으니, 장기 실행 워크플로우가 있다면
- *        timeoutMinutes 를 늘리거나 step/heartbeat 기반 판정으로 고도화할 것.
+ *        단 startedAt 하나로 끝나지 않는다 — 같은 시간 창 안에 (1) heartbeat/열린 이슈
+ *        실행 생존(liveStepRunClause), (2) 사람 대기 엔진 카드, (3) step 진행이 있으면
+ *        보호한다. (3)은 running/queued/completed 행의 started_at 또는 completed 행의
+ *        completed_at 이 cutoff 이후인 경우로, heartbeat·이슈 어느 쪽도 없는 tool step
+ *        도 창 안에서 시작/완료되고 있으면 실패 처리하지 않는다(사고 dabffa24: 시작 6초 만에
+ *        정산 실패). 창 안에 어떤 시작·완료도 없는 run(스킵 재오픈 직후 첫 step 시작 전 포함)은
+ *        여전히 stuck 실패 처리 대상이다 — 장기 실행 워크플로우라면 timeoutMinutes 를 늘릴 것.
  *
  * @param db - Database instance.
  * @param timeoutMinutes - Timeout in minutes before considering a run stuck.
@@ -165,6 +169,39 @@ export async function reconcileStuckWorkflowRuns(
       const boundaryStepRuns = boundaryEnabled
         ? await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id))
         : [];
+
+      // [S1-13] 창 안 step 진행 보호 — 두 스냅숏(pendingSteps/boundaryStepRuns) 적재 뒤,
+      //   settleStuckFailureCascade 직전에 1회의 bounded 조회로 판정한다. 창 안에 시작한
+      //   스텝은 조회가 잡고, 조회 뒤에 시작한 스텝은 스냅숏 불일치로 stale_observation 처리된다
+      //   (아무것도 쓰지 않는다). skipped/cancelled/failed 행은 진행이 아니다. 재디스패치는
+      //   started_at 을 갱신하지 않으므로(현 실행의 시작각 유지) 이 조건으로 run 을 못 살린다.
+      const progressingStep = await db
+        .select({ id: workflowStepRuns.id })
+        .from(workflowStepRuns)
+        .where(and(
+          eq(workflowStepRuns.workflowRunId, run.id),
+          or(
+            and(
+              inArray(workflowStepRuns.status, ["running", "queued", "completed"]),
+              gte(workflowStepRuns.startedAt, timeout),
+            ),
+            and(
+              eq(workflowStepRuns.status, "completed"),
+              gte(workflowStepRuns.completedAt, timeout),
+            ),
+          ),
+        ))
+        .limit(1)
+        .then((rows) => rows[0] ?? null);
+
+      if (progressingStep) {
+        results.push({
+          runId: run.id,
+          action: "skipped",
+          reason: "Workflow run has step progress inside the stuck window",
+        });
+        continue;
+      }
 
       results.push(await settleStuckFailureCascade(db, {
         run,
