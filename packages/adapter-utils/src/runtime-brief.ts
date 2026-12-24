@@ -56,6 +56,32 @@ function extractSchemaDefaults(schema: Record<string, unknown> | null): Record<s
   return defaults;
 }
 
+// [S6-2a] 실행 카드 requiredOutputs.verdict.required 판독 — 카드가 없거나 비정형이면 false (기존 문장 유지).
+function readIssueExecutionCardVerdictRequired(cardValue: unknown): boolean {
+  const card = asRecord(cardValue);
+  const requiredOutputs = asRecord(card?.requiredOutputs);
+  const verdict = asRecord(requiredOutputs?.verdict);
+  return verdict?.required === true;
+}
+
+// [S6-2a] step-closeout 줄의 공식 판정 안내. 판정이 필수인 QA 스텝에만 주소/순서 교정 텍스트를
+//   앞에 추가하고(판정 먼저 → step-closeout 나중), 판정이 필수가 아니거나 카드가 없으면
+//   기존 Atomic closeout 문장을 바이트 그대로 유지한다. 주소는 항상 /api 로 정확히
+//   끝나는 $PAPERCLIP_API_BASE_URL (paperclip-env.ts apiBaseUrl)을 쓴다 — PAPERCLIP_API_URL 은
+//   /api 유무가 설정마다 달라 /api/api/... 404 사고의 원인이었다.
+function buildStepCloseoutContractLines(input: {
+  verdictRequired: boolean;
+  issueId: string | null;
+}): string[] {
+  const atomicCloseoutLine = "Atomic closeout: call the step-closeout tool once with {issueId, status, comment, artifactPaths}; do not use separate artifact/comment/completion curl calls.";
+  if (!input.verdictRequired) return [atomicCloseoutLine];
+  const issueId = input.issueId ?? "{issueId}";
+  return [
+    `Official verdict first: POST $PAPERCLIP_API_BASE_URL/issues/${issueId}/workflow/verdict (the base already ends in /api; do not add another /api). A verdict in a step-closeout comment or in the last line of your answer is not an official verdict, even if another instruction of this step says so. A 404 on this verdict address means the address was built wrongly — correct it once; this applies to the verdict address only. If the corrected address still fails, do not close this step with step-closeout; report the step as blocked with the exact error.`,
+    atomicCloseoutLine,
+  ];
+}
+
 function buildWorkflowToolContractBrief(context: unknown) {
   const parsed = readRunToolContract(context);
   if (!parsed) return null;
@@ -107,12 +133,26 @@ function buildWorkflowToolContractBrief(context: unknown) {
   const workflowStepArgsJson = stringifyBriefJson(rawWorkflowStepArgs);
   const effectiveParametersJson = stringifyBriefJson(effectiveParameters);
 
+  // [S6-2a] 같은 컨텍스트의 실행 카드에서 판정 필수 여부를 읽는다. 툴 컨트랙트에 issueId 가
+  //   없는 구 계약은 컨텍스트(매니페스트/직접) issueId 로 대체하고, 그마저 없으면 {issueId} 토큰.
+  const contextRecord = asRecord(context);
+  const verdictRequired = contextRecord !== null
+    && readIssueExecutionCardVerdictRequired(contextRecord.paperclipIssueExecutionCard);
+  const contextIssueId = contextRecord !== null
+    ? asString(asRecord(contextRecord.paperclipStepInputManifest)?.issueId ?? contextRecord.issueId)
+    : null;
+
   return joinPromptSections([
     "Workflow tool-call contract:",
     asString(contract.stepName) ? `Step: ${asString(contract.stepName)}` : asString(contract.stepId) ? `Step: ${asString(contract.stepId)}` : null,
     toolNames.length > 0 ? `Allowed workflow tools: ${toolNames.join(", ")}` : null,
     ...toolLines,
-    toolNames.includes("step-closeout") ? "Atomic closeout: call the step-closeout tool once with {issueId, status, comment, artifactPaths}; do not use separate artifact/comment/completion curl calls." : null,
+    ...(toolNames.includes("step-closeout")
+      ? buildStepCloseoutContractLines({
+        verdictRequired,
+        issueId: parsed.issueId ?? contextIssueId,
+      })
+      : []),
     `Workflow step args: ${workflowStepArgsJson}`,
     `Effective HTTP parameters: ${effectiveParametersJson}`,
     "Use these as HTTP `parameters` unless the assigned issue explicitly overrides them.",
