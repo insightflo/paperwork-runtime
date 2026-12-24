@@ -16,7 +16,7 @@ import { providerBackoffClaimGate } from "./heartbeat-overload-backoff.js";
 import { createHeartbeatC5SharedAdmission, mergeHeartbeatRootNotifications } from "./heartbeat-c5-runtime-context.js";
 import {
   assertHeartbeatRecoveryAdmission, claimAvailableHeartbeatRuns, claimQueuedRunWithRecoveryGuard,
-  type MergedQueueRunCandidate,
+  type ClaimOutcome, type MergedQueueRunCandidate,
 } from "./heartbeat-recovery-guard.js";
 import { createReplacementRootNotifications, currentReplacementRootNotifications, isQaCorrectionRootOwnerRequired, type ReplacementRootNotifications } from "./issue-assignment-wakeup.js";
 import { QaCorrectionClaimRejected, withQaCorrectionClaimRoot } from "./workflow/control-flow/qa-correction-claim-root.js";
@@ -72,6 +72,70 @@ export type HeartbeatQueueClaimDeps = {
   readonly getDrainC5RootNotifications: () => (notifications: ReplacementRootNotifications) => Promise<void>;
   readonly getFollowupQueueDeps: () => HeartbeatFollowupQueueDeps;
 };
+
+export const CLAIM_HOLD_EVENT_TYPE = "queue_claim_held";
+export const CLAIM_HOLD_EVENT_LAYER = "queue_claim";
+export const CLAIM_HOLD_REASON_CODES = [
+  "c5_held",
+  "unknown",
+  "root_deferred",
+  "blocked_primary",
+  "pacing",
+  "retry_backoff",
+] as const;
+export type ClaimHoldReasonCode = (typeof CLAIM_HOLD_REASON_CODES)[number];
+
+/** Fixed event reason for every claim refusal that leaves the run queued. c5_unknown is an
+ *  unknown error, so its code is `unknown`; an error message is never used as a reason. */
+export function claimHoldReasonCode(outcome: ClaimOutcome): ClaimHoldReasonCode | null {
+  if (outcome.kind === "c5_held") return "c5_held";
+  if (outcome.kind === "c5_unknown") return "unknown";
+  if (outcome.kind === "root_deferred") return "root_deferred";
+  if (outcome.kind === "waiting") {
+    if (outcome.reason === "blocked_primary") return "blocked_primary";
+    if (outcome.reason === "pacing") return "pacing";
+    if (outcome.reason === "retry_backoff") return "retry_backoff";
+    return "unknown";
+  }
+  return null;
+}
+
+type ClaimHoldRun = Pick<HeartbeatRunRow,
+  "id" | "companyId" | "issueId" | "wakeupRequestId" | "workflowStepRunId" | "contextSnapshot" | "error">;
+type ClaimHoldEventWriter = (
+  input: Parameters<HeartbeatQueueClaimDeps["recordQueueTransitionEvent"]>[0],
+) => Promise<void>;
+
+/** One structured event per run and reason code. The write is isolated: a failing event
+ *  writer must never abort the claim pass. */
+export async function recordClaimHoldForOutcome(
+  write: ClaimHoldEventWriter,
+  run: ClaimHoldRun,
+  outcome: ClaimOutcome,
+): Promise<ClaimHoldReasonCode | null> {
+  const code = claimHoldReasonCode(outcome);
+  if (!code) return null;
+  try {
+    await write({
+      companyId: run.companyId,
+      missionId: readNonEmptyString(parseObject(run.contextSnapshot).missionId),
+      issueId: run.issueId,
+      wakeupRequestId: run.wakeupRequestId,
+      heartbeatRunId: run.id,
+      workflowStepRunId: run.workflowStepRunId,
+      eventType: CLAIM_HOLD_EVENT_TYPE,
+      layer: CLAIM_HOLD_EVENT_LAYER,
+      decision: "queued",
+      reason: code,
+      reasonCode: code,
+      idempotencyKey: `queue-claim-held:${run.id}:${code}`,
+      payload: { schemaVersion: 1, reasonCode: code },
+    });
+  } catch (error) {
+    logger.warn({ err: error, runId: run.id, reasonCode: code }, "queue_claim_hold_event_failed");
+  }
+  return code;
+}
 
 /** [WAKE-STARVATION-1224] 병합 큐 순서 키: linked wake 의 class/requestedAt, 없으면 run 자체
  *   mission/workflow 필드와 createdAt. 읽기 상한이 없으므로 wake 뒤의 같은 미션 run 도 walk 에 들어간다. */
@@ -145,7 +209,10 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     const backoffGate = providerBackoffClaimGate(run.contextSnapshot, new Date(), run.retryOfRunId);
     // [WAKE-STARVATION-1224] 사전-클레임 대기 세 가지는 not_claimed 정지 대신 waiting 스킵 결과로
     //   돌려준다 — 병합 큐 walk 가 같은 pass 의 뒤 항목을 계속 시도하게 한다.
-    if (backoffGate === "wait" || backoffGate === "invalid") return { kind: "waiting" as const, reason: "retry_backoff" as const };
+    if (backoffGate === "wait" || backoffGate === "invalid") {
+      await recordClaimHoldForOutcome(recordQueueTransitionEvent, run, { kind: "waiting", reason: "retry_backoff" });
+      return { kind: "waiting" as const, reason: "retry_backoff" as const };
+    }
     const ownerRuntime = c5OwnerRuntime;
     if (is(db, PgTransaction) && !ownerRuntime) {
       // Validate correction ancestry before registering; a savepoint cannot own execution.
@@ -161,6 +228,7 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
         return { kind: "not_claimed" as const };
       }
       // Keep the durable row queued for the owning root drain or scheduler after commit.
+      await recordClaimHoldForOutcome(recordQueueTransitionEvent, run, { kind: "root_deferred" });
       return { kind: "root_deferred" as const };
     }
     // [PROVIDER-OUTAGE-FAILOVER S2a] 1차 target 이 blocked 되어 있으면 대체/대기 결정을 pacing 보다
@@ -168,7 +236,10 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     //   대기 사유면 클레임하지 않는다(실패 run 도 만들지 않는다). 거부된 클레임은 프로브를 반납한다.
     const agent = await getAgent(run.agentId);
     const blockedPrimary = await resolveBlockedPrimaryClaim({ db, run, agent });
-    if (blockedPrimary.kind === "wait") return { kind: "waiting" as const, reason: "blocked_primary" as const };
+    if (blockedPrimary.kind === "wait") {
+      await recordClaimHoldForOutcome(recordQueueTransitionEvent, run, { kind: "waiting", reason: "blocked_primary" });
+      return { kind: "waiting" as const, reason: "blocked_primary" as const };
+    }
     const claimRun = blockedPrimary.run;
     const releaseBlockedPrimaryProbe = () => {
       if (blockedPrimary.kind === "proceed" && blockedPrimary.probeAcquired) {
@@ -178,6 +249,7 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     const pacingTarget = resolveProviderPacingTarget(claimRun, agent);
     if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) {
       releaseBlockedPrimaryProbe();
+      await recordClaimHoldForOutcome(recordQueueTransitionEvent, run, { kind: "waiting", reason: "pacing" });
       return { kind: "waiting" as const, reason: "pacing" as const };
     }
     const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
@@ -197,6 +269,9 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
     //   heartbeat.ts 의 반납은 절대 일어나지 않고 리스가 15분 붙잡힌다(검증자 D1 잔건).
     if (result.kind !== "claimed") {
       releaseBlockedPrimaryProbe();
+    }
+    if (result.kind !== "claimed") {
+      await recordClaimHoldForOutcome(recordQueueTransitionEvent, claimRun, result);
     }
     if (result.kind === "claimed") globalProviderPacingTracker.acquire(result.run.id, pacingTarget.key, result.run.agentId);
     if (sharedAdmission && notificationSink) mergeHeartbeatRootNotifications(notificationSink, sharedAdmission.outerNotifications);
