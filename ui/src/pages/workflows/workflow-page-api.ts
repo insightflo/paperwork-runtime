@@ -54,8 +54,13 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
       }
       throw new Error(`Unsupported workflow data key: ${key}`);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError : new Error(String(nextError)));
-      setData(null);
+      const error = nextError instanceof Error ? nextError : new Error(String(nextError));
+      // [S7-1 U2] 실패한 갱신은 이미 불러온 데이터를 유지한다 — 전체 오류 화면은 데이터가 없을
+      //   때뿐이고(Workflows.tsx 가 판단) 오류 상태는 여전히 기록된다.
+      setError(error);
+      // [S7-1 U2] 호출자(예: refreshOverview)가 실패를 알 수 있게 거절한다. 상태는 위에서 이미
+      //   기록했으므로 여기서 삼키지 않는다.
+      throw error;
     } finally {
       setLoading(false);
     }
@@ -64,7 +69,8 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    void refresh().finally(() => {
+    // [S7-1 U2] 초기 로드 실패는 refresh 안에서 error 상태로 기록된다 — 미처리 거절만 막는다.
+    void refresh().catch(() => undefined).finally(() => {
       if (cancelled) return;
     });
     return () => {

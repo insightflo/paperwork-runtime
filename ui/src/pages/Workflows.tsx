@@ -143,6 +143,49 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
   );
 }
 
+/**
+ * [S7-1 U2] 갱신 조정기 — 갱신이 이미 실행 중이면 곧바로 돌아가지 않고 실행 중인 것을 기다린
+ *   뒤 정확히 한 번 더 로드한다(여러 대기 호출자가 같은 후속 로드를 공유). 그 덕분에
+ *   await refresh() 가 돌아온 시점에 그 호출 이후에 시작된 로드가 완료돼 있다 — 이력 복원
+ *   (U3)이 새 행을 읽는 전제다. startLoad 는 매 호출마다 실제 로드를 시작하고 그 결과(거절
+ *   포함)를 그대로 돌려줘야 한다. 선행 로드가 실패해도 후속 로드는 계속된다 — 선행 실패는 선행을
+ *   기다린 최초 호출자에게 이미 전달됐기 때문이다.
+ */
+export function createSharedRefreshCoordinator(
+  startLoad: () => Promise<void>,
+): () => Promise<void> {
+  let inflight: Promise<void> | null = null;
+  let followUp: Promise<void> | null = null;
+  async function refresh(): Promise<void> {
+    if (inflight) {
+      if (!followUp) {
+        followUp = (async () => {
+          try {
+            await inflight;
+          } catch {
+            // 선행 로드의 실패는 그 로드를 직접 기다린 최초 호출자에게 전달된다. 후속 로드는 계속한다.
+          } finally {
+            followUp = null;
+            inflight = null;
+          }
+          await refresh();
+        })();
+      }
+      return followUp;
+    }
+    const load = (async () => {
+      await startLoad();
+    })();
+    inflight = load;
+    try {
+      await load;
+    } finally {
+      if (inflight === load) inflight = null;
+    }
+  }
+  return refresh;
+}
+
 export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const companyCtx = useContext(CompanyContext);
   const canWrite = companyCtx?.canWrite ?? false;
@@ -169,16 +212,24 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const [labels, setLabels] = useState<LabelOption[]>([]);
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
 
-  async function refreshOverview(): Promise<void> {
-    if (isRefreshing) {
-      return;
-    }
-    setIsRefreshing(true);
-    try {
-      await overview.refresh();
-    } finally {
-      setIsRefreshing(false);
-    }
+  // [S7-1 U2] 갱신 조정 — 실행 중인 갱신을 기다렸따 정확히 한 번 더 로드한다(대기 호출자 공유).
+  //   overview.refresh 는 companyId(paramsKey)가 바뀔 때만 교체되므로 조정기도 그 때 새로 만든다.
+  //   setIsRefreshing 은 useState setter 라 안정적이다(의존성 목록에 넣지 않는다).
+  const refreshOverview = useMemo(
+    () => createSharedRefreshCoordinator(async () => {
+      setIsRefreshing(true);
+      try {
+        await overview.refresh();
+      } finally {
+        setIsRefreshing(false);
+      }
+    }),
+    [overview.refresh],
+  );
+
+  /** [S7-1 U2] 버튼 등 void 문맥에서 쓰는 래퍼 — 갱신 실패(거절)를 미처리로 남기지 않는다. */
+  function runOverviewRefresh(): void {
+    void refreshOverview().catch(() => undefined);
   }
 
   useEffect(() => {
@@ -248,11 +299,13 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const filteredWorkflows = workflowStatusFilter === "active" ? activeWorkflows : archivedWorkflows;
 
   if (shouldShowWorkflowLoadingState(overview.loading, overview.data !== null)) {
-    return <WorkflowLoadingState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview} />;
+    return <WorkflowLoadingState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh} />;
   }
 
-  if (overview.error) {
-    return <WorkflowErrorState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview} message={`Failed to load workflows: ${overview.error.message}`} onRetry={refreshOverview} />;
+  // [S7-1 U2] 전체 오류 화면은 데이터가 없을 때뿐 — 실패한 수동 갱신은 이미 표시 중인 데이터를
+  // 유지한다(workflow-page-api). 데이터가 있으면 페이지는 그대로 렌더된다.
+  if (overview.error && !overview.data) {
+    return <WorkflowErrorState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh} message={`Failed to load workflows: ${overview.error.message}`} onRetry={runOverviewRefresh} />;
   }
 
   const data = {
@@ -297,7 +350,7 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
       <style data-wf-cockpit-style="true">{COCKPIT_CSS}</style>
       <WorkflowControlBar runningCount={scopedActiveRuns.length} workflowCount={filteredWorkflows.length} runCount={scopedRecentRuns.length}
         showHelp={showHelp} onToggleHelp={() => setShowHelp(!showHelp)} showNewWorkflowForm={showNewWorkflowForm} onNewWorkflow={() => { if (!canWrite) return; setShowNewWorkflowForm(true); }}
-        isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview}
+        isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh}
         canWrite={canWrite} currentRole={currentRole} />
       <WorkflowsHarnessHeaderStrip companyId={companyId} className="mx-3.5 mt-2" />
       <section
