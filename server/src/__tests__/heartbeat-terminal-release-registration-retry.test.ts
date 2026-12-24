@@ -157,6 +157,7 @@ describe("terminal release work-product registration retry", () => {
     expect(synced).toMatchObject({ executionGeneration: 0, retryCount: 0, iterationIndex: 0 });  // 시도 카운터 유지
     const [continuation] = await continuationFor(w, run!.id);
     expect(continuation).toBeDefined();  // terminalSource 종료의 manifest
+    await pollFor(() => retryWakes(w), rows => rows.length === 1, "parked retry wake");  // [경합 제거] un-pause 전에 파킹된 큐 행이 커밋됐는지 기다린다 — resume 이 빈 큐를 보면 행이 방치된다.
     await db.update(agents).set({ status: "active" }).where(eq(agents.id, w.agentId));  // [파킹 해제]
     await fixture.heartbeat.resumeQueuedRuns(w.agentId);  // 큐 재개: 파킹된 재시도 웨이크의 run 승격
     // settle 경로가 영수증 직후 스스로 drain 을 돌리므로(in-band), 웨이크는 유계 폴링으로 기다린다.
