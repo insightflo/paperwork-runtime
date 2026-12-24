@@ -28,6 +28,11 @@ const describeEmbeddedPostgres = support.supported ? describe : describe.skip;
 type Db = ReturnType<typeof createDb>;
 type NonExecCode = "turn_budget_exceeded" | "per_call_time_fuse_exceeded" | "adapter_failed";
 
+// [flaky-tests-1224 항목4] 랜덤 hex 3자 prefix는 짧아서 같은 파일 내 두 seed가
+//   companies_issue_prefix_idx 유일 제약에 충돌할 수 있다(붕괴 확률 ~파일당 2%).
+//   회사별 1씩 증가하는 카운터를 앞세워 항상 유일하게 만든다(text 컬럼 — 길이·문자 규칙 위반 없음).
+let seedCounter = 0;
+
 const DEFAULT_ADAPTER_CONFIG = {
   command: "pi",
   provider: "openai",
@@ -47,7 +52,7 @@ async function seed(db: Db, adapterConfig: Record<string, unknown> = DEFAULT_ADA
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  const prefix = `P59B${companyId.replace(/-/g, "").slice(0, 3).toUpperCase()}`;
+  const prefix = `P59B${String(++seedCounter)}${companyId.replace(/-/g, "").slice(0, 3).toUpperCase()}`;
   await db.insert(companies).values({ id: companyId, name: "P059b Co", issuePrefix: prefix, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({
     id: agentId, companyId, name: "P059b Agent", role: "engineer", status: "active",
@@ -108,6 +113,22 @@ async function waitForChildRun(db: Db, parentRunId: string) {
   return [];
 }
 
+// [flaky-tests-1224 항목2] 후계 이벤트도 부모 런 종결 이후에야 폴백 처리가 기록한다 —
+//   고정 settle 직후 즉시 검사 대신 유한 폴(5s)로 기다린다(부재 검사는 기존 settle 유지).
+async function waitForRunEvent(
+  db: Db,
+  runId: string,
+  matches: (event: typeof heartbeatRunEvents.$inferSelect) => boolean,
+) {
+  const deadline = Date.now() + 5_000;
+  let events = await eventsOf(db, runId);
+  while (!events.some(matches) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+    events = await eventsOf(db, runId);
+  }
+  return events;
+}
+
 const CODES: readonly NonExecCode[] = ["turn_budget_exceeded", "per_call_time_fuse_exceeded", "adapter_failed"];
 const MATRIX = CODES.flatMap((first) => CODES.map((second) => [first, second] as const));
 
@@ -164,7 +185,11 @@ describeEmbeddedPostgres("P0-59b universal 3x3 consecutive-2 non-executable fall
       fallbackModel: "model-fallback-1",
       [EXECUTION_TARGET_CONTEXT_KEY]: { adapterType: "pi_local", provider: "anthropic", model: "model-fallback-1" },
     });
-    const secondEvents = await eventsOf(db, secondRunId);
+    const secondEvents = await waitForRunEvent(db, secondRunId, (e) => {
+      const p = e.payload as Record<string, unknown> | null;
+      return p?.consecutiveFailureCount === 2 && Array.isArray(p.consecutiveErrorCodes)
+        && p.consecutiveErrorCodes[0] === secondCode && p.consecutiveErrorCodes[1] === firstCode;
+    });
     expect(secondEvents.some((e) => {
       const p = e.payload as Record<string, unknown> | null;
       return p?.consecutiveFailureCount === 2 && Array.isArray(p.consecutiveErrorCodes)

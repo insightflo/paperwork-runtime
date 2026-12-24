@@ -220,7 +220,9 @@ describe("atomic issue-less recovery (isolated Postgres)", () => {
 
     const accepted = await retryQueuedTool(s);
     expect(accepted).not.toBeNull();
-    let [step] = await stepRows(s);
+    // Rows are ordered by random id: read the retried step, not the first row.
+    const retriedStep = async () => (await stepRows(s)).find((row) => row.id === s.stepRunId);
+    let step = await retriedStep();
     expect(step).toMatchObject({ status: "pending", executionGeneration: 1, lastDispatchRequestId: null });
     expect(step!.metadata?.ownerToolRetry).toMatchObject({ schemaVersion: 1, executionGeneration: 1,
       ownerActionIssueId: s.recoveryIssueId, decisionEventId: s.decisionEventId });
@@ -233,7 +235,7 @@ describe("atomic issue-less recovery (isolated Postgres)", () => {
 
     setWorkflowToolStepExecutor(vi.fn().mockResolvedValue({ accepted: true }));
     await reconcileDueWorkflowStepRetries(db);
-    [step] = await stepRows(s);
+    step = await retriedStep();
     expect(step).toMatchObject({ status: "running" });
     expect(step!.lastDispatchRequestId).toBeTruthy();
     expect(step!.metadata?.toolQueue).toMatchObject({ status: "queued" });

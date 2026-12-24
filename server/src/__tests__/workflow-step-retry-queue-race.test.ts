@@ -24,6 +24,17 @@ import {
 } from "./helpers/workflow-step-retry-issue-fixture.js";
 import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { readWorkflowRetryMetadata } from "../services/workflow/retry-policy.js";
+import { DEFERRED_WAKE_CONTEXT_KEY } from "../services/heartbeat.js";
+import { promoteQueuedWakeupRequest as promoteViaQueue } from "../services/heartbeat-followup-queue.js";
+import {
+  promoteQueuedWakeupRequest as promoteFollowupWake,
+  type HeartbeatFollowupPromotionDeps,
+} from "../services/heartbeat-followup-promotion.js";
+import { enrichWakeContextSnapshot } from "../services/heartbeat-wake-context.js";
+import { isWorkflowStepResumeWake } from "../services/heartbeat-workflow-resume-wake.js";
+import { ISSUE_RUN_START_STATUSES, PROMOTED_REJECT_ISSUE_STATUSES } from "../services/heartbeat-queue-lifecycle.js";
+import { budgetService } from "../services/budgets.js";
+import type { HeartbeatFollowupQueueDeps } from "../services/heartbeat-followup-queue.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
@@ -51,6 +62,65 @@ describeEP("workflow step retry queue race", () => {
     return row;
   }
 
+  /**
+   * [flake 2026-12-24, PR 1684 run 51519074864] The seeded attempt starts a real background
+   * execution (claim -> executeRun -> adapter). Its ending chain writes late: the run-start
+   * write sets the agent "running" unconditionally, finalizeAgentStatus is a read-then-write,
+   * and the terminal-release continuation promotes queued wakes once the agent looks free.
+   * If that chain is still in flight when the retry wake exists, it can overwrite the pause
+   * and promote the wake — and since #1683 the promotion also moves the step to running.
+   * So the first two tests settle that chain before the retry is seeded: bounded wait until
+   * the agent has no queued or running run, no queued or deferred wake, and its status is
+   * not running; then re-establish the pause and require it to hold (the two unguarded agent
+   * status writes can still land right after the conditions pass).
+   */
+  async function agentHasNoLiveWork(agentId: string) {
+    const [agent] = await db.select({ status: agents.status }).from(agents).where(eq(agents.id, agentId));
+    const runs = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    const wakes = await db.select({ status: agentWakeupRequests.status }).from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, agentId));
+    return agent?.status !== "running"
+      && !runs.some((row) => row.status === "queued" || row.status === "running")
+      && !wakes.some((row) => row.status === "queued" || row.status === "deferred_issue_execution");
+  }
+
+  async function settleSeededAttemptAndPauseAgent(agentId: string) {
+    await vi.waitFor(async () => {
+      if (!(await agentHasNoLiveWork(agentId))) throw new Error("seeded attempt has not settled yet");
+    }, { timeout: 45_000, interval: 50 });
+    // A terminal run row alone is not enough: the ending chain can still hold a read-then-write
+    // on the agent status. Re-establish the pause and require it to hold together with the
+    // settled state across a bounded re-check window.
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      await db.update(agents).set({ status: "paused", updatedAt: new Date() }).where(eq(agents.id, agentId));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (await agentHasNoLiveWork(agentId)) {
+        const [agent] = await db.select({ status: agents.status }).from(agents).where(eq(agents.id, agentId));
+        if (agent?.status === "paused") return;
+      }
+    }
+    throw new Error(`agent ${agentId} did not stay paused after the seeded attempt settled`);
+  }
+
+  /** Real queue-level deps (admission, budget, mission gates) around the shared promotion. */
+  function queueDeps(): HeartbeatFollowupQueueDeps {
+    const promotionDeps: HeartbeatFollowupPromotionDeps = {
+      deferredWakeContextKey: DEFERRED_WAKE_CONTEXT_KEY,
+      issueRunStartStatuses: ISSUE_RUN_START_STATUSES,
+      enrichWakeContextSnapshot,
+      resolveSessionBeforeForWakeup: async () => null,
+    };
+    return {
+      db,
+      deferredWakeContextKey: DEFERRED_WAKE_CONTEXT_KEY,
+      promotedRejectIssueStatuses: PROMOTED_REJECT_ISSUE_STATUSES,
+      enrichWakeContextSnapshot,
+      isWorkflowStepResumeWake,
+      getInvocationBlock: budgetService(db).getInvocationBlock,
+      promote: (tx, input) => promoteFollowupWake(promotionDeps, tx, input),
+    };
+  }
+
   async function retryEvents(workflowRunId: string) {
     return db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.workflowRunId, workflowRunId),
@@ -69,8 +139,9 @@ describeEP("workflow step retry queue race", () => {
 
   it("marks retry dispatching from exact accepted wake evidence and stays stable on repeated sync", async () => {
     const seeded = await seedIssueBackedRetryWorkflow(db, companyId, { maxRetries: 2 });
-    await failIssueBackedAttempt(db, companyId, seeded.stepRunId);
     await db.update(agents).set({ status: "paused" }).where(eq(agents.id, seeded.agentId));
+    await settleSeededAttemptAndPauseAgent(seeded.agentId);
+    await failIssueBackedAttempt(db, companyId, seeded.stepRunId);
 
     await syncWorkflowRunState(db, seeded.workflowRunId);
 
@@ -111,7 +182,52 @@ describeEP("workflow step retry queue race", () => {
     expect(["queued", "claimed"]).toContain(wakes[0].status);
     if (wakes[0].status === "queued") expect(wakes[0].runId).toBeNull();
     if (wakes[0].status === "claimed") expect(wakes[0].runId).not.toBeNull();
-  });
+  }, 60_000);
+
+  it("a promoted retry wake moves its step to running while the retry stays dispatching", async () => {
+    // Same retry as the previous test: the agent is paused when the retry wake is queued.
+    const seeded = await seedIssueBackedRetryWorkflow(db, companyId, { maxRetries: 2 });
+    await db.update(agents).set({ status: "paused" }).where(eq(agents.id, seeded.agentId));
+    await settleSeededAttemptAndPauseAgent(seeded.agentId);
+    await failIssueBackedAttempt(db, companyId, seeded.stepRunId);
+
+    await syncWorkflowRunState(db, seeded.workflowRunId);
+
+    const [firstWake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, retryKey(seeded.stepRunId, 1)));
+    expect(firstWake).toMatchObject({ status: "queued", runId: null, workflowStepRunId: seeded.stepRunId });
+
+    // The agent becomes free and the queue promotes the wake. This is the promotion only:
+    // the promoted run is created queued and is never claimed, so it cannot reach a real
+    // adapter and cannot end before the assertions below.
+    await db.update(agents).set({ status: "active", updatedAt: new Date() }).where(eq(agents.id, seeded.agentId));
+    const [freeAgent] = await db.select().from(agents).where(eq(agents.id, seeded.agentId));
+    const promotedRun = await promoteViaQueue(queueDeps(), freeAgent!, firstWake.id);
+    expect(promotedRun).toMatchObject({ status: "queued", issueId: seeded.issueId, agentId: seeded.agentId });
+
+    const [promotedWake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, firstWake.id));
+    expect(promotedWake).toMatchObject({ runId: promotedRun!.id });
+    expect((await step(seeded.stepRunId)).status).toBe("running");
+
+    await syncWorkflowRunState(db, seeded.workflowRunId);
+
+    const after = await step(seeded.stepRunId);
+    const retryMeta = readWorkflowRetryMetadata((after.metadata as Record<string, unknown>).workflowRetry);
+    const wakes = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, retryKey(seeded.stepRunId, 1)));
+    const events = await retryEvents(seeded.workflowRunId);
+    expect(after.status).toBe("running");
+    expect(after.retryCount).toBe(1);
+    expect(retryMeta?.state).toBe("dispatching");
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0].runId).toBe(promotedRun!.id);
+    expect(events).toHaveLength(1);
+
+    // Drain: the promoted run was never started; settle it and its wake so no queued work lingers.
+    await db.update(heartbeatRuns).set({ status: "failed", finishedAt: new Date(), error: "retry queue race test drain", updatedAt: new Date() })
+      .where(eq(heartbeatRuns.id, promotedRun!.id));
+    await db.update(agentWakeupRequests).set({ status: "completed", finishedAt: new Date(), updatedAt: new Date() })
+      .where(eq(agentWakeupRequests.id, firstWake.id));
+  }, 60_000);
+
   it("accepts the real deferred_issue_execution retry wake and stays dispatching across repeated syncs", async () => {
     const seeded = await seedIssueBackedRetryWorkflow(db, companyId, { maxRetries: 2, delaySeconds: 1 });
     await failIssueBackedAttempt(db, companyId, seeded.stepRunId);

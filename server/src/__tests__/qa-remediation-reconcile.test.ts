@@ -143,11 +143,20 @@ async function seedLegacyRefireWake(w: World, mode: "queued" | "finished" | "pay
 }
 
 describe("reconcileQaRemediationReservation", () => {
-  beforeAll(async () => { owned = await createQaCorrectionTestDb(); }, 120000);
+  let firstWorld: World;
+  beforeAll(async () => {
+    owned = await createQaCorrectionTestDb();
+    // [flaky-tests-1224 항목3] 첫 테스트의 seedWorld는 입장 드레인(admission) 콜드스타트를
+    //   물고 있다(실측: 첫 호출 3977ms·이후 안정 상태 ~800–1700ms) — 부하 러너에서
+    //   이 콜드스타트가 10s 테스트 예산을 넘겨 플레이크했다. 세계 생성을 120s 예산의
+    //   beforeAll로 옮겨 첫 테스트는 reconcile(실측 ~284ms)만 남게 한다. 세계 내용·
+    //   검증은 동일하고 전역 testTimeout(10s)과 다른 테스트의 시간제한은 그대로다.
+    firstWorld = await seedWorld();
+  }, 120000);
   afterAll(async () => { await Promise.all([...fixtureClosers].map(close => close())); for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }); await owned?.close(); }, 120000);
 
   it("completes durably once; reentry recognizes the committed completion; no precommit wake execution", async () => {
-    const w = await seedWorld();
+    const w = firstWorld;
     const first = asCompleted(await reconcile(w));
     expect(first.created).toBe(true);
     expect(first.publication[0]).toMatchObject({ file: w.file, status: "applied" });
