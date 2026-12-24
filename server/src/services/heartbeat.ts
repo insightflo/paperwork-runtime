@@ -3919,9 +3919,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         terminalReleaseCommitEligible = true;
       }
 
-      // [S1-11 rework 1] closeout run의 정리 정산은 이슈를 몰래 빼앗지 않는다: 잠긴 이슈 행에서
-      //   다른 실행 run의 소유가 확인되면 이슈·소유칸·댓글·대기 wake 를 그대로 두고 홍보 없이
-      //   반환한다(run 자체는 정상 정산). 판정은 이 트랜잭션 안에서 잠긴 행 기준이다.
+      // [S1-11 rework 1 / S1-12] succeeded run의 정리 정산은 이슈를 몰래 빼앗지 않는다: 잠긴 이슈 행에서
+      //   다른 run 소유가 확인되면(closeout 소스는 모든 소유자, 그 외 succeeded run은 LIVE 소유자만)
+      //   이슈·소유칸·댓글·대기 wake를 그대로 두고 반환한다(세부 규칙은 helper 주석, 실패류는 CMP-328).
       if (await shouldHoldCloseoutIssueForOtherOwner(tx, run, issue, { skipLocked })) {
         return { promotedRun: null };
       }
