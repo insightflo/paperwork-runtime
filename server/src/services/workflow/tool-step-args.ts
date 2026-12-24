@@ -35,12 +35,16 @@ type WorkflowArgRun = {
   metadata?: Record<string, unknown> | null;
 };
 
-/** Receipt references resolve through verified machine results, never work-product copies. */
+/** Receipt references resolve through verified machine results, never work-product copies.
+ *  [plan-tool-binding S1-9] An undeclared step is governed by its frozen registered contract:
+ *  when that contract is publication-verify, the receipt argument counts as a receipt reference
+ *  exactly as if the step had declared it. A declaration with a different role keeps the legacy
+ *  result (no receipt resolution). */
 function readVerifyReceiptReferences(step: WorkflowArgStep, consumerArtifactContract: unknown,
   args: unknown, references: Set<string>): Set<string> {
   const declared = step.toolArtifactContract;
-  if (declared === null || typeof declared !== "object"
-    || (declared as Record<string, unknown>).role !== "publication-verify") return new Set();
+  if (declared !== undefined && (declared === null || typeof declared !== "object"
+    || (declared as Record<string, unknown>).role !== "publication-verify")) return new Set();
   const parsed = artifactContractSchema.safeParse(consumerArtifactContract);
   if (!parsed.success || parsed.data.role !== "publication-verify") return new Set();
   const receiptParam = parsed.data.consumerParams?.receipt;
