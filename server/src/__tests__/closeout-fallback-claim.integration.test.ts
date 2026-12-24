@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   agents, agentWakeupRequests, companies, createDb, heartbeatRuns, instanceSettings,
-  issues, missions, workflowDefinitions, workflowRuns, type Db,
+  issueComments, issues, missions, workflowDefinitions, workflowRuns, type Db,
 } from "@paperwork/db";
 import type { AdapterExecutionContext } from "../adapters/types.js";
 import { heartbeatService } from "../services/heartbeat.js";
@@ -115,6 +115,36 @@ async function runRow(id: string) {
   return (await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id)))[0] ?? null;
 }
 
+// S1-11 rework 1: the verifier's P1 scenario. While the closeout-family run's adapter executes,
+// another running run takes the issue (both owner columns). The settling run's cleanup must
+// leave the issue, its owner fields, its comments and its waiting wakes exactly as they were.
+async function insertCompetingOwnerRun(world: Awaited<ReturnType<typeof seedWorld>>): Promise<string> {
+  const competingRunId = randomUUID();
+  await db.insert(heartbeatRuns).values({
+    id: competingRunId, companyId: world.companyId, agentId: world.agentId, issueId: world.issueId,
+    invocationSource: "automation", triggerDetail: "system", status: "running",
+    contextSnapshot: { issueId: world.issueId, source: "test_competing_owner" },
+  });
+  await db.update(issues)
+    .set({ executionRunId: competingRunId, checkoutRunId: competingRunId })
+    .where(eq(issues.id, world.issueId));
+  return competingRunId;
+}
+
+async function issueOwnershipSnapshot(issueId: string) {
+  const [row] = await db.select({
+    status: issues.status,
+    executionRunId: issues.executionRunId,
+    checkoutRunId: issues.checkoutRunId,
+  }).from(issues).where(eq(issues.id, issueId));
+  if (!row) throw new Error("issue row disappeared");
+  return row;
+}
+
+async function issueCommentsFor(issueId: string) {
+  return db.select({ id: issueComments.id }).from(issueComments).where(eq(issueComments.issueId, issueId));
+}
+
 async function fallbackDescendants(parentRunId: string) {
   return db.select().from(heartbeatRuns).where(and(
     eq(heartbeatRuns.companyId, (await runRow(parentRunId))!.companyId),
@@ -150,6 +180,185 @@ it("claims an adapter_fallback run queued by the real enqueue after a closeout a
   const settledFallback = await runRow(fallback.id);
   expect(settledFallback?.status).toBe("succeeded");
   expect(settledFallback?.startedAt).not.toBeNull();
+}, 30_000);
+
+it("keeps another run's issue ownership when a succeeded closeout run settles", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  let competingRunId: string | null = null;
+  let beforeCleanup: Awaited<ReturnType<typeof issueOwnershipSnapshot>> | null = null;
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    if (ctx.runId === closeoutRun.id) {
+      competingRunId = await insertCompetingOwnerRun(world);
+      beforeCleanup = await issueOwnershipSnapshot(world.issueId);
+    }
+    return completed;
+  });
+
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const settled = await runRow(closeoutRun.id);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+  expect(await issueOwnershipSnapshot(world.issueId)).toEqual(beforeCleanup);
+  expect(beforeCleanup).toMatchObject({
+    status: "in_progress", executionRunId: competingRunId, checkoutRunId: competingRunId,
+  });
+  expect(await issueCommentsFor(world.issueId)).toHaveLength(0);
+}, 30_000);
+
+it("keeps another run's issue ownership when an adapter_fallback closeout run settles", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  let competingRunId: string | null = null;
+  let beforeCleanup: Awaited<ReturnType<typeof issueOwnershipSnapshot>> | null = null;
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    if (ctx.runId === closeoutRun.id) throw new Error("primary adapter exited unexpectedly");
+    // The only other invocation in this world is the adapter_fallback successor.
+    competingRunId = await insertCompetingOwnerRun(world);
+    beforeCleanup = await issueOwnershipSnapshot(world.issueId);
+    return completed;
+  });
+
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+  const fallbacks = await fallbackDescendants(closeoutRun.id);
+  if (fallbacks.length !== 1) throw new Error(`expected exactly one fallback successor, found ${fallbacks.length}`);
+  const fallback = fallbacks[0]!;
+
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === fallback.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const settled = await runRow(fallback.id);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+  expect(await issueOwnershipSnapshot(world.issueId)).toEqual(beforeCleanup);
+  expect(beforeCleanup).toMatchObject({
+    status: "in_progress", executionRunId: competingRunId, checkoutRunId: competingRunId,
+  });
+}, 30_000);
+
+it("keeps another run's issue ownership when a process_lost_retry closeout run settles", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const wakeId = randomUUID();
+  const retryRunId = randomUUID();
+  await db.insert(agentWakeupRequests).values({
+    id: wakeId, companyId: world.companyId, agentId: world.agentId, source: "automation", triggerDetail: "system",
+    reason: "process_lost_retry", payload: { issueId: world.issueId, retryOfRunId: closeoutRun.id },
+    status: "queued", runId: retryRunId, requestKind: "process_lost_retry",
+    issueId: world.issueId, missionId: world.missionId, workflowRunId: world.workflowRunId,
+    requestedByActorType: "system",
+  });
+  await db.insert(heartbeatRuns).values({
+    id: retryRunId, companyId: world.companyId, agentId: world.agentId, issueId: world.issueId,
+    invocationSource: "automation", triggerDetail: "system", status: "queued", wakeupRequestId: wakeId,
+    retryOfRunId: closeoutRun.id, processLossRetryCount: 1,
+    contextSnapshot: {
+      issueId: world.issueId, missionId: world.missionId, retryOfRunId: closeoutRun.id,
+      workflowRunId: world.workflowRunId, wakeReason: "process_lost_retry",
+      wakeSource: "assignment", wakeTriggerDetail: "system", source: "mission_supervision_closeout",
+      dispatchGeneration: 10,
+    },
+  });
+  let competingRunId: string | null = null;
+  let beforeCleanup: Awaited<ReturnType<typeof issueOwnershipSnapshot>> | null = null;
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    if (ctx.runId === retryRunId) {
+      competingRunId = await insertCompetingOwnerRun(world);
+      beforeCleanup = await issueOwnershipSnapshot(world.issueId);
+    }
+    return completed;
+  });
+
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === retryRunId)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const settled = await runRow(retryRunId);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+  expect(await issueOwnershipSnapshot(world.issueId)).toEqual(beforeCleanup);
+  expect(beforeCleanup).toMatchObject({
+    executionRunId: competingRunId, checkoutRunId: competingRunId,
+  });
+}, 30_000);
+
+it("releases the issue to todo and settles when a succeeded closeout run owns it", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    if (ctx.runId === closeoutRun.id) {
+      await db.update(issues)
+        .set({ executionRunId: closeoutRun.id, checkoutRunId: closeoutRun.id })
+        .where(eq(issues.id, world.issueId));
+    }
+    return completed;
+  });
+
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const settled = await runRow(closeoutRun.id);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+  expect(await issueOwnershipSnapshot(world.issueId)).toMatchObject({
+    status: "todo", executionRunId: null, checkoutRunId: null,
+  });
+}, 30_000);
+
+it("leaves the other owner's waiting wake untouched when a succeeded closeout run settles", async () => {
+  const world = await seedWorld();
+  const closeoutRun = await startCloseoutRun(world);
+  const waitingWakeId = randomUUID();
+  let competingRunId: string | null = null;
+  adapter.mockImplementation(async (ctx: AdapterExecutionContext) => {
+    if (ctx.runId === closeoutRun.id) {
+      competingRunId = await insertCompetingOwnerRun(world);
+      await db.insert(agentWakeupRequests).values({
+        id: waitingWakeId, companyId: world.companyId, agentId: world.agentId,
+        source: "assignment", triggerDetail: "system", reason: "issue_assigned",
+        payload: { issueId: world.issueId }, status: "deferred_issue_execution",
+        requestKind: "issue_assigned", issueId: world.issueId, missionId: world.missionId,
+        requestedByActorType: "system", requestedByActorId: "board",
+      });
+    }
+    return completed;
+  });
+
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter(id => id === closeoutRun.id)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  await waitForHeartbeatExecutionsToDrain(db, 20_000);
+
+  const settled = await runRow(closeoutRun.id);
+  expect(settled?.status).toBe("succeeded");
+  expect(settled?.settledAt).not.toBeNull();
+  expect(await issueOwnershipSnapshot(world.issueId)).toMatchObject({
+    status: "in_progress", executionRunId: competingRunId, checkoutRunId: competingRunId,
+  });
+  const [waitingWake] = await db.select().from(agentWakeupRequests)
+    .where(eq(agentWakeupRequests.id, waitingWakeId));
+  expect(waitingWake).toMatchObject({
+    status: "deferred_issue_execution", runId: null, error: null, finishedAt: null,
+  });
 }, 30_000);
 
 it("settles a successful closeout run at cleanup instead of the recovery lane", async () => {

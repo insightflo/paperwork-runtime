@@ -4,6 +4,7 @@ import {
   classifyWorkflowExecutionHint,
   hasWorkflowExecutionHint,
   isExemptCloseoutSettlementWake,
+  shouldHoldCloseoutIssueForOtherOwner,
 } from "../services/workflow/control-flow/qa-workflow-hint.js";
 
 // S1-11 unit contracts: the adapter_fallback closeout exemption, the retryOfRunId chain rule,
@@ -45,6 +46,22 @@ function chainDb(runs: RunRow[]): Db {
               && (!candidate.companyId || bound.includes(candidate.companyId)));
             return row ? [row] : [];
           },
+        }),
+      }),
+    }),
+  } as unknown as Db;
+}
+
+// S1-11 rework 1: fake release transaction that serves the locked issue-owner read
+// (select → from → where → for → limit). Empty means the row could not be locked/read.
+function issueOwnerDb(issue: { executionRunId: string | null; checkoutRunId: string | null } | null): Db {
+  return {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          for: () => ({
+            limit: async () => (issue ? [issue] : []),
+          }),
         }),
       }),
     }),
@@ -109,6 +126,87 @@ async function classifyCloseoutChild(runs: RunRow[], input: {
     wakeRef: null,
   });
 }
+
+describe("succeeded closeout release holds an issue another run owns", () => {
+  const releaseRun = {
+    id: "closeout-run",
+    status: "succeeded",
+    contextSnapshot: {
+      source: "mission_supervision_closeout",
+      wakeReason: "mission_terminal_run_closeout",
+      workflowRunId,
+    },
+  };
+  const releaseIssue = { id: issueId, companyId };
+
+  it("holds when another run owns both owner columns", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }),
+      releaseRun, releaseIssue,
+    )).resolves.toBe(true);
+  });
+
+  it("holds when another run owns only one owner column", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: null }),
+      releaseRun, releaseIssue,
+    )).resolves.toBe(true);
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: null, checkoutRunId: "other-run" }),
+      releaseRun, releaseIssue,
+    )).resolves.toBe(true);
+  });
+
+  it("does not hold when the closeout run itself owns the issue", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: releaseRun.id, checkoutRunId: releaseRun.id }),
+      releaseRun, releaseIssue,
+    )).resolves.toBe(false);
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: releaseRun.id }),
+      releaseRun, releaseIssue,
+    )).resolves.toBe(false);
+  });
+
+  it("does not hold when the issue has no owner", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: null, checkoutRunId: null }),
+      releaseRun, releaseIssue,
+    )).resolves.toBe(false);
+  });
+
+  it("does not hold for a failed closeout run (existing non-succeeded guard owns that case)", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }),
+      { ...releaseRun, status: "failed" }, releaseIssue,
+    )).resolves.toBe(false);
+  });
+
+  it("does not hold for a succeeded run without the closeout context source", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }),
+      { ...releaseRun, contextSnapshot: { source: "issue_wakeup", workflowRunId } },
+      releaseIssue,
+    )).resolves.toBe(false);
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb({ executionRunId: "other-run", checkoutRunId: "other-run" }),
+      { ...releaseRun, contextSnapshot: null },
+      releaseIssue,
+    )).resolves.toBe(false);
+  });
+
+  it("holds fail-closed in the recovery lane when the row cannot be locked", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb(null), releaseRun, releaseIssue, { skipLocked: true },
+    )).resolves.toBe(true);
+  });
+
+  it("does not hold when the row is gone in the normal lane", async () => {
+    await expect(shouldHoldCloseoutIssueForOtherOwner(
+      issueOwnerDb(null), releaseRun, releaseIssue,
+    )).resolves.toBe(false);
+  });
+});
 
 describe("adapter_fallback closeout claim classification", () => {
   it("exempts a verified adapter_fallback wake whose workflowRunId is NULL", async () => {

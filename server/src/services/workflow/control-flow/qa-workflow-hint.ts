@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperwork/db";
+import { heartbeatRuns, issues, type Db } from "@paperwork/db";
 import { parseObject } from "../../../adapters/utils.js";
 
 type WakeWorkflowHint = {
@@ -80,6 +80,43 @@ export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
     ancestorRunId = typeof ancestor.retryOfRunId === "string" && ancestor.retryOfRunId ? ancestor.retryOfRunId : null;
   }
   return false;
+}
+
+/**
+ * S1-11 rework 1: a finished (succeeded) mission-supervision closeout run settles at cleanup, but
+ * it must not release an issue another run owns. The legacy release path selects the issue by
+ * issues.id = run.issueId and clears executionRunId/checkoutRunId without an owner check, so a
+ * live owner that took the issue while the closeout adapter ran would be erased (issue to todo).
+ * The decision is made on a row locked FOR UPDATE inside the release transaction, never on the
+ * earlier unlocked snapshot: an owner change between read and write cannot be lost — either the
+ * competing owner commits before the lock (the decision sees it and holds) or it waits for this
+ * transaction and wins after the release writes. Holds only for a succeeded run whose context
+ * source is the mission supervision closeout, that does not own the issue (neither owner column
+ * is this run) while another run does. Failed runs (guarded elsewhere) and every other run kind
+ * are out of scope.
+ */
+export async function shouldHoldCloseoutIssueForOtherOwner(tx: Pick<Db, "select">, run: {
+  id: string;
+  status: string;
+  contextSnapshot: unknown;
+}, issue: { id: string; companyId: string }, options: { readonly skipLocked?: boolean } = {}):
+  Promise<boolean> {
+  if (run.status !== "succeeded") return false;
+  if (parseObject(run.contextSnapshot).source !== "mission_supervision_closeout") return false;
+  const lockConfig = options.skipLocked === true ? { skipLocked: true as const } : undefined;
+  const [owner] = await tx
+    .select({ executionRunId: issues.executionRunId, checkoutRunId: issues.checkoutRunId })
+    .from(issues)
+    .where(and(eq(issues.companyId, issue.companyId), eq(issues.id, issue.id)))
+    .for("update", lockConfig)
+    .limit(1);
+  // Recovery lane (skip locked): an unlocked row means the decision cannot be made safely — hold
+  // and let the next recovery tick retry. Normal lane: a missing row makes later writes no-ops.
+  if (!owner) return options.skipLocked === true;
+  const isOwner = owner.executionRunId === run.id || owner.checkoutRunId === run.id;
+  const ownedByOtherRun = (owner.executionRunId != null && owner.executionRunId !== run.id)
+    || (owner.checkoutRunId != null && owner.checkoutRunId !== run.id);
+  return !isOwner && ownedByOtherRun;
 }
 
 export async function classifyWorkflowExecutionHint(db: Db, identity: {
