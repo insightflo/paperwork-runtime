@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog, agents, companies, createDb, issues, missions, operatorDecisionContinuations,
   operatorDecisions, recoveryAnalyses, workflowDefinitions, workflowRuns, workflowStepRuns,
@@ -12,7 +12,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { setupWorkflow } from "./helpers/workflow-step-retry-fixtures.js";
 import { applyWorkflowStepRetryPass } from "../services/workflow/workflow-step-retry-pass.js";
 import {
-  createDefaultHarnessG2EscalationHandler, createDefaultHarnessG2RedesignHandler,
+  createDefaultHarnessG2EscalationHandler, createDefaultHarnessG2RedesignHandler, DEFAULT_G2_REDESIGN_TIMEOUT_MS,
 } from "../services/workflow/harness-g2-live-handlers.js";
 import type { HarnessG2Options, HarnessG2State } from "../services/workflow/harness-g2-gate.js";
 import { extractRetryFailureDetails } from "../services/workflow/retry-metadata.js";
@@ -134,7 +134,9 @@ describeEP("harness-s2b self-healing", () => {
     const analystDeps = { modelConfig, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : { callModel }) };
     const harness: HarnessG2Options = {
       redesignHandler: createDefaultHarnessG2RedesignHandler(db, {
-        timeoutMs: opts.timeoutMs ?? 1_000,
+        // Success-path analyses get the production default (15 s), not a 1 s test override,
+        // so a slow runner cannot make production-recoverable analyses time out here.
+        timeoutMs: opts.timeoutMs ?? DEFAULT_G2_REDESIGN_TIMEOUT_MS,
         analystDeps,
       }),
       escalationHandler: createDefaultHarnessG2EscalationHandler(db),
@@ -220,6 +222,12 @@ describeEP("harness-s2b self-healing", () => {
     const timed = liveHarness(fingerprintFor(slow), "retry_source_issue", "low", "system", { timeoutMs: 20, fetchImpl: hangingFetch });
     await runPass(slow, timed.harness);
     expect((await readStep(slow.row.id)).status).toBe("failed");
+    // The fetch signal's abort timer starts when fetch is called, later than the whole-analysis
+    // timer; poll (bounded 2 s) until the first seen signal is actually aborted instead of
+    // reading it immediately after the pass (CI run 51515005101 shard 4 read it pre-abort).
+    await vi.waitFor(() => {
+      if (!seen[0]?.aborted) throw new Error("expected the first fetch signal to be seen and aborted");
+    }, { timeout: 2_000, interval: 10 });
     expect(seen[0]?.aborted).toBe(true);
     expect((await cardFor(slow)).status).toBe("pending");
     expect((await db.select().from(recoveryAnalyses)).some((row) => row.workflowRunId === slow.runId)).toBe(true);
@@ -288,7 +296,7 @@ describeEP("harness-s2b self-healing", () => {
       expect(out.checkpoint).toMatchObject({ verdict: { decision: "challenge", reason: "g2_redesign_skipped_inside_transaction" } });
     });
     expect(calls).toBe(0);
-    await runPass(world, { redesignRunnerOptions: { timeoutMs: 1_000, analystDeps } });
+    await runPass(world, { redesignRunnerOptions: { analystDeps } });
     expect(calls).toBe(1);
     expect((await readStep(world.row.id)).status).toBe("pending");
   }, 30_000);

@@ -23,6 +23,11 @@ const support = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = support.supported ? describe : describe.skip;
 type Db = ReturnType<typeof createDb>;
 
+// [flaky-tests-1224 항목4] 랜덤 hex 절두 prefix는 짧아서 같은 파일 내 두 seed가
+//   companies_issue_prefix_idx 유일 제약에 충돌할 수 있다(붕괴 확률 ~파일당 0.1%).
+//   회사별 1씩 증가하는 카운터를 앞세워 항상 유일하게 만든다(text 컬럼 — 길이·문자 규칙 위반 없음).
+let seedCounter = 0;
+
 const DEFAULT_ADAPTER_CONFIG = {
   command: "pi",
   provider: "openai",
@@ -42,7 +47,7 @@ async function seed(db: Db, opts: { adapterConfig?: Record<string, unknown>; wit
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  const prefix = `PF${companyId.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
+  const prefix = `PF${String(++seedCounter)}${companyId.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
   await db.insert(companies).values({ id: companyId, name: "P059 Co", issuePrefix: prefix, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({
     id: agentId, companyId, name: "P059 Agent", role: "engineer", status: "active",
@@ -90,6 +95,35 @@ async function invokeAndSettle(db: Db, fixture: { agentId: string; missionId: st
 const successorsOf = (db: Db, runId: string) => db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, runId));
 const eventsOf = (db: Db, runId: string) => db.select().from(heartbeatRunEvents).where(eq(heartbeatRunEvents.runId, runId));
 
+// [flaky-tests-1224 항목2] 후계 런·이벤트는 부모 런이 종결(heartbeat.ts setRunStatus)된
+//   뒤에야 폴백 처리가 기록한다 — 고정 150ms settle 직후 즉시 검사는 부하에서 그
+//   차이를 못 보고 플레이크한다. 기대하는 존재는 유한 폴(5s, 기존 waitForRunTerminal
+//   패턴과 동일)로 기다리고, 부재를 검사하는 단언은 폴로 증명할 수 없으므로 기존
+//   settle 시간을 그대로 유지한다.
+async function waitForChildRun(db: Db, parentRunId: string) {
+  const deadline = Date.now() + 5_000;
+  let children = await successorsOf(db, parentRunId);
+  while (children.length === 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+    children = await successorsOf(db, parentRunId);
+  }
+  return children;
+}
+
+async function waitForRunEvent(
+  db: Db,
+  runId: string,
+  matches: (event: typeof heartbeatRunEvents.$inferSelect) => boolean,
+) {
+  const deadline = Date.now() + 5_000;
+  let events = await eventsOf(db, runId);
+  while (!events.some(matches) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+    events = await eventsOf(db, runId);
+  }
+  return events;
+}
+
 describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallback promotion", () => {
   let db!: Db;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
@@ -118,7 +152,7 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
     expect(await successorsOf(db, first.run.id)).toHaveLength(0);
 
     const second = await invokeAndSettle(db, f);
-    const children = await successorsOf(db, second.run.id);
+    const children = await waitForChildRun(db, second.run.id);
     expect(children).toHaveLength(1);
     const childTerminal = await waitForRunTerminal(second.heartbeat, children[0]!.id);
     expect(childTerminal.status).toBe("succeeded");
@@ -214,7 +248,7 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
     await invokeAndSettle(db, autoOff);
     const offSecond = await invokeAndSettle(db, autoOff);
     expect(await successorsOf(db, offSecond.run.id)).toHaveLength(0);
-    const offEvents = await eventsOf(db, offSecond.run.id);
+    const offEvents = await waitForRunEvent(db, offSecond.run.id, (e) => (e.payload as Record<string, unknown> | null)?.reason === "fallback_automatic_disabled");
     expect(offEvents.some((e) => (e.payload as Record<string, unknown> | null)?.reason === "fallback_automatic_disabled")).toBe(true);
 
     const exhausted = await seed(db, {
@@ -227,7 +261,7 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
     await invokeAndSettle(db, exhausted);
     const exhaustedSecond = await invokeAndSettle(db, exhausted, { fallbackAttempt: 1 });
     expect(await successorsOf(db, exhaustedSecond.run.id)).toHaveLength(0);
-    const suppressedEvents = await eventsOf(db, exhaustedSecond.run.id);
+    const suppressedEvents = await waitForRunEvent(db, exhaustedSecond.run.id, (e) => e.message?.includes("adapter fallback suppressed"));
     expect(suppressedEvents.some((e) => e.message?.includes("adapter fallback suppressed"))).toBe(true);
   });
 
@@ -243,7 +277,7 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
 
     const second = await invokeAndSettle(db, f);
     expect((await eventsOf(db, second.run.id)).some((e) => e.message?.includes("transient server overload"))).toBe(false);
-    const children = await successorsOf(db, second.run.id);
+    const children = await waitForChildRun(db, second.run.id);
     expect(children).toHaveLength(1);
     const childTerminal = await waitForRunTerminal(second.heartbeat, children[0]!.id);
     expect(childTerminal.status).toBe("succeeded");
@@ -257,7 +291,7 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
       .mockImplementationOnce(async () => okResult("model-fallback-1", "anthropic"));
     await invokeAndSettle(db, f);
     const second = await invokeAndSettle(db, f);
-    const children = await successorsOf(db, second.run.id);
+    const children = await waitForChildRun(db, second.run.id);
     expect(children).toHaveLength(1);
     const childTerminal = await waitForRunTerminal(second.heartbeat, children[0]!.id);
     expect(childTerminal).toMatchObject({

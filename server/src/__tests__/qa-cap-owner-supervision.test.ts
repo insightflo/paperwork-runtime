@@ -13,6 +13,16 @@ import { loadLatestMissionOwnerDecision, loadMissionOwnerDecisions, validateOwne
 import { issueService } from "../services/issues.js";
 import { missionService } from "../services/missions.js";
 
+/**
+ * [flake 2026-12-24] Postgres returns unordered SELECT rows; two identical reads can come back
+ * in different orders (PR 1684 run 51516351072: the same three rows, same ids, other order).
+ * Before/after event lists are therefore compared in a fixed id order; every column stays in
+ * the comparison. The ordering is applied to the read rows themselves so the DB's row order
+ * (a probe reverses exactly that) can no longer change the comparison.
+ */
+const transitionEventsInIdOrder = (rows: typeof workflowTransitionEvents.$inferSelect[]) =>
+  [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
 describe("QA cap owner assignment, supervision submissions and human routing", () => {
   let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
   let db: ReturnType<typeof createDb>;
@@ -190,11 +200,11 @@ describe("QA cap owner assignment, supervision submissions and human routing", (
       await db.update(agents).set({ status: "terminated" }).where(eq(agents.id, s.agentId));
     }
     const before = await db.select().from(issues).where(eq(issues.id, s.cap.id));
-    const events = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, s.companyId));
+    const events = transitionEventsInIdOrder(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, s.companyId)));
     await expect(submit(s, s.agentId, variant === "spoofed_actor" ? randomUUID() : s.agentId))
       .rejects.toMatchObject({ status: variant === "non_owner" ? 403 : 409 });
     expect(await db.select().from(issues).where(eq(issues.id, s.cap.id))).toEqual(before);
-    expect(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, s.companyId))).toEqual(events);
+    expect(transitionEventsInIdOrder(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, s.companyId)))).toEqual(events);
   });
 
   it.each(["other_issue", "other_company", "no_claim", "invalid_claim"])("readers reject %s supervision provenance", async (variant) => {

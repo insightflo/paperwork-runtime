@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { activityLog, agents, companies, companyKnowledgePatterns, companyMemberships, createDb, workflowDefinitions, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
@@ -14,6 +14,7 @@ import { supersedeWithLineage } from "../services/knowledge-pattern-lifecycle.js
 import { formatKnowledgePatternBriefs, BRIEF_MAX_CHARS } from "../services/knowledge-pattern-brief.js";
 import { knowledgePatternsRoutes } from "../routes/knowledge-patterns.js";
 import { errorHandler } from "../middleware/index.js";
+import { FUZZY_TITLE_JACCARD_THRESHOLD, titleJaccardSimilarity } from "../services/knowledge-pattern-dedupe.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
@@ -635,11 +636,37 @@ describeEP("company knowledge patterns (append-only curated incident cards)", ()
   it("concurrent duplicate defect signature race maps 23505 to 409 without leaking 500", async () => {
     const app = buildApp(boardActor());
     // [B2] 라우트 진입 검증이 sha256 hex(64자)를 요구하므로 경합 페이로드도 그 형식으로.
+    // [flaky-tests-1224 항목1] 두 동시 제출의 제목을 퍼지 중복 조회가 절대 매칭 못 하는
+    //   별개 어휘로 나눈다 — 공유 키는 defectSignature뿐이 되고, 경합 결과는 항상
+    //   [201, 409]로 수렴한다(같은 제목이면 먼저 커밋된 쪽이 두 번째 제출의
+    //   findFuzzyDuplicateActivePattern에 걸려 201+기존 카드로 흡수될 수 있다).
+    //   토큰 규칙(normalizeTitleTokens): UUID·7자 이상 hex·구두점 제거 후 길이 2 이상
+    //   토큰의 Jaccard ≥ 0.72이면 중복. 아래 두 제목은 서로 교집합 0(0.0), 선행 카드
+    //   전체와도 최대 1/7≈0.14 — 임계 미달이라 매칭이 불가능하고, 토큰 집합이 전혀
+    //   다르므로 UUID/장문 hex 차이만으로 다른 제목도 아니다.
+    const titleFirst = "동시 서명 경합 선두 제출";
+    const titleSecond = "독립 어휘 후속 입찰";
+    // [flaky-tests-1224 항목1] 선조건을 실제 비교 규칙으로 검증 — 두 제출이 퍼지 중복으로
+    //   서로·기존 active failure_mode 카드와 매칭되지 않음을 증명한다. 나중에 다른 테스트가
+    //   제목을 바꿔 우연히 충돌하면 결정적으로 실패한다(플레이크가 아니다).
+    const activeFailureModes = await db.select({ title: companyKnowledgePatterns.title })
+      .from(companyKnowledgePatterns)
+      .where(and(
+        eq(companyKnowledgePatterns.companyId, companyId),
+        eq(companyKnowledgePatterns.kind, "failure_mode"),
+        eq(companyKnowledgePatterns.status, "active"),
+        isNull(companyKnowledgePatterns.supersededById),
+      ));
+    expect(titleJaccardSimilarity(titleFirst, titleSecond)).toBeLessThan(FUZZY_TITLE_JACCARD_THRESHOLD);
+    for (const row of activeFailureModes) {
+      expect(titleJaccardSimilarity(row.title, titleFirst)).toBeLessThan(FUZZY_TITLE_JACCARD_THRESHOLD);
+      expect(titleJaccardSimilarity(row.title, titleSecond)).toBeLessThan(FUZZY_TITLE_JACCARD_THRESHOLD);
+    }
     const signature = randomUUID().replace(/-/g, "").repeat(2);
-    const payload = { kind: "failure_mode", title: "동시 서명 경합", summary: "23505 경합 시 409 매핑.", evidence: [], defectSignature: signature };
+    const base = { kind: "failure_mode", summary: "23505 경합 시 409 매핑.", evidence: [], defectSignature: signature };
     const [a, b] = await Promise.all([
-      request(app).post(`/api/companies/${companyId}/knowledge-patterns`).send(payload),
-      request(app).post(`/api/companies/${companyId}/knowledge-patterns`).send(payload),
+      request(app).post(`/api/companies/${companyId}/knowledge-patterns`).send({ ...base, title: titleFirst }),
+      request(app).post(`/api/companies/${companyId}/knowledge-patterns`).send({ ...base, title: titleSecond }),
     ]);
     expect([a.status, b.status].sort()).toEqual([201, 409]);
     const errWithNull = new KnowledgePatternDuplicateSignatureError(null);
