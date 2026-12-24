@@ -2064,7 +2064,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       const runningAgent = await db
         .update(agents)
         .set({ status: "running", updatedAt: new Date() })
-        .where(eq(agents.id, agent.id))
+        .where(and(eq(agents.id, agent.id), not(inArray(agents.status, ["paused", "terminated", "pending_approval"]))))
         .returning()
         .then((rows) => rows[0] ?? null);
 

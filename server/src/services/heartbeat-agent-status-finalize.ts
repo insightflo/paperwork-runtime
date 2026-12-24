@@ -3,7 +3,7 @@
 // [파일 목적] heartbeat.ts L696-L738/L740-L747/L815-L859(추출 시점)의 에이전트 상태
 //   정착(finalize)/과부하 backoff 재시도 기록 함수군 — 동작 무변경.
 //   heartbeatService 클로저 값(db/retryEnqueueDeps/getAgent/appendRunEvent)은 deps 로 주입받는다.
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, not, sql } from "drizzle-orm";
 import { agents, heartbeatRuns, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -110,6 +110,8 @@ export function createHeartbeatAgentStatusFinalize(deps: HeartbeatAgentStatusFin
           ? "idle"
           : "error";
 
+    // [S1-19] 읽기 이후에 커밋된 pause/terminate 는 이 정착 쓰기로 덮어쓰지 않는다(원자적 조건).
+    //   pending_approval 은 오늘 동작(덮어씀)을 유지한다. 0행 갱신은 live event 도 없다.
     const updated = await db
       .update(agents)
       .set({
@@ -117,7 +119,7 @@ export function createHeartbeatAgentStatusFinalize(deps: HeartbeatAgentStatusFin
         lastHeartbeatAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(agents.id, agentId))
+      .where(and(eq(agents.id, agentId), not(inArray(agents.status, ["paused", "terminated"]))))
       .returning()
       .then((rows) => rows[0] ?? null);
 
