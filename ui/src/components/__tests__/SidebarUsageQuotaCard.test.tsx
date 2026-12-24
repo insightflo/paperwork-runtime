@@ -213,7 +213,7 @@ describe("static source audit", () => {
       "--pw-token-ring-track", "--pw-token-border-strong", "--pw-token-text-muted",
     ]);
     expect(lineCount(card)).toBeLessThan(255);
-    expect(lineCount(sidebar)).toBeLessThan(300);
+    expect(lineCount(sidebar)).toBeLessThan(1000);
     expect(lineCount(sidebar)).toBeLessThanOrEqual(297);
     expect(card.match(/#[0-9a-fA-F]{3,8}\b/)).toBeNull();
     expect(card.match(new RegExp(`\\b${"slate"}-`))).toBeNull();
