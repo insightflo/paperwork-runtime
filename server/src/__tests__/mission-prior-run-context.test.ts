@@ -75,8 +75,9 @@ function sectionPayload(description: string): {
 } {
   const section = sectionOf(description);
   const jsonStart = section.indexOf('{"schemaVersion"');
-  expect(jsonStart, "prior run section must end with one top-level JSON object").toBeGreaterThan(0);
-  return JSON.parse(section.slice(jsonStart)) as ReturnType<typeof sectionPayload>;
+  expect(jsonStart, "prior run section must contain one top-level JSON object").toBeGreaterThan(0);
+  // The JSON is one line; a human card replan adds the operator instruction after it.
+  return JSON.parse(section.slice(jsonStart).split("\n", 1)[0]!) as ReturnType<typeof sectionPayload>;
 }
 
 function cardDefinition() {
