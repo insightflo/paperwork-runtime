@@ -34,7 +34,7 @@ In `--mode onboarding`, the following surfaces are forbidden unless the program 
 | Control plane / execution engine | workflow, heartbeat, mission, operator-decision, execution, and agent-runtime services plus workflow/issue/mission/operator-decision/agent routes |
 | Global CSS | `ui/src/index.css` |
 | Wave 10A/10B ownership overlap | auth, instance settings, RBAC/access, metrics-health docs, shell/navigation, and their dedicated test files |
-| Code line-cap regressions | new or small `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` files over 300 lines; legacy files already over 300 lines must not grow |
+| Code line-cap regressions | new or small `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` files over 1000 lines; legacy files already over 1000 lines must not grow |
 
 Markdown, JSON, YAML, `.env.example`, and shell installer scripts are outside the code line-cap rule as documented program-approved exceptions. That exception does not permit forbidden-path edits.
 

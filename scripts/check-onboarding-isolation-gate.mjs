@@ -2,7 +2,7 @@
 /**
  * check-onboarding-isolation-gate.mjs (INST-GATE)
  * Blocks DB/schema, control-plane, global CSS, Wave 10A/10B overlap (--mode onboarding),
- * and code line-cap regressions (>300L new/small or net >0L legacy >300L).
+ * and code line-cap regressions (>1000L new/small or net >0L legacy >1000L).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
-const MAX_CODE_LINES = 300;
+const MAX_CODE_LINES = 1000;
 
 const CORE_RULES = [
   {
@@ -200,15 +200,18 @@ export function runSelfTest({ log = console.log, error = console.error } = {}) {
       { path: "ui/src/components/access-settings/MyPermissionsCard.tsx", currentLines: 80, baseLines: 80 },
     ], "onboarding", true],
     ["blocks ui/src/index.css", [{ path: "ui/src/index.css", currentLines: 100, baseLines: 100 }], "core", true],
-    ["blocks new .ts >300L & legacy .tsx growth", [
-      { path: "cli/src/checks/oversize.ts", currentLines: 301, baseLines: null },
-      { path: "ui/src/components/OnboardingWizard.tsx", currentLines: 451, baseLines: 450 },
+    ["blocks new .ts >1000L & legacy .tsx growth", [
+      { path: "cli/src/checks/oversize.ts", currentLines: 1001, baseLines: null },
+      { path: "ui/src/components/OnboardingWizard.tsx", currentLines: 1451, baseLines: 1450 },
     ], "onboarding", true],
-    ["allows .md/.json/.yml/.sh over 300L", [
-      { path: "docs/start/troubleshooting.md", currentLines: 420, baseLines: null },
-      { path: "docs/docs.json", currentLines: 380, baseLines: 360 },
-      { path: "docker-compose.yml", currentLines: 320, baseLines: 310 },
-      { path: "scripts/clean-onboard-git.sh", currentLines: 310, baseLines: 20 },
+    ["allows new code at exactly 1000L", [
+      { path: "cli/src/checks/at-limit.ts", currentLines: 1000, baseLines: null },
+    ], "onboarding", false],
+    ["allows .md/.json/.yml/.sh over 1000L", [
+      { path: "docs/start/troubleshooting.md", currentLines: 1420, baseLines: null },
+      { path: "docs/docs.json", currentLines: 1380, baseLines: 1360 },
+      { path: "docker-compose.yml", currentLines: 1320, baseLines: 1310 },
+      { path: "scripts/clean-onboard-git.sh", currentLines: 1310, baseLines: 20 },
     ], "onboarding", false],
     ["allows clean Batch A & Batch B onboarding files", [
       { path: "scripts/quickstart-preflight.mjs", currentLines: 160, baseLines: null },

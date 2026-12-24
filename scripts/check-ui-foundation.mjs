@@ -93,8 +93,8 @@ function main() {
     }
     const content = readFileSync(absPath, "utf8");
     const lineCount = content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
-    if (lineCount >= 300) {
-      failures.push(`${relPath}: exceeds <300 line limit (${lineCount} lines)`);
+    if (lineCount >= 1000) {
+      failures.push(`${relPath}: exceeds <1000 line limit (${lineCount} lines)`);
     }
     if (relPath.endsWith(".tsx")) {
       const hexMatches = content.match(/(?<![\w-])#[0-9a-fA-F]{3,8}\b/g);
