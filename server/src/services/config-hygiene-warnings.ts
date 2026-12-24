@@ -9,6 +9,8 @@
  * 30+min latency floor for every run.
  */
 
+import { isQaLikeStep } from "./workflow-step-role.js";
+
 export const MAX_RECOMMENDED_SERIAL_LLM_DEPTH = 5;
 export const CONFIG_HYGIENE_WARNINGS_HEADER = "X-Paperwork-Config-Warnings";
 export const LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER = "X-Paperclip-Config-Warnings";
@@ -19,17 +21,40 @@ export interface ConfigHygieneWarning {
   message: string;
 }
 
+/**
+ * Node rejects header values outside printable ASCII with ERR_INVALID_CHAR, and
+ * the serial-depth message legitimately contains an em dash (U+2014) — escaping
+ * every non-ASCII code unit as \uXXXX keeps the header byte-safe while JSON.parse
+ * restores the exact message.
+ */
+function escapeNonAsciiCodeUnits(value: string): string {
+  return value.replace(/[^\x00-\x7f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 export function setConfigHygieneWarningsHeader(
   res: { setHeader: (name: string, value: string) => unknown },
   warnings: readonly ConfigHygieneWarning[],
 ): void {
-  const serialized = JSON.stringify(warnings);
+  const serialized = escapeNonAsciiCodeUnits(JSON.stringify(warnings));
   res.setHeader(CONFIG_HYGIENE_WARNINGS_HEADER, serialized);
   res.setHeader(LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER, serialized);
 }
 
 /** Steps that are not LLM invocations: tool steps and native control nodes. */
 const NON_LLM_STEP_TYPES = new Set(["if", "complete"]);
+
+/**
+ * Control-only step types for the QA-presence check: they perform no work of their
+ * own, so a definition made only of them has no work step to quality-check.
+ * Deliberately independent from NON_LLM_STEP_TYPES (serial-depth semantics).
+ */
+const NON_WORK_STEP_TYPES = new Set(["if", "complete", "human_wait"]);
+
+/** A work step: a record with a non-empty string id that is not a control node. */
+function isWorkStep(step: Record<string, unknown>): boolean {
+  if (typeof step.id !== "string" || step.id.length === 0) return false;
+  return !(typeof step.type === "string" && NON_WORK_STEP_TYPES.has(step.type));
+}
 
 /** Roles allowed a higher reasoning ceiling; exempt from the "max" warning. */
 const HIGH_REASONING_ROLES = new Set(["ceo", "qa"]);
@@ -93,13 +118,28 @@ export function collectWorkflowAuthoringWarnings(steps: unknown[]): ConfigHygien
 
   let maxLlmDepth = 0;
   for (const step of records) maxLlmDepth = Math.max(maxLlmDepth, depthOf(step));
-  if (maxLlmDepth <= MAX_RECOMMENDED_SERIAL_LLM_DEPTH) return [];
 
-  return [{
-    code: "workflow_serial_llm_depth_high",
-    severity: "warn",
-    message: `Workflow chains ${maxLlmDepth} serial LLM steps (recommended <= ${MAX_RECOMMENDED_SERIAL_LLM_DEPTH}); long serial LLM chains set a high per-run latency floor — split, parallelize, or move work into tool steps.`,
-  }];
+  const warnings: ConfigHygieneWarning[] = [];
+  if (maxLlmDepth > MAX_RECOMMENDED_SERIAL_LLM_DEPTH) {
+    warnings.push({
+      code: "workflow_serial_llm_depth_high",
+      severity: "warn",
+      message: `Workflow chains ${maxLlmDepth} serial LLM steps (recommended <= ${MAX_RECOMMENDED_SERIAL_LLM_DEPTH}); long serial LLM chains set a high per-run latency floor — split, parallelize, or move work into tool steps.`,
+    });
+  }
+
+  // CEO structure expects every mission to include a QA step (agent or mechanical).
+  // Advisory only: never rejects the save. isQaLikeStep is the single QA recognizer.
+  const hasWorkStep = records.some(isWorkStep);
+  if (hasWorkStep && !records.some((step) => isQaLikeStep(step))) {
+    warnings.push({
+      code: "workflow_missing_qa_step",
+      severity: "warn",
+      message: "Workflow has work steps but no QA step; add an agent QA step (qaType, or type qa/validation/validator) or a mechanical QA tool step with a qaType.",
+    });
+  }
+
+  return warnings;
 }
 
 export function collectAgentConfigHygieneWarnings(input: {

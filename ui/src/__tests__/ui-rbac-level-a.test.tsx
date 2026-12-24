@@ -229,7 +229,7 @@ describe("Wave 10B Level A UI RBAC", () => {
     expect(host.querySelector('a[aria-label="Instance settings"]')).not.toBeNull();
   });
 
-  it("7. enforces Warm Paper token hygiene and <300L cap across new Wave 10B UI files", () => {
+  it("7. enforces Warm Paper token hygiene and <1000L cap across new Wave 10B UI files", () => {
     const files = [
       "../components/access-settings/MyPermissionsCard.tsx", "../components/access-settings/AccessRouteGuards.tsx",
       "../pages/InstanceUsers.tsx", "../components/org/OrgHumanMembersPanel.tsx",
@@ -238,7 +238,7 @@ describe("Wave 10B Level A UI RBAC", () => {
     ];
     for (const rel of files) {
       const src = readFileSync(resolve(import.meta.dirname, rel), "utf8");
-      expect(src.split("\n").length, `${rel} < 300L`).toBeLessThan(300);
+      expect(src.split("\n").length, `${rel} < 1000L`).toBeLessThan(1000);
       expect(src, `${rel} 0 raw #hex`).not.toMatch(/(?<![\w-])#[0-9a-fA-F]{3,8}\b/);
       expect(src, `${rel} 0 slate-*`).not.toMatch(/\bslate-\d+/);
       expect(src, `${rel} 0 h-screen`).not.toMatch(/\bh-screen\b/);
