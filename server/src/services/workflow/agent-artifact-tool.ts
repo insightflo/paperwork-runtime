@@ -14,6 +14,8 @@ import { readObject, resolveWorkflowRunStepEnv } from './core-tool-context.js';
 import { resolveWorkflowToolStepArgs } from './tool-step-args.js';
 import { collectArtifactReferences } from './step-artifact-references.js';
 import { verifyArtifactStepCompletion } from './artifact-step-result.js';
+import { readWorkflowRetryMetadata } from './retry-policy.js';
+import { setWorkflowStepRunStatus } from './step-status-fencing.js';
 import type { executeCoreWorkflowTool, CoreWorkflowToolExecutionResult } from './core-tool-executor.js';
 
 type CoreInput = Parameters<typeof executeCoreWorkflowTool>[0];
@@ -62,18 +64,42 @@ async function bindAttempt(input: CoreInput) {
     // Existing producer/engine lock order; no locks are held while the tool runs.
     const locked = await lockProducerSelection(tx, { companyId, workflowRunId: observed.workflowRunId,
       stepRunIds: [observed.id] }, 'update');
-    const run = locked.run, stepRun = locked.steps[0];
+    const run = locked.run; let stepRun = locked.steps[0];
     const [current] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, heartbeat.id));
     const [issue] = await tx.select().from(issues).where(eq(issues.id, heartbeat.issueId!));
-    if (!run || run.status !== 'running' || !stepRun || stepRun.status !== 'running'
+    if (!run || run.status !== 'running' || !stepRun
       || stepRun.issueId !== heartbeat.issueId || stepRun.executionGeneration !== heartbeat.workflowExecutionGeneration
       || !current || current.status !== 'running' || current.companyId !== companyId || current.agentId !== input.agentId
       || current.issueId !== heartbeat.issueId || current.workflowStepRunId !== heartbeat.workflowStepRunId
       || current.workflowExecutionGeneration !== heartbeat.workflowExecutionGeneration
-      || !issue || issue.companyId !== companyId || issue.missionId !== run.missionId || issue.assigneeAgentId !== input.agentId
-      || (issue.executionRunId && issue.executionRunId !== heartbeat.id)) throw bindingRequired();
+      || !issue || issue.companyId !== companyId || issue.missionId !== run.missionId || issue.assigneeAgentId !== input.agentId)
+      throw bindingRequired();
+    // [S1-18] An immediately started retry dispatches its run while the step is still
+    // pending. Only the exact run that owns this issue's execution may adopt that step,
+    // and only while its retry metadata is valid and dispatching.
+    const pendingRetry = stepRun.status === 'pending';
+    if (pendingRetry) {
+      if (heartbeat.workflowStepRunId !== stepRun.id) throw bindingRequired();
+      if (issue.executionRunId !== heartbeat.id) throw bindingRequired();
+      const retry = readWorkflowRetryMetadata(readObject(stepRun.metadata).workflowRetry);
+      if (!retry || retry.state !== 'dispatching') throw bindingRequired();
+    } else if (stepRun.status !== 'running') throw bindingRequired();
+    if (!pendingRetry && issue.executionRunId && issue.executionRunId !== heartbeat.id) throw bindingRequired();
     // Original server wake proves retry + iteration too; a late heartbeat cannot adopt a reworked row.
     try { await producerAttempt(tx, current, stepRun); } catch { throw bindingRequired(); }
+    if (pendingRetry) {
+      // Same transaction and generation: any later refusal rolls this move back.
+      const startedAt = current.startedAt ?? new Date();
+      const started = await setWorkflowStepRunStatus(tx as unknown as Db, {
+        stepRunId: stepRun.id,
+        status: 'running',
+        patch: { startedAt, completedAt: null },
+        expectedStatuses: ['pending'],
+        extraConditions: [eq(workflowStepRuns.executionGeneration, heartbeat.workflowExecutionGeneration!)],
+      });
+      if (!started) throw bindingRequired();
+      stepRun = started;
+    }
     const execution = await loadExecutionDefinition(tx, run.id, { requireHistorical: false });
     const step = execution.steps.find(s => s.id === stepRun.stepId);
     if (!step || !step.agentId || step.agentId !== input.agentId) throw bindingRequired();
