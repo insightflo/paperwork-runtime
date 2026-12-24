@@ -28,7 +28,8 @@ export type HumanWaitGateOutcome =
 
 /** Gate verdict enriched with the structured card identity. */
 export type HumanWaitGateDecision = HumanWaitGateOutcome & {
-  decisionId: string;
+  /** [S3-3 3] 카드가 없는 pause(결속 run 이 running 이 아님)에서는 null 이다. */
+  decisionId: string | null;
   requestKey: string;
 };
 
@@ -84,10 +85,14 @@ export async function evaluateHumanWaitGate(
   db: Db,
   input: HumanWaitGateInput,
 ): Promise<HumanWaitGateDecision> {
-  const { card } = await ensureHumanWaitDecisionCard(db, buildHumanWaitDecisionInput(input));
+  const result = await ensureHumanWaitDecisionCard(db, buildHumanWaitDecisionInput(input));
+  // [S3-3 3] run 이 running 이 아닌 평가 — 카드 없이 대기: decisionId 없이 pause 로 돌아간다.
+  if (result.card == null) {
+    return { action: "pause", reason: "awaiting_human_decision", decisionId: null, requestKey: result.requestKey };
+  }
   return {
-    decisionId: card.id,
-    requestKey: card.requestKey,
-    ...classifyHumanWaitDecisionRow(card),
+    decisionId: result.card.id,
+    requestKey: result.card.requestKey,
+    ...classifyHumanWaitDecisionRow(result.card),
   };
 }

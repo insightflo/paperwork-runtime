@@ -37,8 +37,8 @@ export interface HumanWaitStepDirective extends HumanWaitStepDirectiveContext {
   shouldDispatchRun: boolean;
   /** true only when the step completed via structured human approval. */
   shouldWakeDownstream: boolean;
-  /** operator_decisions card identity the verdict came from. */
-  decisionId: string;
+  /** operator_decisions card identity the verdict came from; null when no card exists (run not running). */
+  decisionId: string | null;
   requestKey: string;
   reasonCode: HumanWaitStepReasonCode;
 }
