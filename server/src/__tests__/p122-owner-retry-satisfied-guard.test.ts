@@ -238,6 +238,66 @@ describeEP("P1-22 owner retry_source_issue already-satisfied guard", () => {
     expect(c.cards).toHaveLength(1);
   });
 
+  it("S5: satisfied for post-decision succeeded exit-143 run with a completed step (S1-14)", async () => {
+    const base = await seedBase(db, "S5 Exit 143 Satisfied");
+    const { source } = await seedOwnerRetry(db, base, "done", mins(10), { completedAt: mins(20) });
+    const wfId = randomUUID(), runId = randomUUID();
+    await db.insert(workflowDefinitions).values({ id: wfId, companyId: base.companyId, name: "wf", stepsJson: [{ id: "s1", name: "S1", dependencies: [] }] });
+    await db.insert(workflowRuns).values({ id: runId, workflowId: wfId, companyId: base.companyId, missionId: base.missionId, status: "running", triggeredBy: "test", createdAt: mins(0) });
+    await db.insert(workflowStepRuns).values([
+      { workflowRunId: runId, stepId: "s1", status: "completed", issueId: source.id, startedAt: mins(12), completedAt: mins(18) },
+    ]);
+    await db.insert(heartbeatRuns).values({
+      companyId: base.companyId, agentId: base.workerAgentId, issueId: source.id, status: "succeeded",
+      exitCode: 143, startedAt: mins(12), createdAt: mins(12), finishedAt: mins(20),
+    });
+
+    const { results, onWakeup } = await runTicks(db, base.missionId, 5);
+    expect(onWakeup).not.toHaveBeenCalled();
+    for (const r of results) {
+      const f = r.findings.join("\n");
+      expect(f).toContain("owner_action_retry_already_satisfied");
+      expect(f).toContain("reason=post_decision_succeeded_run");
+      expect(f).not.toContain("owner_action_retry_dead_target_breaker");
+    }
+    const c = await counts(db, base.companyId);
+    expect(c.notApplied).toHaveLength(0);
+    expect(c.cards).toHaveLength(0);
+  });
+
+  it("D5: post-decision failed run and succeeded-with-errorCode run stay not satisfied", async () => {
+    const baseA = await seedBase(db, "D5a Failed Post-Decision Run");
+    const { source: srcA } = await seedOwnerRetry(db, baseA, "done", mins(10), { completedAt: mins(8) });
+    await db.insert(heartbeatRuns).values({ companyId: baseA.companyId, agentId: baseA.workerAgentId, issueId: srcA.id, status: "failed", startedAt: mins(12), createdAt: mins(12), finishedAt: mins(16) });
+    const resA = await runTicks(db, baseA.missionId, 4);
+    expect(resA.results[3]!.findings.join("\n")).toContain("owner_action_retry_dead_target_breaker");
+    const cA = await counts(db, baseA.companyId);
+    expect(cA.notApplied).toHaveLength(3);
+    expect(cA.notApplied.every((r) => r.reasonCode === "source_terminal")).toBe(true);
+    expect(cA.cards).toHaveLength(1);
+
+    const baseB = await seedBase(db, "D5b Succeeded With Errorcode");
+    const { source: srcB } = await seedOwnerRetry(db, baseB, "done", mins(10), { completedAt: mins(8) });
+    await db.insert(heartbeatRuns).values({ companyId: baseB.companyId, agentId: baseB.workerAgentId, issueId: srcB.id, status: "succeeded", exitCode: 1, errorCode: "tool_exit_nonzero", startedAt: mins(12), createdAt: mins(12), finishedAt: mins(16) });
+    const resB = await runTicks(db, baseB.missionId, 4);
+    expect(resB.results[3]!.findings.join("\n")).toContain("owner_action_retry_dead_target_breaker");
+    const cB = await counts(db, baseB.companyId);
+    expect(cB.notApplied).toHaveLength(3);
+    expect(cB.cards).toHaveLength(1);
+  });
+
+  it("D6: pre-decision succeeded exit-143 run with no later completion stays not satisfied", async () => {
+    const base = await seedBase(db, "D6 Pre-Decision Exit 143");
+    const { source } = await seedOwnerRetry(db, base, "done", mins(20), { completedAt: mins(10) });
+    await db.insert(heartbeatRuns).values({ companyId: base.companyId, agentId: base.workerAgentId, issueId: source.id, status: "succeeded", exitCode: 143, startedAt: mins(5), createdAt: mins(5), finishedAt: mins(10) });
+
+    const { results } = await runTicks(db, base.missionId, 4);
+    expect(results[3]!.findings.join("\n")).toContain("owner_action_retry_dead_target_breaker");
+    const c = await counts(db, base.companyId);
+    expect(c.notApplied).toHaveLength(3);
+    expect(c.cards).toHaveLength(1);
+  });
+
   it("D3: fail-closes on post-decision non-clean run (a) and half-applied not_requested wakeup (b)", async () => {
     const baseA = await seedBase(db, "D3a Failed Post-Decision Run");
     const { source: srcA, ownerAction: actA, decision: decA } = await seedOwnerRetry(db, baseA, "done", mins(10), { completedAt: mins(18) });
@@ -247,7 +307,7 @@ describeEP("P1-22 owner retry_source_issue already-satisfied guard", () => {
       eventType: "mission_owner_retry_wakeup", layer: "mission_owner_recovery",
       decision: "retry_source_issue", toStatus: "dispatched", idempotencyKey: keyA, createdAt: mins(11),
     });
-    await db.insert(heartbeatRuns).values({ companyId: baseA.companyId, agentId: baseA.workerAgentId, issueId: srcA.id, status: "succeeded", exitCode: 1, startedAt: mins(12), createdAt: mins(12), finishedAt: mins(16) });
+    await db.insert(heartbeatRuns).values({ companyId: baseA.companyId, agentId: baseA.workerAgentId, issueId: srcA.id, status: "succeeded", exitCode: 1, errorCode: "tool_exit_nonzero", startedAt: mins(12), createdAt: mins(12), finishedAt: mins(16) });
     const resA = await runTicks(db, baseA.missionId, 4);
     expect(resA.results[3]!.findings.join("\n")).toContain("owner_action_retry_dead_target_breaker");
     expect((await counts(db, baseA.companyId)).cards).toHaveLength(1);

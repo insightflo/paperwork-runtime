@@ -6,8 +6,10 @@ import { createDb, companies, heartbeatRuns, missions, workflowRuns, workflowSte
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { setRunRecoveryFlags } from "./helpers/run-reopen-guard-fixture.js";
+import { recordMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";
 import { retryIssueLessToolWorkflowStepInternal } from "../services/workflow/retry-issue-less-manual.js";
 import { loadWorkflowExecutionContext } from "../services/workflow/workflow-execution-context.js";
+import { replacementExecutionInFlight } from "../services/workflow/replacement-execution-safety.js";
 import { setWorkflowToolStepExecutor } from "../services/workflow/dag-engine.js";
 import { reconcileDueWorkflowStepRetries } from "../services/workflow/retry-reconciler.js";
 
@@ -136,4 +138,143 @@ describe("atomic issue-less recovery (isolated Postgres)", () => {
     } else expect(delivered).toEqual(beforeDelivery);
     expect(delivered.authorities).toEqual(after.authorities);
   });
+
+  // [S1-15] reconciler 가 queued 상태 도구 스텝을 failed 로 종결 정산한 행(claim/dispatch 흔적 없음)은
+  //   실행 중이 아니다 — owner retry 가 이를 영원히 거부하는 오타를 막는다.
+  const QUEUED_AT = new Date("2026-07-06T04:52:50.000Z");
+  const SETTLED_AT = new Date("2026-07-06T04:56:23.000Z");
+  const DECIDED_AT = new Date("2026-07-06T05:10:00.000Z");
+
+  type QueuedToolScenario = Awaited<ReturnType<typeof seedToolRecoveryScenario>> & { requestId: string; decisionEventId: string };
+
+  async function seedSettledQueueStep(variant: {
+    claimed?: boolean; dispatched?: boolean; accepted?: boolean; artifactClaim?: boolean;
+    stepStatus?: string; queueStatus?: string;
+  } = {}): Promise<QueuedToolScenario> {
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false });
+    roots.push(s.tempRoot);
+    const requestId = `${s.workflowRunId}:collect-us-stockflow:1`;
+    const queue: Record<string, unknown> = {
+      status: variant.queueStatus ?? "settled",
+      queuedAt: QUEUED_AT.toISOString(),
+      ...(variant.queueStatus === undefined || variant.queueStatus === "settled" ? { settledAt: SETTLED_AT.toISOString() } : {}),
+    };
+    const invocation: Record<string, unknown> = {
+      requestId, toolName: "collect-us-stockflow", args: { ticker: "AAPL" }, queuedAt: QUEUED_AT.toISOString(),
+    };
+    if (variant.claimed || variant.artifactClaim) queue.claimedAt = QUEUED_AT.toISOString();
+    if (variant.artifactClaim) {
+      queue.heartbeatRunId = randomUUID(); queue.executionGeneration = 0; queue.retryCount = 0; queue.iterationIndex = 0;
+    }
+    if (variant.dispatched || variant.artifactClaim) invocation.dispatchedAt = SETTLED_AT.toISOString();
+    await db.update(workflowStepRuns).set({
+      ...(variant.stepStatus ? { status: variant.stepStatus } : {}),
+      ...(variant.stepStatus && variant.stepStatus !== "failed" ? { completedAt: null } : {}),
+      metadata: {
+        toolInvocation: invocation, toolQueue: queue,
+        terminalRunSettlement: { decision: "failed", source: "workflow_sync", settledAt: SETTLED_AT.toISOString() },
+      },
+      lastDispatchRequestId: requestId,
+      lastDispatchAcceptedAt: variant.accepted || variant.artifactClaim ? SETTLED_AT : null,
+      lastDispatchErrorSummary: null,
+    }).where(eq(workflowStepRuns.id, s.stepRunId));
+    await db.insert(workflowTerminalDecisions).values({ companyId: s.companyId, workflowRunId: s.workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "stuck_diagnostic",
+      origin: "reconciler", reason: "queued tool never claimed", recoveryGate: {} });
+    const [ownerRun] = await db.insert(heartbeatRuns).values({ companyId: s.companyId, agentId: s.ownerAgentId,
+      issueId: s.recoveryIssueId, status: "succeeded", startedAt: DECIDED_AT, createdAt: DECIDED_AT, finishedAt: DECIDED_AT })
+      .returning({ id: heartbeatRuns.id });
+    const rec = await recordMissionOwnerDecision({ db, issue: { id: s.recoveryIssueId, companyId: s.companyId, missionId: s.missionId },
+      submission: { decision: "retry_source_issue", reason: "retry queued tool that never started",
+        recoveryTarget: { kind: "tool_step", workflowRunId: s.workflowRunId, stepRunId: s.stepRunId,
+          expectedAuthorityVersion: 0, expectedExecutionGeneration: 0, failedDispatchRequestId: requestId } },
+      sourceIssueId: s.oversightIssueId, heartbeatRunId: ownerRun.id });
+    return { ...s, requestId, decisionEventId: rec.eventId };
+  }
+
+  async function stepRows(s: QueuedToolScenario) {
+    return db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, s.workflowRunId)).orderBy(workflowStepRuns.id);
+  }
+
+  async function fullSnapshot(s: QueuedToolScenario) {
+    return { run: await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId)),
+      steps: await stepRows(s),
+      authorities: await db.select().from(workflowRecoveryAuthorities).where(eq(workflowRecoveryAuthorities.workflowRunId, s.workflowRunId)) };
+  }
+
+  function retryQueuedTool(s: QueuedToolScenario, extra: Record<string, unknown> = {}) {
+    return retryIssueLessToolWorkflowStepInternal({ db, companyId: s.companyId, runId: s.workflowRunId,
+      stepId: "collect-us-stockflow", recoveryRequestReference: `queued-tool-retry:${s.stepRunId}`,
+      expectedFailure: { stepRunId: s.stepRunId, authorityVersion: 0, executionGeneration: 0, dispatchRequestId: s.requestId,
+        ownerDecision: { ownerActionIssueId: s.recoveryIssueId, decisionEventId: s.decisionEventId } },
+      loadWorkflowExecutionContext, isIssueLessToolStep: () => true,
+      resetUnlaunchedTerminalStepRuns: async () => [],
+      syncWorkflowRunState: async () => ({ status: "running" }) as never, ...extra } as Parameters<typeof retryIssueLessToolWorkflowStepInternal>[0]);
+  }
+
+  it("queued-never-claimed settled tool step: retry accepted, new generation, queued once", async () => {
+    const s = await seedSettledQueueStep();
+    // Red pin: a terminal row with a settled queue that was never claimed, never dispatched,
+    // and never accepted is not execution in flight.
+    expect(await replacementExecutionInFlight(db, s.companyId, s.workflowRunId, await stepRows(s))).toBe(false);
+
+    const accepted = await retryQueuedTool(s);
+    expect(accepted).not.toBeNull();
+    let [step] = await stepRows(s);
+    expect(step).toMatchObject({ status: "pending", executionGeneration: 1, lastDispatchRequestId: null });
+    expect(step!.metadata?.ownerToolRetry).toMatchObject({ schemaVersion: 1, executionGeneration: 1,
+      ownerActionIssueId: s.recoveryIssueId, decisionEventId: s.decisionEventId });
+    const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
+    expect(run).toMatchObject({ status: "running", dispatchAuthorityVersion: 1 });
+    // Re-applying the same decision before delivery is refused through the consumed retry key.
+    const afterAccept = await fullSnapshot(s);
+    expect(await retryQueuedTool(s)).toBeNull();
+    expect(await fullSnapshot(s)).toEqual(afterAccept);
+
+    setWorkflowToolStepExecutor(vi.fn().mockResolvedValue({ accepted: true }));
+    await reconcileDueWorkflowStepRetries(db);
+    [step] = await stepRows(s);
+    expect(step).toMatchObject({ status: "running" });
+    expect(step!.lastDispatchRequestId).toBeTruthy();
+    expect(step!.metadata?.toolQueue).toMatchObject({ status: "queued" });
+    expect(step!.metadata?.toolInvocation).toMatchObject({ requestId: step!.lastDispatchRequestId });
+    const delivered = await fullSnapshot(s);
+    // Native delivery is once: a second pass and a second decision application queue nothing new.
+    await reconcileDueWorkflowStepRetries(db);
+    expect(await fullSnapshot(s)).toEqual(delivered);
+    expect(await retryQueuedTool(s)).toBeNull();
+    expect(await fullSnapshot(s)).toEqual(delivered);
+  }, 30_000);
+
+  it("claimed/dispatched/accepted settled queues stay in flight and the retry is refused", async () => {
+    // Engine claim residue: claimedAt kept on a settled queue without a matching result.
+    const sClaimed = await seedSettledQueueStep({ claimed: true });
+    expect(await replacementExecutionInFlight(db, sClaimed.companyId, sClaimed.workflowRunId, await stepRows(sClaimed))).toBe(true);
+    const beforeClaimed = await fullSnapshot(sClaimed);
+    expect(await retryQueuedTool(sClaimed)).toBeNull();
+    expect(await fullSnapshot(sClaimed)).toEqual(beforeClaimed);
+
+    // Dispatched invocation without a matching result: the external effect is unknown.
+    const sDispatched = await seedSettledQueueStep({ dispatched: true });
+    expect(await replacementExecutionInFlight(db, sDispatched.companyId, sDispatched.workflowRunId, await stepRows(sDispatched))).toBe(true);
+
+    // Accepted dispatch marker without claim metadata: the dispatch was taken.
+    const sAccepted = await seedSettledQueueStep({ accepted: true });
+    expect(await replacementExecutionInFlight(db, sAccepted.companyId, sAccepted.workflowRunId, await stepRows(sAccepted))).toBe(true);
+
+    // Agent artifact tool shape: claimed, then settled, claimedAt (and dispatchedAt) kept.
+    const sArtifact = await seedSettledQueueStep({ artifactClaim: true });
+    expect(await replacementExecutionInFlight(db, sArtifact.companyId, sArtifact.workflowRunId, await stepRows(sArtifact))).toBe(true);
+    const beforeArtifact = await fullSnapshot(sArtifact);
+    expect(await retryQueuedTool(sArtifact)).toBeNull();
+    expect(await fullSnapshot(sArtifact)).toEqual(beforeArtifact);
+  }, 30_000);
+
+  it("terminal step with a queued queue and running step with a settled queue stay in flight", async () => {
+    const sQueued = await seedSettledQueueStep({ queueStatus: "queued" });
+    expect(await replacementExecutionInFlight(db, sQueued.companyId, sQueued.workflowRunId, await stepRows(sQueued))).toBe(true);
+
+    const sRunning = await seedSettledQueueStep({ stepStatus: "running" });
+    expect(await replacementExecutionInFlight(db, sRunning.companyId, sRunning.workflowRunId, await stepRows(sRunning))).toBe(true);
+  }, 30_000);
 });

@@ -38,12 +38,10 @@ type TerminalHeartbeatRow = {
 };
 
 function isCleanSucceededRun(run: TerminalHeartbeatRow): boolean {
-  return (
-    run.status === "succeeded"
-    && !run.error
-    && !run.errorCode
-    && (run.exitCode == null || run.exitCode === 0)
-  );
+  // Succeeded runs carry no error channel here; a non-zero exit (e.g. 143 after the run was
+  // already finalized as succeeded) is post-success cleanup noise, not a failure. Only a
+  // recorded error/errorCode — or a failed/timed_out/cancelled status — keeps a run unclean.
+  return run.status === "succeeded" && !run.error && !run.errorCode;
 }
 
 function endedAt(run: TerminalHeartbeatRow): Date {
