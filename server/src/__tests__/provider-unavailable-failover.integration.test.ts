@@ -28,10 +28,12 @@ vi.mock("../adapters/index.js", () => ({
   runningProcesses: new Map(),
 }));
 
+// [provider-reset-timezone stage 1] 스탬프는 같은 UTC instant 에 명시적 Z 를 초 뒤에 붙인다 —
+//   zone-less 기본 해석이 바뀌어도 이 fixture 들의 instant 는 변하지 않는다(assertion 불변).
 const futureResetStamp = (minutesAhead: number) => {
   const d = new Date(Date.now() + minutesAhead * 60_000);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`;
 };
 const LIVE_QUOTA_ERROR = `Error: 429 <http 429> Weekly/Monthly Limit Exhausted. Your limit will reset at ${futureResetStamp(120)}`;
 const LIVE_ENTITLEMENT_ERROR = "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)";

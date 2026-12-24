@@ -19,7 +19,8 @@ import { resolveProviderUnavailableFromFailure } from "../services/provider-unav
 import { globalUsageLimitGate } from "../services/usage-limit-gate.js";
 import { startTempDatabase, type EmbeddedPostgresInstance } from "./helpers/heartbeat-budget-database-fixture.js";
 
-const QUOTA_TEXT = `429 <http 429> Weekly/Monthly Limit Exhausted. Your limit will reset at ${new Date(Date.now() + 3_600_000).toISOString().slice(0, 19).replace("T", " ")}`;
+// [provider-reset-timezone stage 1] 같은 UTC instant 에 명시적 Z 를 초 뒤에 붙인다(assertion 불변).
+const QUOTA_TEXT = `429 <http 429> Weekly/Monthly Limit Exhausted. Your limit will reset at ${new Date(Date.now() + 3_600_000).toISOString().slice(0, 19).replace("T", " ")}Z`;
 const ENTITLEMENT_TEXT = "Error: Upgrade to Pro to access this model (https://devin.ai/pricing)";
 
 type AgentRow = typeof agents.$inferSelect;

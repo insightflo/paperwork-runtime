@@ -32,7 +32,8 @@ const providerKey = providerPacingKeyToString(key);
 const resetAtMs = Date.UTC(2026, 11, 23, 5, 48, 5);
 const t0Ms = resetAtMs - 60 * 60_000;
 const resetIso = new Date(resetAtMs).toISOString();
-const rateLimitError = "429 provider_rate_limited: Weekly Limit Exhausted. Your limit will reset at 2026-12-23 05:48:05";
+// [provider-reset-timezone stage 1] 같은 instant 에 명시적 Z 를 초 뒤에 붙인다 — resetAtMs·모든 assertion 불변.
+const rateLimitError = "429 provider_rate_limited: Weekly Limit Exhausted. Your limit will reset at 2026-12-23 05:48:05Z";
 const target = { agentId: "agent-a", configuredSlots: 4, key };
 
 function recordResettingRateLimit(tracker: ReturnType<typeof createProviderPacingTracker>) {
@@ -72,6 +73,30 @@ describe("provider reset-timestamp quota circuit", () => {
 
     expect(tracker.getQuotaCircuit(key, t0Ms + 1_000)).toBeNull();
     expect(tracker.canClaimRun(target, t0Ms + 1_000)).toBe(true);
+  });
+
+  // [provider-reset-timezone e] 라이브 zone-less 5시간 리셋 텍스트(z.ai)는 UTC+08:00 로 읽는다:
+  //   08:32 UTC 거절 → 회로는 09:10:38 UTC 에 열리고, 그 후 메인 모델 실행이 다시 클레임된다.
+  it("(e) reads the live zone-less 5-hour reset text as UTC+08:00: circuit opens at 09:10:38 UTC and a main-model run can claim again after it", () => {
+    const tracker = createProviderPacingTracker();
+    const refusedAtMs = Date.UTC(2026, 11, 24, 8, 32, 0);
+    const zonelessResetAtMs = Date.UTC(2026, 11, 24, 9, 10, 38);
+    tracker.recordAdapterFailure(key, {
+      errorCode: "provider_rate_limited",
+      errorMessage: "429: Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 17:10:38",
+    }, refusedAtMs);
+
+    const circuit = tracker.getQuotaCircuit(key, refusedAtMs + 1);
+    expect(circuit).toMatchObject({ providerKey, resetAtMs: zonelessResetAtMs, reason: "provider_rate_limited" });
+    expect(circuit?.retryAfterMs).toBe(zonelessResetAtMs - (refusedAtMs + 1));
+    expect(tracker.evaluate(target, refusedAtMs + 1_000)).toMatchObject({
+      effectiveSlots: 0,
+      canDispatchNow: false,
+      reason: "cooldown_active",
+      retryAfterMs: zonelessResetAtMs - (refusedAtMs + 1_000),
+    });
+    expect(tracker.canClaimRun(target, zonelessResetAtMs - 1)).toBe(false);
+    expect(tracker.canClaimRun(target, zonelessResetAtMs)).toBe(true);
   });
 });
 
@@ -232,5 +257,44 @@ describeEP("provider quota outage card contract (PostgreSQL)", () => {
       .where(and(eq(operatorDecisions.companyId, base.companyId), eq(operatorDecisions.sourceType, "provider_quota_outage")));
     expect(outageCards).toHaveLength(1);
     expect(outageCards[0]?.requestKey).toBe(providerQuotaOutageRequestKey(providerKey, resetAtMs));
+  });
+
+  // [provider-reset-timezone e] 라이브 zone-less 리셋 텍스트(z.ai)로 만든 카드는 UTC+08:00 해석 instant
+  //   (09:10:38 UTC) 를 requestKey 와 표시 문구에 그대로 쓴다 — 8시간 늦은 카드가 아니다.
+  it("(e) keys and shows the outage card on the UTC+08:00 reading of the live zone-less reset text", async () => {
+    const base = await seedMission(db);
+    const refusedAtMs = Date.UTC(2026, 11, 24, 8, 32, 0);
+    const zonelessResetAtMs = Date.UTC(2026, 11, 24, 9, 10, 38);
+    const zonelessResetIso = new Date(zonelessResetAtMs).toISOString();
+    const zonelessError = "429: Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 17:10:38";
+    globalProviderPacingTracker.recordAdapterFailure(key, {
+      errorCode: "provider_rate_limited",
+      errorMessage: zonelessError,
+    }, refusedAtMs);
+
+    const input = {
+      companyId: base.companyId,
+      missionId: base.missionId,
+      ownerAgentId: base.ownerAgentId,
+      loopKey: "retry_source_issue",
+      anchors: [{ id: base.ownerActionIssueId, status: "blocked", title: "Retry terminal source", identifier: null }],
+      ownerActionIssueId: base.ownerActionIssueId,
+      sourceIssueId: base.sourceIssueId,
+      now: new Date(refusedAtMs),
+      reason: `dead target after provider failure\n${zonelessError}`,
+      evidence: zonelessError,
+    };
+    const first = await ensureDeadTargetHumanEscalation(db, input);
+    expect(first).toEqual({ ensured: true, reason: "provider-outage-card-created" });
+    const second = await ensureDeadTargetHumanEscalation(db, input);
+    expect(second).toEqual({ ensured: true, reason: "provider-outage-card-exists" });
+
+    const outageCards = await db.select().from(operatorDecisions)
+      .where(and(eq(operatorDecisions.companyId, base.companyId), eq(operatorDecisions.sourceType, "provider_quota_outage")));
+    expect(outageCards).toHaveLength(1);
+    const card = outageCards[0]!;
+    expect(card.requestKey).toBe(providerQuotaOutageRequestKey(providerKey, zonelessResetAtMs));
+    expect(card.title).toContain(zonelessResetIso);
+    expect(card.description).toContain(zonelessResetIso);
   });
 });
