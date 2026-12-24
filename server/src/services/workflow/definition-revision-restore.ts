@@ -66,6 +66,15 @@ export type RestoreWorkflowDefinitionRevisionInput = {
 /** 정의·리비전 어느 쪽이 없거나 다른 회사 것인지 알려주지 않는 하나의 404 문구. */
 const RESTORE_TARGET_NOT_FOUND_MESSAGE = "workflow_definition_restore_target_not_found";
 
+/** [S7-1 U1] 거부의 기계 판별 코드 — 문구가 시작하는 고정 이름과 항상 같다. UI 는 문구가
+ *   아니라 이 코드로 거부 사유를 매핑한다(라우트의 404 는 코드가 없으므로 UI 가 상태만으로
+ *   target_not_found 로 판단한다). */
+const RESTORE_SOURCE_NOT_ALLOWED_CODE = "workflow_definition_restore_source_not_allowed";
+const RESTORE_OUTDATED_VIEW_CODE = "workflow_definition_restore_outdated_view";
+const RESTORE_MASKED_VALUE_MISSING_CODE = "workflow_definition_restore_masked_value_missing";
+const RESTORE_ARCHIVED_STATUS_CODE = "workflow_definition_restore_archived_status";
+const RESTORE_MISSING_REFERENCE_CODE = "workflow_definition_restore_missing_reference";
+
 /** 스냅싯 키(설계 §4, snake_case)를 정의 패치 컬럼으로 옮긴다. 스냅싯 밖 컬럼은 패치에 없다. */
 function buildRestorePatch(
   snapshot: WorkflowDefinitionSnapshot,
@@ -156,7 +165,9 @@ export async function restoreWorkflowDefinitionRevision(
       .for("no key update")
       .limit(1);
     if (!beforeRow) {
-      throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE);
+      throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE, {
+        code: RESTORE_TARGET_NOT_FOUND_MESSAGE,
+      });
     }
 
     // [결정 3] paqo·quality 정의는 복원하지 않는다(불변 계약).
@@ -164,6 +175,7 @@ export async function restoreWorkflowDefinitionRevision(
       throw new HttpError(
         409,
         `workflow_definition_restore_source_not_allowed: ${beforeRow.sourceKind ?? "unknown"}`,
+        { code: RESTORE_SOURCE_NOT_ALLOWED_CODE },
       );
     }
 
@@ -183,6 +195,7 @@ export async function restoreWorkflowDefinitionRevision(
       throw new HttpError(
         409,
         "workflow_definition_restore_outdated_view: the expected latest revision is not the current highest one",
+        { code: RESTORE_OUTDATED_VIEW_CODE },
       );
     }
 
@@ -193,7 +206,9 @@ export async function restoreWorkflowDefinitionRevision(
       revisionId: input.revisionId,
     });
     if (!revision) {
-      throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE);
+      throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE, {
+        code: RESTORE_TARGET_NOT_FOUND_MESSAGE,
+      });
     }
 
     // [결정 5] 마스킹값은 live 값으로 병합한다; 대응이 없으면 필드만 이름지어 거절한다.
@@ -201,6 +216,7 @@ export async function restoreWorkflowDefinitionRevision(
     const merged = mergeMaskedWorkflowDefinitionSnapshot(revision.snapshot, liveSnapshot);
     if (!merged.ok) {
       throw new HttpError(422, "workflow_definition_restore_masked_value_missing", {
+        code: RESTORE_MASKED_VALUE_MISSING_CODE,
         fields: merged.missingFields,
       });
     }
@@ -211,6 +227,7 @@ export async function restoreWorkflowDefinitionRevision(
       throw new HttpError(
         409,
         "workflow_definition_restore_archived_status: archiving a definition goes through the archive guard",
+        { code: RESTORE_ARCHIVED_STATUS_CODE },
       );
     }
 
@@ -218,6 +235,7 @@ export async function restoreWorkflowDefinitionRevision(
     const missingReferences = await collectMissingSnapshotReferences(tx, restoredSnapshot);
     if (missingReferences.length > 0) {
       throw new HttpError(422, "workflow_definition_restore_missing_reference", {
+        code: RESTORE_MISSING_REFERENCE_CODE,
         fields: missingReferences,
       });
     }
@@ -240,7 +258,9 @@ export async function restoreWorkflowDefinitionRevision(
     });
     if (!updated) {
       // 잠근 행이 같은 트랜잭션 안에서 사라질 수 없다 — 도달 불가능한 방어적 fail-closed.
-      throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE);
+      throw new HttpError(404, RESTORE_TARGET_NOT_FOUND_MESSAGE, {
+        code: RESTORE_TARGET_NOT_FOUND_MESSAGE,
+      });
     }
 
     // [C1b] 쓴 행을 복원 트랜잭션 안, 정의 행 잠금이 유지된 상태에서 다시 읽는다(커밋 뒤 재읽기
