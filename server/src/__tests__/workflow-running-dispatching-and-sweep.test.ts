@@ -1,5 +1,7 @@
-// [purpose] CP2 Stage 3 (Bug C1 + C2) embedded-PG regression tests:
-//   C1: running stepRun with orphaned workflowRetry.state='dispatching' cleared via CAS.
+// [purpose] CP2 Stage 3 + S1-17 (Bug C1 + C2) embedded-PG regression tests:
+//   C1: a running stepRun with an orphaned workflowRetry.state='dispatching' whose issue is
+//       todo/in_progress is reverted to pending+waiting (re-dispatchable, CAS-fenced);
+//       every other running step (done/cancelled/blocked/in_review/no issue) keeps `cleared`.
 //   C2: dead_card_sweep requires post-card execution progress on active (running/pending) runs.
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -57,8 +59,21 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
   async function seedRunningDispatchingStep(dispatchingAt: Date) {
     const world = await seedBoundaryWorld(db, { runStatus: "running" });
     await db.update(workflowStepRuns).set({
-      status: "running", retryCount: 1, executionGeneration: 2,
+      status: "running", retryCount: 1, executionGeneration: 2, startedAt: new Date(),
       metadata: dispatchingMetadata(dispatchingAt), lastDispatchAcceptedAt: dispatchingAt,
+    }).where(eq(workflowStepRuns.id, world.stepRunId));
+    return world;
+  }
+
+  // [S1-17 spec 3] issue states that keep the legacy `cleared` outcome on a running step.
+  async function seedRunningDispatchingStepWithIssue(dispatchingAt: Date, issueStatus: "done" | "cancelled" | "blocked" | "in_review" | "none") {
+    const world = issueStatus === "none"
+      ? await seedBoundaryWorld(db, { runStatus: "running" })
+      : await seedBoundaryWorld(db, { runStatus: "running", stepIssueStatus: issueStatus });
+    await db.update(workflowStepRuns).set({
+      status: "running", retryCount: 1, executionGeneration: 2, startedAt: new Date(),
+      metadata: dispatchingMetadata(dispatchingAt), lastDispatchAcceptedAt: dispatchingAt,
+      ...(issueStatus === "none" ? { issueId: null } : {}),
     }).where(eq(workflowStepRuns.id, world.stepRunId));
     return world;
   }
@@ -103,7 +118,7 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
     ));
   }
 
-  it("Bug C1: clears orphaned dispatching retry on a running step via CAS, emits distinct audit, and unblocks retry authority", async () => {
+  it("Bug C1: reverts an orphaned dispatching retry on a running step with an in_progress issue to pending+waiting via CAS, emits distinct audit, and restores retry authority", async () => {
     const old = new Date(Date.now() - ORPHAN_DISPATCHING_GRACE_MS - 5_000);
     const world = await seedRunningDispatchingStep(old);
     const before = await readStep(world.stepRunId);
@@ -113,28 +128,60 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
     const first = await reconcileDueWorkflowStepRetries(db, new Date());
     expect(first).toContainEqual({
       runId: world.runId, action: "recovered",
-      reason: "orphaned dispatching workflow retry cleared on running step",
+      reason: "orphaned dispatching workflow retry reverted to waiting",
     });
     await reconcileDueWorkflowStepRetries(db, new Date());
 
     const after = await readStep(world.stepRunId);
     const meta = after.metadata as Record<string, unknown>;
-    expect(after.status).toBe("running");
+    expect(after.status).toBe("pending");
     expect(after.retryCount).toBe(1);
+    // step-retry-scheduler semantics: running → pending clears the attempt start time.
+    expect(after.startedAt).toBeNull();
     expect(meta.keep).toBe(true);
-    expect(meta).not.toHaveProperty("workflowRetry");
+    expect(meta.workflowRetry).toMatchObject({ state: "waiting", retryNumber: 1, maxRetries: 2 });
     expect(meta).not.toHaveProperty("workflowRetryDispatchingAt");
-    expect(hasPendingWorkflowRetryAuthority(after)).toBe(false);
-    expect(isStepRunAwaitingRetry(after.metadata)).toBe(false);
+    expect(hasPendingWorkflowRetryAuthority(after)).toBe(true);
+    expect(isStepRunAwaitingRetry(after.metadata)).toBe(true);
 
     const events = await db.select().from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.workflowStepRunId, world.stepRunId),
-      eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_cleared"),
+      eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_reverted"),
     ));
     expect(events).toHaveLength(1);
-    expect(events[0]!.idempotencyKey).toBe(`workflow-retry-dispatching-orphan-cleared:${world.stepRunId}:1:2`);
+    expect(events[0]!.idempotencyKey)
+      .toBe(`workflow-retry-dispatching-orphan:${world.stepRunId}:1:2:${old.toISOString()}`);
     expect(events[0]!.fromStatus).toBe("running");
-    expect(events[0]!.toStatus).toBe("running");
+    expect(events[0]!.toStatus).toBe("pending");
+  });
+
+  it("Bug C1: keeps the cleared outcome for a running step whose issue is done, cancelled, blocked, in_review or missing", async () => {
+    for (const issueStatus of ["done", "cancelled", "blocked", "in_review", "none"] as const) {
+      const old = new Date(Date.now() - ORPHAN_DISPATCHING_GRACE_MS - 5_000);
+      const world = await seedRunningDispatchingStepWithIssue(old, issueStatus);
+
+      await reconcileDueWorkflowStepRetries(db, new Date());
+
+      const after = await readStep(world.stepRunId);
+      const meta = after.metadata as Record<string, unknown>;
+      expect(after.status).toBe("running");
+      expect(after.startedAt).not.toBeNull();
+      expect(after.retryCount).toBe(1);
+      expect(meta.keep).toBe(true);
+      expect(meta).not.toHaveProperty("workflowRetry");
+      expect(meta).not.toHaveProperty("workflowRetryDispatchingAt");
+      expect(hasPendingWorkflowRetryAuthority(after)).toBe(false);
+      expect(isStepRunAwaitingRetry(after.metadata)).toBe(false);
+      const events = await db.select().from(workflowTransitionEvents).where(and(
+        eq(workflowTransitionEvents.workflowStepRunId, world.stepRunId),
+        eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_cleared"),
+      ));
+      expect(events).toHaveLength(1);
+      expect(events[0]!.idempotencyKey)
+        .toBe(`workflow-retry-dispatching-orphan-cleared:${world.stepRunId}:1:2`);
+      expect(events[0]!.fromStatus).toBe("running");
+      expect(events[0]!.toStatus).toBe("running");
+    }
   });
 
   it("Bug C1: preserves dispatching retry on a running step while a live heartbeat or unclosed wakeup exists", async () => {
@@ -159,10 +206,16 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
       expect(meta.workflowRetryDispatchingAt).toBeTruthy();
       expect(hasPendingWorkflowRetryAuthority(step)).toBe(true);
     }
-    const cleared = await db.select().from(workflowTransitionEvents).where(
+    const cleared = await db.select().from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_cleared"),
-    );
+      eq(workflowTransitionEvents.companyId, withHb.companyId),
+    ));
+    const reverted = await db.select().from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_reverted"),
+      eq(workflowTransitionEvents.companyId, withHb.companyId),
+    ));
     expect(cleared).toHaveLength(0);
+    expect(reverted).toHaveLength(0);
   });
 
   it("Bug C2: dead_card_sweep preserves backstop card on wedged running run without post-card progress, then cancels after dispatch or heartbeat", async () => {
