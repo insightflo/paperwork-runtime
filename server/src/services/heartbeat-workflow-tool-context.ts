@@ -1,6 +1,7 @@
 import type { Db } from "@paperwork/db";
 import { toolService } from "./tools/registry.js";
 import { listDefaultWorkflowPluginAgentTools } from "./workflow/plugin-agent-tools.js";
+import { readWorkflowValidationCompletionRequirement } from "./workflow/validation-verdict-ledger.js";
 import { compactPromptFooter } from "./prompt-footer-compactor.js";
 import { compactToolSchemas } from "./tool-schema-compactor.js";
 import { truncateToolOutput } from "./tool-output-truncator.js";
@@ -19,6 +20,13 @@ type WorkflowStepToolContext = {
     adapterType: string;
     instructions?: string | null;
   }>;
+  /**
+   * [S6-2a rework] 이 스텝 이슈의 저장된 실행 카드가 공식 판정(verdict)을 요구하는지.
+   *   완료 게이트가 쓰는 동일 리더(readWorkflowValidationCompletionRequirement, 최신 카드 1행)로
+   *   계산하며 카드가 없거나 비정형이면 false다. resume/retry/comment wake 컨텍스트에는 실행
+   *   카드가 없으므로 매 실행 준비마다 여기서 다시 읽는다. 런 툴 컨트랙트에만 실린다.
+   */
+  verdictRequired: boolean;
 };
 
 type ResolvedWorkflowToolDefinition = {
@@ -134,6 +142,13 @@ export async function resolveWorkflowStepToolContext(input: {
     );
   }
 
+  // [S6-2a rework] 판정 필수 여부를 저장 카드에서 재계산한다(완료 게이트와 동일 리더).
+  //   리드 실패 시 이 함수의 다른 읽기들과 같이 실행 준비가 실패한다(fail closed).
+  const verdictRequired = await readWorkflowValidationCompletionRequirement(input.db, {
+    id: input.issueId,
+    companyId: input.companyId,
+  }) === true;
+
   return {
     workflowRunId: contract.workflowRunId,
     workflowId: contract.workflowId,
@@ -145,5 +160,6 @@ export async function resolveWorkflowStepToolContext(input: {
       .map((toolName) => definitionByName.get(toolName))
       .filter((definition): definition is NonNullable<typeof definition> => Boolean(definition))
       .map((definition) => compactWorkflowToolDefinition(definition)),
+    verdictRequired,
   };
 }
