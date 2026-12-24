@@ -167,6 +167,20 @@ function mapWorkflowRunSlot(slot: typeof workflowRunSlots.$inferSelect): Workflo
 /** [S7-1 결정 9] 행위자는 선택 인자로 패치와 분리한다(패치에 행위자를 섞지 않는다). */
 export interface WorkflowDefinitionWriteOptions {
   actor?: WorkflowDefinitionRevisionActor;
+  /**
+   * [S7-1 stage C1 — 내부 전용] restoreWorkflowDefinitionRevision(definition-revision-restore.ts)
+   * 만 설정한다. 라우트는 actor 만 만들므로 요청 본문에서 결코 도달하지 않는다. 설정되면 이 쓰기는
+   * 편집이 아니라 복원이다: steps 저장 정규화(자동 분할·진단 스탬프)를 건너뛰고 리비전의 원본
+   * steps 를 그대로 저장하며, 개정 행은 source=restore + restored_from_revision_id 로 남긴다.
+   * 검증은 일반 편집과 동일하게 engine 이 정규화해 넘긴 patch.steps 로 실행된다. 생성 경로
+   * (createWorkflowDefinition)은 이 값을 읽지 않는다.
+   */
+  internalRestore?: {
+    /** 리비전 스냅싯의 원본 steps — 그대로 steps_json 에 저장한다. */
+    steps: unknown[];
+    /** 복원 근거 리비전 행 id(source=restore 행의 restored_from_revision_id). */
+    restoredFromRevisionId: string;
+  };
 }
 
 /** Create a definition; validate QA policy and tool references before writing. */
@@ -272,7 +286,14 @@ export async function updateWorkflowDefinition(
   updates: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
   options?: WorkflowDefinitionWriteOptions,
 ): Promise<WorkflowDefinition | null> {
-  const steps = updates.steps ? applyComplexityAutoSplitExpansion({ units: updates.steps as unknown as Record<string, unknown>[], steps: updates.steps }).steps : undefined;
+  // [S7-1 stage C1] 복원 쓰기는 리비전의 원본 steps 를 그대로 저장한다 — 저장 정규화(자동 분할·
+  //   진단 스탬프)를 건너뛴다. 검증 대상은 여전히 engine 이 정규화해 넘긴 steps(일반 편집과 동일).
+  const internalRestore = options?.internalRestore;
+  const steps = updates.steps
+    ? (internalRestore
+      ? updates.steps
+      : applyComplexityAutoSplitExpansion({ units: updates.steps as unknown as Record<string, unknown>[], steps: updates.steps }).steps)
+    : undefined;
   await validateWorkflowDefinitionStepsForDb(db, steps);
   const { steps: _rawSteps, ...rest } = updates;
   const patch: Partial<typeof workflowDefinitions.$inferInsert> = { updatedAt: new Date() };
@@ -281,7 +302,10 @@ export async function updateWorkflowDefinition(
       (patch as Record<string, unknown>)[key as string] = value;
     }
   }
-  if (steps) {
+  if (internalRestore && updates.steps) {
+    // [S7-1 stage C1] 복원: 리비전의 원본 steps 를 그대로 쓴다(분할·스탬프 없음).
+    patch.stepsJson = internalRestore.steps;
+  } else if (steps) {
     patch.stepsJson = steps;
   }
 
@@ -308,10 +332,11 @@ export async function updateWorkflowDefinition(
     if (!afterRow) return null;
 
     await recordWorkflowDefinitionRevision(writer, {
-      source: "update",
+      source: internalRestore ? "restore" : "update",
       beforeRow,
       afterRow,
       actor: options?.actor,
+      restoredFromRevisionId: internalRestore?.restoredFromRevisionId,
     });
     return mapWorkflowDefinition(afterRow);
   };

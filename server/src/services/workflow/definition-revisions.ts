@@ -2,7 +2,8 @@
 //
 // [파일 목적] 워크플로 정의 개정 이력(S7-1 stage B1). 스냅싯 구성(설계 §4 컬럼), 흐름 변수·
 //   단계 값 비밀 마스킹(결정 5), 복원용 마스킹값 병합(순수 함수), 키 순서를 무시하는 diff,
-//   같은 트랜잭션 기록, 회사 스코프 list/get 을 담는다. restore/archive 경로는 이후 단계.
+//   같은 트랜잭션 기록, 회사 스코프 list/get 을 담는다. restore 실행부는 stage C1 의
+//   definition-revision-restore.ts, archive 는 workflow-definition-delete-guard.ts 가 담당한다.
 // [비밀 마스킹 규칙(결정 5)] legacy_metadata 의 흐름 변수(graphFlowEnvVariables/graphFlowEnv/
 //   flowEnvVariables)는 secret===true || secret==="true" || type(대소문자 무시)==="secret" 일 때
 //   value 만 가린다. 값의 타입은 문자열이 아니어도 가린다(rework 1 — 숫자·불린·객체·배열).
@@ -403,6 +404,8 @@ export async function recordWorkflowDefinitionRevision(
     beforeRow: WorkflowDefinitionRow | null;
     afterRow: WorkflowDefinitionRow;
     actor?: WorkflowDefinitionRevisionActor;
+    /** [S7-1 stage C1] source=restore 행의 복원 근거 리비전 id. restore 경로 외에는 설정하지 않는다. */
+    restoredFromRevisionId?: string;
   },
 ): Promise<void> {
   const { source, beforeRow, afterRow, actor } = input;
@@ -440,6 +443,7 @@ export async function recordWorkflowDefinitionRevision(
     workflowDefinitionId: afterRow.id,
     number: highest + (needsBaseline ? 2 : 1),
     source,
+    restoredFromRevisionId: input.restoredFromRevisionId ?? null,
     changedKeys,
     snapshot: maskWorkflowDefinitionSnapshot(afterSnapshot),
     actorAgentId: actor?.agentId ?? null,
