@@ -153,6 +153,18 @@ const COALESCED_IMMUTABLE_IDENTITY_KEYS = [
   "missionId",
 ] as const;
 
+/** [S1-16] 병합 대기 측의 불변 identity 키 복원 — context 와 payload 가 같은 규칙을 공유한다.
+ *   대기 측에 키가 있으면 그 값, 없으면 없음(외래 값이 병합 결과에 남지 않게). */
+function restoreCoalescedImmutableIdentity(
+  merged: Record<string, unknown>,
+  existing: Record<string, unknown>,
+): void {
+  for (const key of COALESCED_IMMUTABLE_IDENTITY_KEYS) {
+    if (Object.hasOwn(existing, key)) merged[key] = existing[key];
+    else delete merged[key];
+  }
+}
+
 const COALESCED_WAKE_ORIGIN_KEYS = [
   "source",
   "wakeReason",
@@ -169,10 +181,7 @@ export function mergeCoalescedContextSnapshot(
     ...existing,
     ...incoming,
   };
-  for (const key of COALESCED_IMMUTABLE_IDENTITY_KEYS) {
-    if (Object.hasOwn(existing, key)) merged[key] = existing[key];
-    else delete merged[key];
-  }
+  restoreCoalescedImmutableIdentity(merged, existing);
   for (const key of COALESCED_WAKE_ORIGIN_KEYS) {
     const prev = existing[key];
     if (typeof prev === "string" && prev.trim().length > 0) merged[key] = prev;
@@ -183,4 +192,22 @@ export function mergeCoalescedContextSnapshot(
     merged.wakeCommentId = commentId;
   }
   return stripPrivateMemoryFromContextSnapshot(merged);
+}
+
+/** [S1-16] 병합 대기 wake 의 payload 병합. COALESCED_IMMUTABLE_IDENTITY_KEYS 키만 대기 측
+ *   identity 를 유지(값이 없으면 없음 유지)하고 나머지 키는 기존 동작대로 incoming 값이
+ *   이긴다(sourceStepId/sourceIssueId 포함). enrichWakeContextSnapshot 가 payload 의
+ *   workflowRunId 를 비어 있는 context 에 채우는 경로(승격 시)에서 foreign 실행 identity 가
+ *   context 로 새어들어 claim 분류기가 run 을 홀드하는 일을 막는다. */
+export function mergeCoalescedPayloadSnapshot(
+  existingRaw: unknown,
+  incoming: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const existing = parseObject(existingRaw);
+  const merged: Record<string, unknown> = {
+    ...existing,
+    ...(incoming ?? {}),
+  };
+  restoreCoalescedImmutableIdentity(merged, existing);
+  return merged;
 }

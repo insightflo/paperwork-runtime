@@ -17,7 +17,7 @@ import { insertInitialWakeupRun, insertQueuedHeartbeat, type HeartbeatFollowupPr
 import { createSkippedWakeWriter } from "./heartbeat-followup-queue.js";
 import { assertHeartbeatRecoveryAdmission } from "./heartbeat-recovery-guard.js";
 import { deriveTaskKey, isSameTaskScope, normalizeAgentNameKey, readNonEmptyString, runTaskKey } from "./heartbeat-run-context.js";
-import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
+import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot, mergeCoalescedPayloadSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { lockExecutableWakeMission, lockExecutableWakeMissionThenIssue } from "./missions/wake-mission-scope.js";
@@ -561,12 +561,11 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             mergedDeferredContext,
             deriveTaskKey(mergedDeferredContext, null),
           );
-          const mergedDeferredPayload = {
-            ...existingDeferredPayload,
+          const mergedDeferredPayload = mergeCoalescedPayloadSnapshot(existingDeferred.payload, {
             ...(payload ?? {}),
             issueId,
             [deferredWakeContextKey]: mergedDeferredContext,
-          };
+          });
 
           await tx
             .update(agentWakeupRequests)
@@ -641,12 +640,11 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
               mergedQueuedContext,
               deriveTaskKey(mergedQueuedContext, null),
             );
-            const mergedQueuedPayload = {
-              ...existingQueuedPayload,
+            const mergedQueuedPayload = mergeCoalescedPayloadSnapshot(existingQueuedWake.payload, {
               ...(payload ?? {}),
               issueId,
               [deferredWakeContextKey]: mergedQueuedContext,
-            };
+            });
 
             await tx
               .update(agentWakeupRequests)
