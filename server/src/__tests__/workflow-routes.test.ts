@@ -425,7 +425,7 @@ describe("workflow routes", () => {
       updatedQaEdges: 3,
       skippedActiveWorkflows: 1,
     });
-    expect(mockQaCapAcceptanceRollout.enableQaCapAcceptanceForCompany).toHaveBeenCalledWith(expect.anything(), COMPANY_ID);
+    expect(mockQaCapAcceptanceRollout.enableQaCapAcceptanceForCompany).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, { userId: "board-user-1" });
     expect(logActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       companyId: COMPANY_ID,
       action: "workflow.qa_cap_acceptance_enabled",
@@ -486,7 +486,7 @@ describe("workflow routes", () => {
       triggerLabels: ["ops"],
       labelIds: ["label-1"],
       steps: [expect.objectContaining({ id: "step-1", legacyPassthrough: true })],
-    }));
+    }), { actor: { userId: "board-user-1" } });
     expect(res.body).toEqual(expect.objectContaining({
       id: WORKFLOW_ID,
       companyId: COMPANY_ID,
@@ -524,7 +524,7 @@ describe("workflow routes", () => {
       companyId: COMPANY_ID,
       source: "manual_mission",
       sourceKind: "manual_mission",
-    }));
+    }), { actor: { userId: "board-user-1" } });
     expect(res.body).toEqual(expect.objectContaining({
       source: "manual_mission",
       sourceKind: "manual_mission",
@@ -592,7 +592,7 @@ describe("workflow routes", () => {
           assigneeAgentId: undefined,
         }),
       ],
-    }));
+    }), { actor: { userId: "board-user-1" } });
   });
 
   it("accepts source/sourceKind when restoring archived workflows", async () => {
@@ -616,7 +616,7 @@ describe("workflow routes", () => {
       status: "active",
       source: "manual_mission",
       sourceKind: "manual_mission",
-    }));
+    }), { actor: { userId: "board-user-1" } });
     expect(res.body).toEqual(expect.objectContaining({
       status: "active",
       source: "manual_mission",
@@ -814,7 +814,7 @@ describe("workflow routes", () => {
     const res = await request(createApp()).delete(`/api/workflows/${WORKFLOW_ID}`);
 
     expect(res.status).toBe(200);
-    expect(mockWorkflowService.deleteDefinition).toHaveBeenCalledWith(expect.anything(), WORKFLOW_ID);
+    expect(mockWorkflowService.deleteDefinition).toHaveBeenCalledWith(expect.anything(), WORKFLOW_ID, { actor: { userId: "board-user-1" } });
     expect(res.body).toEqual({ id: WORKFLOW_ID, status: "archived", archived: true });
     expect(logActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: "workflow.archived" }));
   });

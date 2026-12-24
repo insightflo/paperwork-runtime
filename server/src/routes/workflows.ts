@@ -64,7 +64,7 @@ import { logger } from "../middleware/logger.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, getActorInfo } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
 import { workflowResumeRoutes } from "./workflow-resume.js";
-import { assertWorkflowQaConfigWrite, updateAuthorizedWorkflowDefinition } from './workflow-qa-config-auth.js';
+import { assertWorkflowQaConfigWrite, updateAuthorizedWorkflowDefinition, workflowDefinitionRevisionActor } from './workflow-qa-config-auth.js';
 import { QA_REWORK_CAP_BOOST_KEY } from "../services/workflow/control-flow/types.js";
 
 function serializeValue(value: unknown): unknown {
@@ -397,7 +397,7 @@ export function workflowRoutes(db: Db) {
   router.post("/companies/:companyId/workflows/qa-cap-acceptance/enable", async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertCompanyAdminAccess(access, req, companyId);
-    const result = await enableQaCapAcceptanceForCompany(db, companyId);
+    const result = await enableQaCapAcceptanceForCompany(db, companyId, workflowDefinitionRevisionActor(req));
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId,
@@ -427,7 +427,7 @@ export function workflowRoutes(db: Db) {
     const definition = await workflowDomainCall(() => workflowService.createDefinition(db, {
       ...req.body,
       companyId,
-    }));
+    }, { actor: workflowDefinitionRevisionActor(req) }));
     // POST는 항상 steps를 저장하므로 저장된 정의로 경고를 계산한다(빈 배열 포함, additive 필드).
     const warnings = await findWorkflowDefinitionStepWarningsWithNodeFallback(definition.steps);
     logDefinitionStepWarnings({ workflowId: definition.id, companyId }, warnings);
@@ -509,7 +509,7 @@ export function workflowRoutes(db: Db) {
       throw notFound("Workflow definition not found");
     }
     await assertCompanyWriteAccess(access, req, existing.companyId);
-    const archived = await workflowService.deleteDefinition(db, workflowId);
+    const archived = await workflowService.deleteDefinition(db, workflowId, { actor: workflowDefinitionRevisionActor(req) });
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId: existing.companyId,
