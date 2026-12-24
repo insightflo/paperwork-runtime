@@ -163,17 +163,42 @@ const UNLISTED_VALUE = "unlisted";
  * Wake reasons the server itself writes into `agent_wakeup_requests.reason` and
  * `context_snapshot.wakeReason` (rework 1: no free text through "structured"
  * columns — the wake API accepts an arbitrary caller-supplied reason, so only
- * this list is echoed). Curated from the write sites: heartbeat-retry-enqueue.ts,
+ * this list is echoed). Rework 2 completed the list from a full audit of every
+ * writer in server/src: every call of the wakeup functions (heartbeat.wakeup /
+ * enqueueWakeup / queueIssueAssignmentWakeup), every insert into
+ * agent_wakeup_requests (insertWorkflowWakeRequest, the direct inserts and the
+ * skipped-wake writer), every update that sets `reason`
+ * (heartbeat-followup-promotion.ts: "issue_execution_promoted"), and every
+ * literal/constant `wakeReason` context write. Sources: heartbeat-retry-enqueue.ts,
  * heartbeat-adapter-fallback-enqueue.ts, heartbeat-pause-delivery.ts,
- * heartbeat-provider403-ladder.ts, heartbeat-enqueue-wakeup.ts,
- * heartbeat-public-surface.ts, workflow/workflow-step-wake.ts,
- * issue-create-side-effects.ts, routes/approvals.ts, routes/issues.ts,
- * missions/operator-decision-replan-mission.ts, missions/plan-qa-wakeup.ts,
- * missions/dead-target-owner-liveness.ts, missions/owner-human-response.ts,
- * bot-terminal-channel.ts. Display-only; a value outside the list is `unlisted`.
+ * heartbeat-provider403-ladder.ts, heartbeat-enqueue-wakeup.ts (incl. its fixed
+ * skipped-wake literals), heartbeat-followup-promotion.ts, heartbeat-public-surface.ts,
+ * heartbeat-fanout-barrier.ts, heartbeat-wp-registration-retry.ts,
+ * heartbeat-finalize-linked-runs.ts, heartbeat-release-post-tx-flush.ts,
+ * heartbeat-terminal-release-drain.ts, heartbeat-request-changes-owner-action.ts,
+ * workflow/workflow-step-wake.ts, workflow/cap-recovery-queue.ts,
+ * workflow/control-flow/qa-remediation-completion.ts,
+ * workflow/control-flow/qa-correction-followup-reconcile.ts,
+ * workflow/control-flow/qa-correction-delivery-root.ts,
+ * issue-create-side-effects.ts, issue-update-side-effects.ts,
+ * missions/plan-qa-wakeup.ts, missions/dead-target-owner-liveness.ts,
+ * missions/owner-human-response.ts, missions/owner-unblock-anchor.ts,
+ * missions/supervision-main.ts, missions/owner-action-unblock-handback.ts,
+ * missions/qa-rework-cap-oversight-wake.ts, missions/tool-recovery-card.ts,
+ * missions/exception-huddle-service.ts, missions/exception-huddle-timeout-db.ts,
+ * missions/exception-huddle-decision-executor.ts,
+ * operator-decision-continuation-worker.ts, bot-terminal-channel.ts,
+ * channel/telegram/commands.ts, services/scheduler/cron-wakeup.ts, app.ts,
+ * routes/{issues,missions,approvals,approval-grant-scopes,operator-decisions}.ts.
+ * The reason → file:line table lives in
+ * `.herdr/verify/coder-rundiag-report.md` (rework 2 section). Reasons that stay
+ * `unlisted` BY DESIGN: values only agents/operators/plugins send through the
+ * wake API or plugin host (routes/agents.ts req.body.reason;
+ * plugin-host-services.ts params.reason), template-built skip reasons
+ * (`agent.<status>`), and anything else outside this list. Display-only.
  */
 const LISTED_WAKE_REASONS = new Set([
-  // relation-carrying retry / fallback reasons
+  // relation-carrying retry / fallback / pause reasons
   "adapter_failed_retry",
   "adapter_fallback",
   "process_lost_retry",
@@ -181,28 +206,64 @@ const LISTED_WAKE_REASONS = new Set([
   "provider_403_retry",
   // queue / issue admission wakes
   "issue_assigned",
+  "issue_checked_out",
+  "issue_status_changed",
   "issue_execution_deferred",
-  "issue_execution_issue_not_found",
   "issue_execution_promoted",
+  "issue_execution_issue_not_found",
   "issue_execution_same_name",
   "operations_mission_issue_deferred_to_main_executor",
   "workflow_step_runnable",
   "heartbeat_timer",
   "enterprise_bot_inbound",
-  // comment / approval wakes
+  "scheduled_wakeup",
+  // skipped-wake bookkeeping (fixed literals on rows that never become runs)
+  "mission.terminal",
+  "budget.blocked",
+  "heartbeat.disabled",
+  "heartbeat.wakeOnDemand.disabled",
+  // comment / approval / telegram wakes
   "issue_comment_mentioned",
   "issue_commented",
   "issue_reopened_via_comment",
   "approval_approved",
+  "telegram_ops_chat_message",
   // operator decision / mission owner wakes
   "operator_decision_resolved",
+  "operator_decision_resolved_assignee_wakeup",
   "mission_owner_planning_issue_created",
   "mission_owner_plan_rework_requested",
   "mission_owner_plan_submission_missing",
   "mission_validation_request_changes",
   "plan_qa_evidence_resubmission",
+  "owner_decision_replan_mission",
+  "mission_owner_periodic_review",
+  "mission_oversight_failure",
+  "mission_oversight_liveness_ghost",
+  "mission_owner_decision_dispatch_stalled",
+  "mission_stale_source_issue_wakeup",
+  "mission_terminal_run_closeout",
+  "mission_workproduct_reuse_wakeup",
+  "mission_unblock_action_created",
+  "mission_unblock_action_stalled",
+  "owner_action_unblock_handback_report",
+  "qa_rework_cap_oversight_created",
+  "tool_step_failure_recovery_created",
   "post_cancel_owner_turn_before_backstop",
   "pre_backstop_owner_turn_before_backstop",
+  // redispatch / retry / recovery wakes
+  "missing_evidence_redispatch",
+  "retry_failed_run",
+  "retry_stale_busy_runtime",
+  "work_product_registration_retry",
+  "fanout_child_failed",
+  // legacy production values whose direct writers were removed from the server
+  // (still read by missions/recovery-ownership-guard.ts and named by the plan)
+  "mission_owner_retry_source_issue",
+  "mission_owner_decision_retry_source_issue",
+  // exception huddle wakes
+  "exception_huddle_convened",
+  "exception_huddle_timeout_chair_decision_required",
 ]);
 
 /** Hold reason codes: the fixed list the queue claim path itself writes. */

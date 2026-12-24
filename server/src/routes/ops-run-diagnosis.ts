@@ -11,10 +11,17 @@
 
 import { Router } from "express";
 import type { Db } from "@paperwork/db";
-import { isUuidLike } from "@paperwork/shared";
 import { notFound } from "../errors.js";
 import { loadOpsRunDiagnosis } from "../services/ops-run-diagnosis.js";
 import { assertCompanyAccess } from "./authz.js";
+
+/**
+ * Rework 2: the UUID pattern is compared EXACTLY as given — no trimming. The
+ * shared `isUuidLike` trims first, so a whitespace-padded id passed validation,
+ * reached PostgreSQL as a uuid literal and answered 400 instead of the required
+ * 404 (same shape as the shared helper otherwise: versions 1-5, variant [89ab]).
+ */
+const EXACT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function opsRunDiagnosisRoutes(db: Db) {
   const router = Router();
@@ -22,7 +29,7 @@ export function opsRunDiagnosisRoutes(db: Db) {
   router.get("/companies/:companyId/ops/runs/:runId/diagnosis", (req, res, next) => {
     try {
       const { companyId, runId } = req.params;
-      if (typeof companyId !== "string" || typeof runId !== "string" || !isUuidLike(companyId) || !isUuidLike(runId)) {
+      if (typeof companyId !== "string" || typeof runId !== "string" || !EXACT_UUID_RE.test(companyId) || !EXACT_UUID_RE.test(runId)) {
         throw notFound();
       }
       assertCompanyAccess(req, companyId);

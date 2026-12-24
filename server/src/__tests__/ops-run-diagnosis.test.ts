@@ -2,6 +2,7 @@
 // Acceptance source: .herdr/briefs/run-diagnose.md (as amended by gate 1 round 1 + round 2 notes).
 // Every assertion is on structured fields; no error/log text may ever reach the answer body.
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
 import express from "express";
 import request from "supertest";
 import { sql, type SQL } from "drizzle-orm";
@@ -9,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, operatorDecisions, type Db } from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { opsRunDiagnosisRoutes } from "../routes/ops-run-diagnosis.js";
+import { buildOpsRunDiagnosis, type OpsRunDiagnosisInput } from "../services/ops-run-diagnosis.js";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -24,12 +26,30 @@ describeDb("ops run diagnosis endpoint (embedded PostgreSQL)", () => {
   let db: Db;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
   const exec = (q: SQL) => db.execute(q);
+  // Rework 2: ONE listening server for the whole file. The per-request express app
+  // + ephemeral supertest server was exposed to cross-process misdelivery under
+  // extreme load; the actor is selected per request through a mutable holder and
+  // tests in this file run sequentially.
+  let server: Server | null = null;
+  let currentActor: Record<string, unknown> | null = null;
 
   beforeAll(async () => {
     tempDb = await startEmbeddedPostgresTestDatabase("ops-run-diagnosis-");
     db = createDb(tempDb.connectionString);
+    const app = express();
+    app.use((req: express.Request, _res: express.Response, next: express.NextFunction) => {
+      (req as unknown as { actor: unknown }).actor = currentActor;
+      next();
+    });
+    app.use("/api", opsRunDiagnosisRoutes(db));
+    app.use(errorHandler);
+    server = app.listen(0, "127.0.0.1");
   }, 60_000);
   afterAll(async () => {
+    await new Promise<void>((resolve) => {
+      if (server) server.close(() => resolve());
+      else resolve();
+    });
     await db?.$client.end({ timeout: 5 });
     await tempDb?.cleanup();
   });
@@ -186,14 +206,13 @@ describeDb("ops run diagnosis endpoint (embedded PostgreSQL)", () => {
   const agentOf = (c: Ctx) => ({ type: "agent", agentId: c.agentId, companyId: c.companyId, source: "agent_jwt" });
 
   const diag = (actor: Record<string, unknown>, companyId: string, runId: string) => {
-    const app = express();
-    app.use((req: express.Request, _res: express.Response, next: express.NextFunction) => {
-      (req as unknown as { actor: unknown }).actor = actor;
-      next();
-    });
-    app.use("/api", opsRunDiagnosisRoutes(db));
-    app.use(errorHandler);
-    return request(app).get(`/api/companies/${companyId}/ops/runs/${runId}/diagnosis`);
+    currentActor = actor;
+    return request(server!).get(`/api/companies/${companyId}/ops/runs/${runId}/diagnosis`);
+  };
+  /** Same shared server, raw (pre-encoded) path — for ids with whitespace. */
+  const diagRaw = (actor: Record<string, unknown>, path: string) => {
+    currentActor = actor;
+    return request(server!).get(path);
   };
 
   const finding = (body: { findings: Array<{ code: string }> }, code: string) =>
@@ -826,5 +845,124 @@ describeDb("ops run diagnosis endpoint (embedded PostgreSQL)", () => {
     expect(nonAnchorRes.status).toBe(200);
     expect(nonAnchorRes.body.recovery.outcome).toBe("none");
     expect(nonAnchorRes.body.limits).toContain("anchored_recovery_not_visible");
+  });
+
+  // ── rework 2 of 2, item 1: previously-missing server-written reasons echo ──
+  it("server-written wake reasons missing from the old list are echoed through the endpoint", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const statusChangedWakeup = await insertWakeup(c, { reason: "issue_status_changed" });
+    const statusChangedRun = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "provider_rate_limited",
+      createdAtMinAgo: 60, finishedMinAgo: 58, wakeupRequestId: statusChangedWakeup,
+    });
+    const scheduledWakeupId = await insertWakeup(c, { reason: "scheduled_wakeup" });
+    const scheduledRun = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", createdAtMinAgo: 30,
+      finishedMinAgo: 29, wakeupRequestId: scheduledWakeupId,
+    });
+
+    const statusChangedRes = await diag(agentOf(c), c.companyId, statusChangedRun);
+    expect(statusChangedRes.status).toBe(200);
+    expect(statusChangedRes.body.run.wakeReason).toBe("issue_status_changed");
+
+    const scheduledRes = await diag(agentOf(c), c.companyId, scheduledRun);
+    expect(scheduledRes.status).toBe(200);
+    expect(scheduledRes.body.run.wakeReason).toBe("scheduled_wakeup");
+  });
+
+  // ── rework 2 of 2, item 2: padded ids give 404, never reach PostgreSQL ─────
+  it("a whitespace-padded run id or company id answers 404, not 400 or 500", async () => {
+    const c = await seedCompany();
+    const issueId = await seedIssue(c);
+    const runId = await insertRun({
+      companyId: c.companyId, agentId: c.agentId, issueId, status: "failed", errorCode: "provider_rate_limited",
+      createdAtMinAgo: 60, finishedMinAgo: 58,
+    });
+
+    const paddedRun = await diagRaw(agentOf(c),
+      `/api/companies/${c.companyId}/ops/runs/${encodeURIComponent(` ${runId} `)}/diagnosis`);
+    expect(paddedRun.status).toBe(404);
+
+    const paddedCompany = await diagRaw(agentOf(c),
+      `/api/companies/${encodeURIComponent(` ${c.companyId} `)}/ops/runs/${runId}/diagnosis`);
+    expect(paddedCompany.status).toBe(404);
+
+    const unpadded = await diag(agentOf(c), c.companyId, runId);
+    expect(unpadded.status).toBe(200);
+  });
+});
+
+// ── rework 2 of 2, item 1: the wake-reason fixed vocabulary (pure function) ───
+// Every value the server itself writes into agent_wakeup_requests.reason or
+// context_snapshot.wakeReason (literals and constants; the reason → file:line
+// table lives in .herdr/verify/coder-rundiag-report.md). Values that only the
+// wake API / plugins supply, and template-built skip reasons (agent.<status>),
+// stay `unlisted` by design.
+const SERVER_WRITTEN_WAKE_REASONS: readonly string[] = [
+  // relation-carrying retry / fallback / pause reasons
+  "adapter_failed_retry", "adapter_fallback", "process_lost_retry",
+  "agent_pause_resume", "provider_403_retry",
+  // queue / issue admission wakes
+  "issue_assigned", "issue_checked_out", "issue_status_changed",
+  "issue_execution_deferred", "issue_execution_promoted",
+  "issue_execution_issue_not_found", "issue_execution_same_name",
+  "operations_mission_issue_deferred_to_main_executor",
+  "workflow_step_runnable", "heartbeat_timer", "enterprise_bot_inbound", "scheduled_wakeup",
+  // skipped-wake bookkeeping (fixed literals on rows that never become runs)
+  "mission.terminal", "budget.blocked",
+  "heartbeat.disabled", "heartbeat.wakeOnDemand.disabled",
+  // comment / approval / telegram wakes
+  "issue_comment_mentioned", "issue_commented", "issue_reopened_via_comment",
+  "approval_approved", "telegram_ops_chat_message",
+  // operator decision / mission owner wakes
+  "operator_decision_resolved", "operator_decision_resolved_assignee_wakeup",
+  "mission_owner_planning_issue_created", "mission_owner_plan_rework_requested",
+  "mission_owner_plan_submission_missing", "mission_validation_request_changes",
+  "plan_qa_evidence_resubmission", "owner_decision_replan_mission",
+  "mission_owner_periodic_review", "mission_oversight_failure",
+  "mission_oversight_liveness_ghost", "mission_owner_decision_dispatch_stalled",
+  "mission_stale_source_issue_wakeup", "mission_terminal_run_closeout",
+  "mission_workproduct_reuse_wakeup", "mission_unblock_action_created",
+  "mission_unblock_action_stalled", "owner_action_unblock_handback_report",
+  "qa_rework_cap_oversight_created", "tool_step_failure_recovery_created",
+  "post_cancel_owner_turn_before_backstop", "pre_backstop_owner_turn_before_backstop",
+  // redispatch / retry / recovery wakes
+  "missing_evidence_redispatch", "retry_failed_run", "retry_stale_busy_runtime",
+  "work_product_registration_retry", "fanout_child_failed",
+  // legacy production values whose direct writers were removed from the server
+  "mission_owner_retry_source_issue", "mission_owner_decision_retry_source_issue",
+  // exception huddle wakes
+  "exception_huddle_convened", "exception_huddle_timeout_chair_decision_required",
+];
+
+const pureWakeInput = (wakeReason: string | null, contextWakeReason: string | null = null): OpsRunDiagnosisInput => ({
+  run: {
+    id: "1f1f1f1f-1f1f-4f1f-8f1f-1f1f1f1f1f1f", companyId: "2f2f2f2f-2f2f-4f2f-8f2f-2f2f2f2f2f2f",
+    agentId: "3f3f3f3f-3f3f-4f3f-8f3f-3f3f3f3f3f3f", issueId: null, workflowStepRunId: null,
+    workflowExecutionGeneration: null, wakeupRequestId: "wake-1", status: "failed",
+    errorCode: null, hasErrorText: null, createdAt: new Date("2025-01-01T00:00:00.000Z"),
+    startedAt: null, finishedAt: null, model: null, fallbackModel: null, contextWakeReason,
+  },
+  agentName: null, issue: null,
+  wakeup: { reason: wakeReason, workflowExecutionGeneration: null },
+  successors: [], successorsTruncated: false, ladderRetries: [], lastHold: null,
+  ownVerdictEventId: null, hasUnattributedVerdict: false,
+  operatorApprovalWait: { waiting: false, operatorDecisionIds: [], approvalIds: [] },
+});
+
+describe("ops run diagnosis wake-reason vocabulary (pure function)", () => {
+  it.each(SERVER_WRITTEN_WAKE_REASONS)("echoes the server-written wake reason %s", (reason) => {
+    expect(buildOpsRunDiagnosis(pureWakeInput(reason)).run.wakeReason).toBe(reason);
+  });
+
+  it("echoes the context snapshot wake reason when the wakeup row carries none", () => {
+    expect(buildOpsRunDiagnosis(pureWakeInput(null, "issue_status_changed")).run.wakeReason).toBe("issue_status_changed");
+  });
+
+  it("wake-API, plugin and template-built wake reasons stay unlisted", () => {
+    for (const reason of ["operator_resume_validation", "some_plugin_supplied_reason", "agent.paused"]) {
+      expect(buildOpsRunDiagnosis(pureWakeInput(reason)).run.wakeReason).toBe("unlisted");
+    }
   });
 });
