@@ -117,6 +117,7 @@ export function DefinitionsTable({
   workflows,
   companyId,
   refreshOverview,
+  refreshOverviewStrict,
   projects,
   labels,
   refreshLabels,
@@ -133,6 +134,9 @@ export function DefinitionsTable({
   workflows: WorkflowOverviewData["workflows"];
   companyId: string;
   refreshOverview: () => Promise<void>;
+  /** [S7-1 R1] 이력 복원 흐름 전용 거절 갱신 — 실패 안내·저장 잠금 유지 판정에 실패 전달이
+   *   필요하다. 없으면(테스트 하네스 등) refreshOverview 로 대체한다. */
+  refreshOverviewStrict?: () => Promise<void>;
   projects: ProjectOption[];
   labels: LabelOption[];
   refreshLabels: () => Promise<LabelOption[]>;
@@ -249,7 +253,8 @@ export function DefinitionsTable({
     let refreshFailedMessage: string | null = null;
     try {
       // [S7-1 U2] 이 호출이 돌아오면 그 호출 이후에 요청된 데이터가 완료돼 있다.
-      await refreshOverview();
+      // [S7-1 R1] 거절 갱신 — refreshOverview 는 이제 거절하지 않는다(기존 호출자 계약).
+      await (refreshOverviewStrict ?? refreshOverview)();
     } catch (error) {
       refreshFailedMessage = error instanceof Error ? error.message : String(error);
     }

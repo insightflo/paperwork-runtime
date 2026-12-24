@@ -69,13 +69,16 @@ export function WorkflowRunDetailPanel({
         stepRunId: input.stepRunId,
         issueId: input.issueId || undefined,
       });
-      await Promise.all([detail.refresh(), onRefreshOverview()]);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setActionError(`Step rerun 실패: ${message}`);
+      return;
     } finally {
       setPendingStepId(null);
     }
+    // [S7-1 R1] 재실행은 성공했다 — 이후 갱신 실패를 거짓 실패로 보고하지 않는다(c1496a46e).
+    //   갱신 실패는 각각의 오류 상태(런 상세 오류 표시·페이지 한 줄 안내)로 드러난다.
+    await Promise.allSettled([detail.refresh(), onRefreshOverview()]);
   }
 
   if (detail.loading) {

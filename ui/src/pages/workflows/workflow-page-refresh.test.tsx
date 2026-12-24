@@ -6,14 +6,33 @@
 //       로드를 공유). await refreshOverview() 후에는 그 호출 이후에 시작된 로드가 완료돼 있다.
 //   (2) usePluginData.refresh(workflow-page-api.ts) — 실패하면 오류 상태를 기록하고 거절한다.
 //       이미 불러온 데이터는 유지한다(전체 오류 화면은 데이터가 없을 때뿐 — Workflows.tsx 판단).
+// [S7-1 R1 커밋 A] 요청 신원 소유권과 페이지 데이터 계약.
+//   (3) usePluginData 는 데이터를 로드한 key+params 를 기억한다 — 회사/런이 바뀌면 옛 데이터를
+//       한 렌더도 돌려주지 않고, 옛 요청의 늦은 답은 아무 것도 바꾸지 않는다(실패한 회사 전환은
+//       오류 화면을 다시 보여준다). 같은 회사의 실패한 갱신은 데이터를 유지한다.
+//   (4) WorkflowPage — 기존 호출자에 건네는 갱신은 거절하지 않는다(동작 성공 + 갱신 실패를
+//       거짓 실패로 바꾸지 않는다), 데이터가 있는 상태의 갱신 실패는 한 줄 안내로 드러나고 다음
+//       성공 갱신에서 사라진다.
+//   (5) WorkflowRunDetailPanel — 재실행 성공 후 갱신 실패는 "Step rerun 실패"가 아니다.
 
 // @vitest-environment jsdom
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { createSharedRefreshCoordinator } from "../Workflows.js";
+import { act, type Context as ReactContext, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { CompanyContext } from "../../context/CompanyContext.js";
+import { createSharedRefreshCoordinator, WorkflowPage } from "../Workflows.js";
 import { usePluginData } from "./workflow-page-api.js";
+import { WorkflowRunDetailPanel } from "./workflow-run-detail-panel.js";
+
+// 페이지 전체 마운트 범위 밖 자식: 마운트 시 fetch 하는 웹훅 패널, 무거운 스텝 워크스페이스,
+// react-query 가 필요한 하네스 배너들, 캔버스 그래프 미리보기는 고정한다(workflow-history-panel
+// 테스트와 같은 고정 방식).
+vi.mock("./workflow-webhook-panel.js", () => ({ WorkflowWebhookPanel: () => null }));
+vi.mock("./step-workspace-editor.js", () => ({ GraphModeTabs: () => null, StepWorkspaceEditor: () => null }));
+vi.mock("../../components/workflows/WorkflowsHarnessHeaderStrip.js", () => ({ WorkflowsHarnessHeaderStrip: () => null }));
+vi.mock("./graph-editor/GraphRunPreview.js", () => ({ WorkflowRunGraphPreview: () => null }));
+vi.mock("../../components/workflows/LiveWorkflowHarnessBar.js", () => ({ LiveWorkflowHarnessBar: () => null }));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,6 +132,31 @@ function jsonResponse(body: unknown, status = 200) {
   return ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
 }
 
+type FetchCall = { url: string; init?: RequestInit; resolve: (r: Response) => void; reject: (e: unknown) => void; settled: boolean };
+
+/** URL 로 보류 중인 호출을 찾아 응답한다 — FIFO 대신 순서와 무관하게 제어할 수 있다. */
+function routedFetch() {
+  const calls: FetchCall[] = [];
+  const fetchMock = vi.fn((url: string | URL, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => { calls.push({ url: String(url), init, resolve, reject, settled: false }); }));
+  vi.stubGlobal("fetch", fetchMock);
+  const pendingFor = (needle: string) => calls.filter((call) => !call.settled && call.url.includes(needle));
+  return {
+    calls,
+    pendingFor,
+    respondFor: async (needle: string, body: unknown, status = 200) => {
+      const call = pendingFor(needle)[0];
+      if (!call) throw new Error(`no pending fetch call for ${needle}`);
+      call.settled = true;
+      await act(async () => {
+        call.resolve(jsonResponse(body, status));
+        // fetch → json → 상태 갱신으로 이어지는 마이크로태스크 사슬이 모두 흐르게 한 틱을 둔다.
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+      });
+    },
+  };
+}
+
 function deferredFetch() {
   const calls: Array<{ resolve: (r: Response) => void; reject: (e: unknown) => void }> = [];
   const fetchMock = vi.fn(() =>
@@ -135,8 +179,8 @@ type OverviewPayload = { workflows: Array<{ id: string }> };
 
 function usePluginDataHarness() {
   const api: { latest: ReturnType<typeof usePluginData<OverviewPayload>> | null } = { latest: null };
-  function Harness(): React.ReactElement {
-    const overview = usePluginData<OverviewPayload>("workflow-overview", { companyId: "company-1" });
+  function Harness({ companyId = "company-1" }: { companyId?: string }): ReactElement {
+    const overview = usePluginData<OverviewPayload>("workflow-overview", { companyId });
     api.latest = overview;
     return (
       <div>
@@ -150,16 +194,33 @@ function usePluginDataHarness() {
   return { api, Harness };
 }
 
-async function mountHarness() {
+function useRunDetailDataHarness() {
+  const api: { latest: ReturnType<typeof usePluginData<{ id: string }>> | null } = { latest: null };
+  function Harness({ runId }: { runId: string }): ReactElement {
+    const detail = usePluginData<{ id: string }>("workflow-run-detail", { runId });
+    api.latest = detail;
+    return (
+      <div>
+        <span data-testid="phase">
+          {detail.loading ? "loading" : detail.error ? `error:${detail.error.message}` : "ready"}
+        </span>
+        <span data-testid="data">{JSON.stringify(detail.data)}</span>
+      </div>
+    );
+  }
+  return { api, Harness };
+}
+
+async function mountHarness(node: ReactElement) {
   const container = document.createElement("div");
   document.body.appendChild(container);
-  const root = createRoot(container);
-  const harness = usePluginDataHarness();
-  await act(async () => { root.render(<harness.Harness />); });
+  const root: Root = createRoot(container);
+  await act(async () => { root.render(node); });
   return {
-    state: harness.api,
-    text: () => container.textContent ?? "",
+    container,
+    async rerender(next: ReactElement) { await act(async () => { root.render(next); }); },
     async unmount() { await act(async () => { root.unmount(); }); container.remove(); },
+    text: () => container.textContent ?? "",
   };
 }
 
@@ -176,7 +237,8 @@ afterEach(() => {
 describe("usePluginData — failed refresh keeps data and rejects", () => {
   it("the initial load failure rejects, records the error and leaves data null", async () => {
     const io = deferredFetch();
-    const mounted = await mountHarness();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
     await io.fail(500);
     expect(mounted.text()).toContain("error:boom-500");
     expect(mounted.text()).toContain("null");
@@ -185,7 +247,8 @@ describe("usePluginData — failed refresh keeps data and rejects", () => {
 
   it("a failed refresh after a successful load keeps the data, records the error and rejects", async () => {
     const io = deferredFetch();
-    const mounted = await mountHarness();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
     await io.respond({ workflows: [{ id: "wf-1" }] });
     expect(mounted.text()).toContain("ready");
     expect(mounted.text()).toContain("wf-1");
@@ -194,7 +257,7 @@ describe("usePluginData — failed refresh keeps data and rejects", () => {
     await act(async () => {
       // fetch 응답을 같은 act 안에서 완료한다 — refresh 를 기다리는 것과 응답을 주는 것이
       // 서로를 기다리는 교착을 만들지 않게 한다.
-      const outcome = mounted.state.latest!.refresh().then(
+      const outcome = harness.api.latest!.refresh().then(
         () => "resolved",
         (error: Error) => { caught = error; return `rejected:${error.message}`; },
       );
@@ -211,10 +274,11 @@ describe("usePluginData — failed refresh keeps data and rejects", () => {
 
   it("a successful refresh clears the error state", async () => {
     const io = deferredFetch();
-    const mounted = await mountHarness();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
     await io.respond({ workflows: [{ id: "wf-1" }] });
     await act(async () => {
-      const outcome = mounted.state.latest!.refresh().then(
+      const outcome = harness.api.latest!.refresh().then(
         () => "resolved",
         (error: Error) => `rejected:${error.message}`,
       );
@@ -225,7 +289,7 @@ describe("usePluginData — failed refresh keeps data and rejects", () => {
     expect(mounted.text()).toContain("error:boom-500");
 
     await act(async () => {
-      const outcome = mounted.state.latest!.refresh().then(
+      const outcome = harness.api.latest!.refresh().then(
         () => "resolved",
         (error: Error) => `rejected:${error.message}`,
       );
@@ -236,6 +300,247 @@ describe("usePluginData — failed refresh keeps data and rejects", () => {
     expect(mounted.text()).toContain("ready");
     expect(mounted.text()).not.toContain("error:");
     expect(mounted.text()).toContain("wf-2");
+    await mounted.unmount();
+  });
+});
+
+describe("usePluginData — request ownership (company and run identity, R1 commit A)", () => {
+  it("after a change of company the old data is never returned, not even for one render, and a failed switch records the error with no data", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness companyId="company-1" />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+    expect(mounted.text()).toContain("ready");
+    expect(mounted.text()).toContain("wf-1");
+
+    // 회사 전환 — 이 한 렌더만으로 옛 데이터는 돌아오지 않는다(파생된 null).
+    await mounted.rerender(<harness.Harness companyId="company-2" />);
+    expect(mounted.text()).toContain("loading");
+    expect(mounted.text()).toContain("null");
+    expect(mounted.text()).not.toContain("wf-1");
+    expect(harness.api.latest!.data).toBeNull();
+
+    // 실패한 회사 전환 — 오류가 기록되고 데이터는 여전히 null(전체 오류 화면의 조건).
+    await io.respondFor("companies/company-2/workflows/overview", { error: "company-2-down" }, 500);
+    expect(mounted.text()).toContain("error:company-2-down");
+    expect(mounted.text()).toContain("null");
+    await mounted.unmount();
+  });
+
+  it("the late answer of an older company request changes nothing", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    // company-1 의 요청은 아직 대기 중이다.
+    const mounted = await mountHarness(<harness.Harness companyId="company-1" />);
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(1);
+
+    await mounted.rerender(<harness.Harness companyId="company-2" />);
+    expect(mounted.text()).toContain("null");
+    await io.respondFor("companies/company-2/workflows/overview", { workflows: [{ id: "wf-2" }] });
+    expect(mounted.text()).toContain("wf-2");
+
+    // 이제야 도착한 옛 요청의 답 — 아무 것도 바꾸지 않는다.
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1-late" }] });
+    await act(async () => {});
+    expect(mounted.text()).toContain("wf-2");
+    expect(mounted.text()).not.toContain("wf-1-late");
+    await mounted.unmount();
+  });
+
+  it("the same ownership holds for a change of run", async () => {
+    const io = routedFetch();
+    const harness = useRunDetailDataHarness();
+    // run-1 의 요청은 아직 대기 중이다.
+    const mounted = await mountHarness(<harness.Harness runId="run-1" />);
+    expect(io.pendingFor("workflow-runs/run-1/detail")).toHaveLength(1);
+
+    // 런 전환 — 이 한 렌더만으로 옛 데이터는 돌아오지 않는다(파생된 null).
+    await mounted.rerender(<harness.Harness runId="run-2" />);
+    expect(mounted.text()).toContain("loading");
+    expect(mounted.text()).toContain("null");
+    expect(harness.api.latest!.data).toBeNull();
+
+    await io.respondFor("workflow-runs/run-2/detail", { id: "run-2" });
+    expect(mounted.text()).toContain("run-2");
+    // 이제야 도착한 옛 요청의 답 — 아무 것도 바꾸지 않는다.
+    await io.respondFor("workflow-runs/run-1/detail", { id: "run-1-late" });
+    await act(async () => {});
+    expect(mounted.text()).not.toContain("run-1-late");
+    expect(mounted.text()).toContain("run-2");
+    await mounted.unmount();
+  });
+});
+
+type PageCompanyContextValue = NonNullable<typeof CompanyContext extends React.Context<infer T> ? T : never>;
+
+function pageCompanyValue(companyId: string): PageCompanyContextValue {
+  return {
+    canWrite: true,
+    canAdmin: true,
+    currentRole: "owner",
+    selectedCompanyId: companyId,
+  } as unknown as PageCompanyContextValue;
+}
+
+const PAGE_WORKFLOW = {
+  id: "wf-1",
+  name: "A사 워크플로",
+  description: "",
+  status: "active",
+  triggerLabels: [],
+  labelIds: [],
+  steps: [],
+  legacyMetadata: {},
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+const PAGE_OVERVIEW = { workflows: [PAGE_WORKFLOW], activeRuns: [], recentRuns: [], projects: [], labels: [] };
+
+function pageNode(companyId: string): ReactElement {
+  return (
+    <CompanyContext.Provider value={pageCompanyValue(companyId)}>
+      <WorkflowPage context={{}} />
+    </CompanyContext.Provider>
+  );
+}
+
+async function mountPage(companyId = "company-1") {
+  const mounted = await mountHarness(pageNode(companyId));
+  return {
+    container: mounted.container,
+    async rerenderCompany(next: string) { await mounted.rerender(pageNode(next)); },
+    async unmount() { await mounted.unmount(); },
+    text: () => mounted.text(),
+  };
+}
+
+function editorNameInput(root: HTMLElement): HTMLInputElement | null {
+  return root.querySelector('input[aria-label="Workflow name"]') as HTMLInputElement | null;
+}
+
+async function clickButton(root: HTMLElement, label: string, exact = false): Promise<void> {
+  const found = [...root.querySelectorAll("button")].filter((button) => {
+    const text = button.getAttribute("aria-label")?.trim() || button.textContent?.trim() || "";
+    return exact ? text === label : text.includes(label);
+  });
+  expect(found.length, `button "${label}" not found (${found.length})`).toBeGreaterThan(0);
+  const button = found[0]!;
+  expect(button.disabled, `button "${label}" must be enabled`).toBe(false);
+  await act(async () => { button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+}
+
+describe("WorkflowPage — failed company switch shows the error page again (R1 commit A)", () => {
+  it("a failed company switch replaces the previous company's data with the error screen", async () => {
+    const io = routedFetch();
+    const mounted = await mountPage("company-1");
+    await io.respondFor("companies/company-1/workflows/overview", PAGE_OVERVIEW);
+    await io.respondFor("companies/company-1/workflows/tools", { tools: [], grants: [], sources: {} });
+    await act(async () => {});
+    expect(editorNameInput(mounted.container)?.value).toBe("A사 워크플로");
+
+    // 회사 B 로 전환 — B 의 개요 로드가 실패한다.
+    await mounted.rerenderCompany("company-2");
+    await act(async () => {});
+    await io.respondFor("companies/company-2/workflows/overview", { error: "company-2-down" }, 500);
+    await act(async () => {});
+
+    // 오류 화면이 다시 나타나고 이전 회사의 워크플로는 보이지 않는다.
+    expect(mounted.text()).toContain("Failed to load workflows");
+    expect(editorNameInput(mounted.container)).toBeNull();
+    await mounted.unmount();
+  });
+});
+
+describe("WorkflowPage — refresh failures with data shown (R1 commit A)", () => {
+  it("a successful save is reported as a success when only the refresh fails, and the page shows the one-line refresh failure until the next successful refresh", async () => {
+    const io = routedFetch();
+    const mounted = await mountPage("company-1");
+    await io.respondFor("companies/company-1/workflows/overview", PAGE_OVERVIEW);
+    await io.respondFor("companies/company-1/workflows/tools", { tools: [], grants: [], sources: {} });
+    await act(async () => {});
+    expect(editorNameInput(mounted.container)?.value).toBe("A사 워크플로");
+
+    // 저장 — PATCH 는 성공하고 이어지는 갱신만 실패한다.
+    await clickButton(mounted.container, "Save", true);
+    await io.respondFor("/api/workflows/wf-1", { id: "wf-1", name: "A사 워크플로", status: "active" });
+    await io.respondFor("companies/company-1/workflows/overview", { error: "refresh-down" }, 500);
+    await act(async () => {});
+
+    // 동작(저장)은 성공으로 보고되고, 갱신 실패는 한 줄 안내로 드러난다.
+    expect(mounted.text()).toContain("저장되었습니다.");
+    expect(mounted.text()).not.toContain("수정 실패");
+    expect(mounted.text()).toContain("워크플로 목록을 갱신하지 못했습니다");
+    expect(mounted.text()).toContain("refresh-down");
+
+    // 다음 성공 갱신에서 안내는 사라진다.
+    await clickButton(mounted.container, "↻ Refresh", true);
+    await io.respondFor("companies/company-1/workflows/overview", PAGE_OVERVIEW);
+    await act(async () => {});
+    expect(mounted.text()).not.toContain("워크플로 목록을 갱신하지 못했습니다");
+    await mounted.unmount();
+  });
+});
+
+const RUN_DETAIL = {
+  run: { id: "run-1", status: "completed", workflowId: "wf-1" },
+  workflow: { id: "wf-1", steps: [] },
+  stepRuns: [
+    {
+      id: "step-run-1",
+      stepId: "s1",
+      stepTitle: "Step 1",
+      stepType: "agent",
+      status: "completed",
+      issueId: "issue-1",
+      issueIdentifier: "ISS-1",
+    },
+  ],
+};
+
+describe("WorkflowRunDetailPanel — rerun success is not a false failure (R1 commit A)", () => {
+  it("a successful step rerun whose overview refresh fails is not reported as a step rerun failure", async () => {
+    const io = routedFetch();
+    // 페이지가 건네는 갱신은 더 이상 거절하지 않지만, 이 패널의 재실행 흐름은 어떤 갱신이
+    // 거절해도 거짓 실패를 만들지 않아야 한다 — 거절하는 갱신으로 증명한다.
+    const onRefreshOverview = vi.fn(() => Promise.reject(new Error("overview down")));
+    const mounted = await mountHarness(
+      <WorkflowRunDetailPanel companyId="company-1" runId="run-1" onRefreshOverview={onRefreshOverview} />,
+    );
+    await io.respondFor("workflow-runs/run-1/detail", RUN_DETAIL);
+    await act(async () => {});
+    expect(mounted.text()).toContain("Step 1");
+
+    await clickButton(mounted.container, "Rerun Step");
+    await io.respondFor("workflow-step-runs/step-run-1/rerun", { ok: true });
+    // 런 상세 갱신은 성공하고 개요 갱신만 실패한다.
+    await io.respondFor("workflow-runs/run-1/detail", RUN_DETAIL);
+    await act(async () => {});
+
+    // 재실행은 성공했으므로 거짓 실패 문구가 아니다 — 대기 상태도 풀려 있다.
+    expect(mounted.text()).not.toContain("Step rerun 실패");
+    expect(mounted.text()).not.toContain("Rerunning");
+    expect(onRefreshOverview).toHaveBeenCalledTimes(1);
+    expect(io.calls.filter((call) => call.url.includes("workflow-runs/run-1/detail"))).toHaveLength(2);
+    await mounted.unmount();
+  });
+
+  it("a failed run detail refresh after a successful rerun is surfaced, not turned into a rerun failure", async () => {
+    const io = routedFetch();
+    const onRefreshOverview = vi.fn(async () => {});
+    const mounted = await mountHarness(
+      <WorkflowRunDetailPanel companyId="company-1" runId="run-1" onRefreshOverview={onRefreshOverview} />,
+    );
+    await io.respondFor("workflow-runs/run-1/detail", RUN_DETAIL);
+    await act(async () => {});
+
+    await clickButton(mounted.container, "Rerun Step");
+    await io.respondFor("workflow-step-runs/step-run-1/rerun", { ok: true });
+    // 런 상세 갱신이 실패한다 — 실패는 드러나지만 재실행 실패로 둔갑하지 않는다.
+    await io.respondFor("workflow-runs/run-1/detail", { error: "detail-down" }, 500);
+    await act(async () => {});
+
+    expect(mounted.text()).not.toContain("Step rerun 실패");
+    expect(mounted.text()).toContain("Failed to load step details");
     await mounted.unmount();
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiBaseUrl, coreApiJson } from "./workflow-core-api.js";
 export { apiBaseUrl, coreApiJson } from "./workflow-core-api.js";
 import { useCompany } from "../../context/CompanyContext.js";
@@ -25,44 +25,56 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
   refresh: () => Promise<void>;
 } {
   const paramsKey = JSON.stringify(params);
-  const [data, setData] = useState<T | null>(null);
+  // [S7-1 R1] 요청 신원(key+params) — 데이터와 오류가 어느 요청에 속하는지 기억한다. 회사나
+  //   런이 바뀌면 옛 데이터를 한 렌더도 돌려주지 않고(아래 파생값), 옛 요청의 늦은 답은 상태를
+  //   바꾸지 못한다(래프 가드). 같은 회사/런의 실패한 갱신은 데이터를 유지한다(U2).
+  const requestKey = `${key}\u0000${paramsKey}`;
+  const [loaded, setLoaded] = useState<{ requestKey: string; data: T | null; error: Error | null } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
+  const latestRequestKeyRef = useRef(requestKey);
+  latestRequestKeyRef.current = requestKey;
 
   const refresh = useCallback(async () => {
+    // 이 클로저의 요청 신원 — 렌더 시점의 paramsKey 와 함께 고정된다.
+    const refreshKey = `${key}\u0000${paramsKey}`;
     const parsedParams = JSON.parse(paramsKey) as Record<string, unknown>;
     setLoading(true);
-    setError(null);
     try {
+      let nextData: T | null = null;
       if (key === "workflow-overview") {
         const companyId = typeof parsedParams.companyId === "string" ? parsedParams.companyId : "";
         if (!companyId.trim()) {
-          setData({ workflows: [], activeRuns: [], recentRuns: [], projects: [], labels: [] } as T);
-          return;
+          nextData = { workflows: [], activeRuns: [], recentRuns: [], projects: [], labels: [] } as T;
+        } else {
+          nextData = await coreApiJson<T>(`/companies/${encodeURIComponent(companyId)}/workflows/overview`);
         }
-        setData(await coreApiJson<T>(`/companies/${encodeURIComponent(companyId)}/workflows/overview`));
-        return;
-      }
-      if (key === "workflow-run-detail") {
+      } else if (key === "workflow-run-detail") {
         const runId = typeof parsedParams.runId === "string" ? parsedParams.runId : "";
         if (!runId.trim()) {
-          setData(null);
-          return;
+          nextData = null;
+        } else {
+          nextData = await coreApiJson<T>(`/workflow-runs/${encodeURIComponent(runId)}/detail`);
         }
-        setData(await coreApiJson<T>(`/workflow-runs/${encodeURIComponent(runId)}/detail`));
-        return;
+      } else {
+        throw new Error(`Unsupported workflow data key: ${key}`);
       }
-      throw new Error(`Unsupported workflow data key: ${key}`);
+      if (latestRequestKeyRef.current !== refreshKey) return; // 늦은 옛 답 — 폐기한다.
+      setLoaded({ requestKey: refreshKey, data: nextData, error: null });
     } catch (nextError) {
       const error = nextError instanceof Error ? nextError : new Error(String(nextError));
-      // [S7-1 U2] 실패한 갱신은 이미 불러온 데이터를 유지한다 — 전체 오류 화면은 데이터가 없을
-      //   때뿐이고(Workflows.tsx 가 판단) 오류 상태는 여전히 기록된다.
-      setError(error);
+      if (latestRequestKeyRef.current === refreshKey) {
+        // [S7-1 U2] 같은 요청(같은 회사/런)의 실패한 갱신은 이미 불러온 데이터를 유지한다.
+        setLoaded((previous) => (previous && previous.requestKey === refreshKey
+          ? { requestKey: refreshKey, data: previous.data, error }
+          : { requestKey: refreshKey, data: null, error }));
+      }
       // [S7-1 U2] 호출자(예: refreshOverview)가 실패를 알 수 있게 거절한다. 상태는 위에서 이미
       //   기록했으므로 여기서 삼키지 않는다.
       throw error;
     } finally {
-      setLoading(false);
+      if (latestRequestKeyRef.current === refreshKey) {
+        setLoading(false);
+      }
     }
   }, [key, paramsKey]);
 
@@ -78,7 +90,14 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
     };
   }, [refresh]);
 
-  return { data, loading, error, refresh };
+  // [S7-1 R1] 소유권 파생값 — 신원이 바뀐 직후의 렌더부터 옛 데이터/옛 오류를 돌려주지 않는다.
+  const current = loaded !== null && loaded.requestKey === requestKey ? loaded : null;
+  return {
+    data: current?.data ?? null,
+    loading: current !== null ? loading : true,
+    error: current?.error ?? null,
+    refresh,
+  };
 }
 
 export function usePluginAction(key: string): (params: Record<string, unknown>) => Promise<unknown> {

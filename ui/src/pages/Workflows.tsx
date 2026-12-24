@@ -215,7 +215,8 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   // [S7-1 U2] 갱신 조정 — 실행 중인 갱신을 기다렸따 정확히 한 번 더 로드한다(대기 호출자 공유).
   //   overview.refresh 는 companyId(paramsKey)가 바뀔 때만 교체되므로 조정기도 그 때 새로 만든다.
   //   setIsRefreshing 은 useState setter 라 안정적이다(의존성 목록에 넣지 않는다).
-  const refreshOverview = useMemo(
+  // [S7-1 R1] 거절하는 갱신(refreshOverviewStrict)은 이력 복원 흐름만 쓴다 — 아래 참조.
+  const refreshOverviewStrict = useMemo(
     () => createSharedRefreshCoordinator(async () => {
       setIsRefreshing(true);
       try {
@@ -227,9 +228,23 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
     [overview.refresh],
   );
 
+  /**
+   * [S7-1 R1] 기존 호출자(저장·생성·스텝 재실행·보관·상태 전환·레거시 복원·재시도 버튼)에 건네는
+   *   갱신 — 거절하지 않는다(c1496a46e 의 계약). 동작 자체는 성공했고 갱신만 실패한 경우를
+   *   거짓 실패로 바꾸지 않는다. 갱신 실패는 여전히 usePluginData 의 오류 상태, 그리고 데이터가
+   *   표시 중일 때 아래 한 줄 안내로 드러난다. 거절이 필요한 이력 복원 흐름은
+   *   refreshOverviewStrict 를 표(definitions-table)에 따로 전달한다.
+   */
+  const refreshOverview = useMemo(
+    () => async (): Promise<void> => {
+      await refreshOverviewStrict().catch(() => undefined);
+    },
+    [refreshOverviewStrict],
+  );
+
   /** [S7-1 U2] 버튼 등 void 문맥에서 쓰는 래퍼 — 갱신 실패(거절)를 미처리로 남기지 않는다. */
   function runOverviewRefresh(): void {
-    void refreshOverview().catch(() => undefined);
+    void refreshOverview();
   }
 
   useEffect(() => {
@@ -353,6 +368,13 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
         isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh}
         canWrite={canWrite} currentRole={currentRole} />
       <WorkflowsHarnessHeaderStrip companyId={companyId} className="mx-3.5 mt-2" />
+      {/* [S7-1 R1] 데이터가 표시 중일 때 실패한 갱신은 숨기지 않고 한 줄로 알린다 — 다음 성공
+          갱신(usePluginData 가 오류를 지운다)에서 사라진다. 전체 오류 화면은 데이터가 없을 때뿐. */}
+      {overview.error && overview.data ? (
+        <p key="overview-refresh-failed" role="status" className="mx-3.5 mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-200">
+          워크플로 목록을 갱신하지 못했습니다: {overview.error.message}
+        </p>
+      ) : null}
       <section
         id="wf-definitions"
         key="definitions-section"
@@ -389,6 +411,7 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
                 workflows={filteredWorkflows}
                 companyId={companyId}
                 refreshOverview={refreshOverview}
+                refreshOverviewStrict={refreshOverviewStrict}
                 projects={data.projects ?? []}
                 labels={labels}
                 refreshLabels={refreshLabels}
