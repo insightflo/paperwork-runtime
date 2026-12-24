@@ -139,7 +139,13 @@ describe("terminal release work-product registration retry", () => {
   afterAll(async () => { await fixture?.cleanup(); });
   it("a: enqueues exactly one registration retry wake and completes the step through the normal path", async () => {
     const w = await seedWorld();
-    executeSpy.mockImplementation(async () => successfulAdapterResult());
+    // [경합 제거] run 시작 전에 두 동작을 정한다: 첫 호출은 등록 누락+에이전트 정지(파킹)이고 이후 호출은 모두 등록한다 — 파킹 중 in-band drain 은 재시도 웨이크를 큐 행(runId=null)으로만 남긴다.
+    executeSpy.mockImplementationOnce(async () => { await db.update(agents).set({ status: "paused" }).where(eq(agents.id, w.agentId)); return successfulAdapterResult(); });
+    executeSpy.mockImplementation(async ({ runId }: { runId: string }) => {
+      await db.insert(issueWorkProducts).values({ companyId: w.companyId, issueId: w.produceIssueId, type: "file", provider: "local",
+        title: "report.md", status: "active", isPrimary: true, url: `${w.missionOutputRoot}/runs/${runId}/steps/produce/report.md`, createdByRunId: runId });
+      return successfulAdapterResult();
+    });
     const run = await wakeProducerRun(w);
     expect((await waitForRunTerminal(fixture.heartbeat, run!.id)).status).toBe("succeeded");
     await waitForIssueStatus(db, w.produceIssueId, "blocked");
@@ -151,15 +157,10 @@ describe("terminal release work-product registration retry", () => {
     expect(synced).toMatchObject({ executionGeneration: 0, retryCount: 0, iterationIndex: 0 });  // 시도 카운터 유지
     const [continuation] = await continuationFor(w, run!.id);
     expect(continuation).toBeDefined();  // terminalSource 종료의 manifest
-    // 재시도 run 은 정상 경로로 work product 를 등록한다.
-    executeSpy.mockImplementation(async ({ runId }: { runId: string }) => {
-      await db.insert(issueWorkProducts).values({ companyId: w.companyId, issueId: w.produceIssueId, type: "file", provider: "local",
-        title: "report.md", status: "active", isPrimary: true, url: `${w.missionOutputRoot}/runs/${runId}/steps/produce/report.md`, createdByRunId: runId });
-      return successfulAdapterResult();
-    });
-    await drain(continuation!.id);
+    await db.update(agents).set({ status: "active" }).where(eq(agents.id, w.agentId));  // [파킹 해제]
+    await fixture.heartbeat.resumeQueuedRuns(w.agentId);  // 큐 재개: 파킹된 재시도 웨이크의 run 승격
     // settle 경로가 영수증 직후 스스로 drain 을 돌리므로(in-band), 웨이크는 유계 폴링으로 기다린다.
-    const wakes = await pollFor(() => retryWakes(w), rows => rows.length === 1, "registration retry wake");
+    const wakes = await pollFor(() => retryWakes(w), rows => rows.length === 1 && rows[0]!.runId !== null, "registration retry wake");
     const retryRunId = wakes[0]!.runId!;
     const starts = await db.select().from(activityLog)
       .where(and(eq(activityLog.entityId, w.produceIssueId), eq(activityLog.action, "issue.execution_started"), eq(activityLog.runId, retryRunId)));
@@ -171,9 +172,8 @@ describe("terminal release work-product registration retry", () => {
     await workflowService.syncRunStatusForIssue(db, w.produceIssueId, "heartbeat_promotion");
     const [completed] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, w.produceStepRunId));
     expect(completed?.status).toBe("completed");
-    const producerRuns = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
-      .where(and(eq(heartbeatRuns.companyId, w.companyId), eq(heartbeatRuns.issueId, w.produceIssueId)));
-    expect(producerRuns).toHaveLength(2);
+    expect((await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.companyId, w.companyId), eq(heartbeatRuns.issueId, w.produceIssueId))))).toHaveLength(2);
     // 첫 재시도 run 종료 후 재드레인: 웨이크는 여전히 정확히 하나다.
     await drain(continuation!.id);
     expect(await retryWakes(w)).toHaveLength(1);
