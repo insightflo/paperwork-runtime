@@ -82,9 +82,16 @@ function cardRequiresWorkflowValidationVerdict(value: unknown): boolean | null {
   return typeof verdict.required === "boolean" ? verdict.required : null;
 }
 
-async function readWorkflowValidationCompletionRequirement(
+/**
+ * [S6-2a rework] 저장된 실행 카드에서 판정 필수 여부를 읽는 완료 게이트의 동일 리더.
+ *   resume/retry/comment wake 컨텍스트에는 실행 카드가 없어도 매 실행 준비마다 이 리더로
+ *   최신 카드 1행(company+issue 스코프)을 다시 읽어 run tool contract 에 판정 필수를 실어준다.
+ *   파라미터 타입은 이 함수가 실제로 읽는 필드(id, companyId)로만 좁혔다 — 기존 내부 호출자(전체
+ *   issue 행)는 그대로 호환되고, 쿼리/런타임 동작은 변함없다.
+ */
+export async function readWorkflowValidationCompletionRequirement(
   db: WorkflowValidationDb,
-  issue: WorkflowValidationIssue,
+  issue: Pick<WorkflowValidationIssue, "id" | "companyId">,
 ): Promise<boolean | null> {
   const row = await db
     .select({ cardJson: issueExecutionCards.cardJson })

@@ -16,10 +16,6 @@ export function buildWorkflowApiCloseoutLines(input: {
   }
   if (input.requiresVerdict) {
     lines.push("- `POST /api/issues/{issueId}/workflow/verdict` before completion; `verdict`: `pass`/`request_changes`/`insufficient_evidence` (`PASS`/`REQUEST_CHANGES`/`INSUFFICIENT_EVIDENCE`).");
-    // [S6-2a] 전체 주소를 함께 제공한다 — $PAPERCLIP_API_BASE_URL 은 항상 /api 로 정확히
-    //   끝난다(paperclip-env apiBaseUrl). PAPERCLIP_API_URL 은 설정에 따라 /api 유무가
-    //   달라 /api/api/... 404 의 원인이므로 권장하지 않는다.
-    lines.push("- Full address: `$PAPERCLIP_API_BASE_URL/issues/{issueId}/workflow/verdict` — the base already ends in `/api`; do not add another.");
     lines.push("- `REQUEST_CHANGES` requires `findings`: one entry per blocking defect with `id`, `summary`, `layer` (`artifact`=deliverable, `source_data`=upstream data). Keep `reason` concise.");
     lines.push("- Re-review: same finding id for persistent defects; recurrence promotes to source_data routing with no producer rework budget cost.");
     lines.push("- `REQUEST_CHANGES` may attach `remediations` only when every defect is a purely mechanical string replacement in registered work-product files: `items` `{op:\"string_replace\", file, find, replace}` (max 20; `find` must occur exactly once in the file). Control plane patches/revalidates; no producer rework; non-mechanical defects: omit `remediations`.");

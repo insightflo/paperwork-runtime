@@ -1376,24 +1376,31 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       note: readNonEmptyString(context.note),
     });
     if (workflowStepToolContext) {
-      context.paperclipWorkflowStepToolContract = workflowStepToolContext;
+      // [S6-2a rework] 레거시 컨트랙트 값은 바이트 그대로 유지한다(기존 정확-객체 비교 계약,
+      //   readRunToolContract 폴백 소비자). verdictRequired 는 run tool contract 에만 실어서
+      //   resume/retry/comment wake 도 판정 지시를 받도록 전달한다.
+      const { verdictRequired: workflowStepVerdictRequired, ...legacyWorkflowStepToolContext } = workflowStepToolContext;
+      context.paperclipWorkflowStepToolContract = legacyWorkflowStepToolContext;
+      if (issueRef) {
+        context[RUN_TOOL_CONTRACT_CONTEXT_KEY] = {
+          version: 1,
+          sourceKind: "workflow_step",
+          issueId: issueRef.id,
+          workflowRunId: workflowStepToolContext.workflowRunId,
+          workflowId: workflowStepToolContext.workflowId,
+          stepId: workflowStepToolContext.stepId,
+          stepName: workflowStepToolContext.stepName,
+          toolNames: workflowStepToolContext.toolNames,
+          toolArgs: workflowStepToolContext.toolArgs,
+          tools: workflowStepToolContext.tools,
+          // 판정이 필수일때만 필드를 실는다 — 필드 없는 구 저장 계약은 그대로 미필수로 읽힌다.
+          ...(workflowStepVerdictRequired === true ? { verdictRequired: true } : {}),
+        };
+      } else {
+        delete context[RUN_TOOL_CONTRACT_CONTEXT_KEY];
+      }
     } else {
       delete context.paperclipWorkflowStepToolContract;
-    }
-    if (workflowStepToolContext && issueRef) {
-      context[RUN_TOOL_CONTRACT_CONTEXT_KEY] = {
-        version: 1,
-        sourceKind: "workflow_step",
-        issueId: issueRef.id,
-        workflowRunId: workflowStepToolContext.workflowRunId,
-        workflowId: workflowStepToolContext.workflowId,
-        stepId: workflowStepToolContext.stepId,
-        stepName: workflowStepToolContext.stepName,
-        toolNames: workflowStepToolContext.toolNames,
-        toolArgs: workflowStepToolContext.toolArgs,
-        tools: workflowStepToolContext.tools,
-      };
-    } else {
       delete context[RUN_TOOL_CONTRACT_CONTEXT_KEY];
     }
     await applyWorkflowAndAgentKbContext(context, workflowStepKnowledgeContext, db, agent.companyId, agent.id, undefined, runtimeConfig);

@@ -43,10 +43,7 @@ describe("prompt contract byte budget", () => {
   it("keeps verdict closeout compact while preserving verdict, findings, and remediation contracts", () => {
     const closeout = text(buildWorkflowApiCloseoutLines({ requiresWorkProduct: false, requiresVerdict: true }));
 
-    // [S6-2a] 1,220 → 1,353 (+133): 판정 전체 주소 줄($PAPERCLIP_API_BASE_URL/... — base 는
-    //   항상 /api 로 끝남) 추가. /api/api/... 404 로 판정을 누락한 QA 실행 방지가 목적.
-    //   실측 1,349 + 4바이트 여유(base 스타일 유지).
-    expect(bytes(closeout)).toBeLessThanOrEqual(1_353);
+    expect(bytes(closeout)).toBeLessThanOrEqual(1_220);
     for (const required of [
       "`verdict`: `pass`/`request_changes`/`insufficient_evidence`",
       "`PASS`/`REQUEST_CHANGES`/`INSUFFICIENT_EVIDENCE`",

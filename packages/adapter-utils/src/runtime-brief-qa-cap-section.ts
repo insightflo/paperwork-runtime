@@ -38,9 +38,7 @@ export function buildQaCapAcceptanceBriefLines(value: unknown): readonly string[
       "- Only when remaining limitations do not block safe downstream progress, submit REQUEST_CHANGES through the official endpoint with:",
       '  `nonblockingAcceptance: { "classification": "nonblocking", "limitations": ["specific remaining limitation"] }`',
     ], "\n"),
-    // [S6-2a] 값은 서버 루트 상대 경로 그대로 유지하고, $PAPERCLIP_API_BASE_URL (항상 /api 로
-    //   끝남)로 조합할 때는 앞의 /api 만 떼도록 규칙을 명시한다 — /api/api/... 404 방지.
-    `- Official verdict endpoint: ${verdictEndpoint} — relative to the server root; with $PAPERCLIP_API_BASE_URL drop the leading /api (the base already ends in /api).`,
+    `- Official verdict endpoint: ${verdictEndpoint}`,
     "- Do not infer acceptance from comments or transcript text. Only the official workflow verdict API record counts.",
   ];
 }
