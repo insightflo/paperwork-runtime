@@ -32,6 +32,8 @@ const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unblock_handback"), companyId: uuid, issueId: uuid, agentId: uuid.nullable() }).strict(),
   z.object({ kind: z.literal("missing_evidence"), companyId: uuid, issueId: uuid, agentId: uuid,
     missionId: uuid.nullable(), attempt: count, requiredAction: text.max(120) }).strict(),
+  z.object({ kind: z.literal("work_product_registration_retry"), companyId: uuid, issueId: uuid, agentId: uuid,
+    missionId: uuid.nullable(), attempt: count, requiredAction: text.max(120) }).strict(),
   z.object({ kind: z.literal("reevaluate_source") }).strict(),
 ]);
 const stageSchema = z.enum(["issue_promotion", "workflow_evidence_sync"]);
@@ -82,7 +84,8 @@ function expectedEffectKey(source: z.infer<typeof sourceSchema>, index: number, 
 
 function compatible(stage: TerminalReleaseStage, kind: string) {
   return stage === "issue_promotion" ? kind === "promote_issue_wakes" || kind === "promote_agent_queue"
-    : kind === "sync_issue" || kind === "unblock_handback" || kind === "missing_evidence" || kind === "reevaluate_source";
+    : kind === "sync_issue" || kind === "unblock_handback" || kind === "missing_evidence"
+    || kind === "work_product_registration_retry" || kind === "reevaluate_source";
 }
 
 function validManifest(value: unknown): TerminalReleaseManifest | null {
@@ -97,7 +100,8 @@ function validManifest(value: unknown): TerminalReleaseManifest | null {
     const actionIssue = "issueId" in action ? action.issueId : source.issueId;
     if (actionCompany !== source.companyId || actionIssue !== source.issueId) return null;
     if (action.kind === "promote_agent_queue" && action.agentId !== source.agentId) return null;
-    if (action.kind === "missing_evidence" && (action.agentId !== source.agentId || action.missionId !== source.missionId)) return null;
+    if ((action.kind === "missing_evidence" || action.kind === "work_product_registration_retry")
+      && (action.agentId !== source.agentId || action.missionId !== source.missionId)) return null;
     const signature = JSON.stringify([item.stage, action]);
     if (seen.has(signature)) return null;
     seen.add(signature);

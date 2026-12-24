@@ -16,6 +16,7 @@ import {
   type TerminalFollowup,
 } from "./heartbeat-terminal-release-continuation.js";
 import { readTerminalContinuationSource, settleTerminalContinuationFromQaSuccessor } from "./heartbeat-terminal-successor-settlement.js";
+import { drainTerminalWorkProductRegistrationRetryObligations } from "./heartbeat-wp-registration-retry.js";
 import { readExactTerminalQualityCompletion, safeTypedQualityHold } from "./heartbeat-terminal-quality-read.js";
 import type { WakeupOptions } from "./heartbeat-wake-context.js";
 
@@ -129,6 +130,11 @@ export function createHeartbeatTerminalReleaseDrain(deps: HeartbeatTerminalRelea
     if (loaded.kind !== "found") return loaded;
     const ready = await readReadyTerminalReleaseContinuation(db, eventId);
     if (ready.kind !== "ready") return ready;
+    // [S1-6] 등록 재시도 의무는 엄격한 continuation-source 확인보다 먼저 처리한다 — 그 확인은
+    //   step 이 completed 일 때만 통과하는데, 산출물 미등록 step 은 running/failed 이기 때문이다.
+    const retryDrain = await drainTerminalWorkProductRegistrationRetryObligations(
+      { db, enqueueWakeup }, eventId, loaded.manifest);
+    if (retryDrain.kind === "held") return retryDrain;
     let sourceRead = await readTerminalContinuationSource(eventId, db);
     if (sourceRead.kind !== "ready") {
       if (sourceRead.kind === "held" && sourceRead.reason === "terminal_continuation_source_or_authority_changed") {
