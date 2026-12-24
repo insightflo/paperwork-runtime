@@ -661,6 +661,10 @@ describe("workflow definition revision secret masking (real database)", () => {
       "API-KEY": "wide-api-key-dash",
       APIKEY: "wide-apikey-upper",
       passPhrase: "wide-passphrase",
+      // 앞뒤나 사이에 어떤 공백 문자가 있어도 비밀 이름이다(예전 trim 규칙 유지).
+      "token\n": "wide-token-newline",
+      "\tpassword\t": "wide-password-tab",
+      "api\u00a0key": "wide-apikey-nbsp",
     };
     const liveValues: Record<string, string> = Object.fromEntries(
       Object.entries(maskedValues).map(([key, value]) => [key, `live-${value}`]),

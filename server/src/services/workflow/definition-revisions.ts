@@ -135,7 +135,7 @@ function isMaskableFlowVariableValue(value: unknown): boolean {
   return value !== null && value !== undefined && value !== "";
 }
 
-/** [stage M] 키를 단어로 나눈다: `_`, `-`, 공백, camel 경계. 빈 조각은 버린다. */
+/** [stage M] 키를 단어로 나눈다: `_`, `-`, 모든 공백 문자(탭·줄바꿈 포함), camel 경계. 빈 조각은 버린다. */
 function splitStepKeyIntoWords(key: string): string[] {
   const isUpper = (ch: string | undefined) => ch !== undefined && ch >= "A" && ch <= "Z";
   const isLower = (ch: string | undefined) => ch !== undefined && ch >= "a" && ch <= "z";
@@ -149,7 +149,7 @@ function splitStepKeyIntoWords(key: string): string[] {
   };
   for (let index = 0; index < key.length; index++) {
     const ch = key[index]!;
-    if (ch === "_" || ch === "-" || ch === " ") {
+    if (ch === "_" || ch === "-" || /\s/.test(ch)) {
       pushWord();
       continue;
     }
