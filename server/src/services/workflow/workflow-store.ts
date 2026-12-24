@@ -325,9 +325,14 @@ export async function updateWorkflowDefinition(
 /**
  * [descope D6] 정의 보관(공개 DELETE 는 archive-only). 잠금/활성 invocation 재검사/typed 409
  * 구조는 workflow-definition-delete-guard.ts 의 bounded 헬퍼로 위임한다(설계 §5).
+ * [S7-1 결정 9] 행위자는 선택 인자로 가드에 그대로 전달한다(stage B2).
  */
-export async function deleteWorkflowDefinition(db: Db, id: string): Promise<boolean> {
-  return await archiveWorkflowDefinitionWithGuard(db, id);
+export async function deleteWorkflowDefinition(
+  db: Db,
+  id: string,
+  options?: WorkflowDefinitionWriteOptions,
+): Promise<boolean> {
+  return await archiveWorkflowDefinitionWithGuard(db, id, options);
 }
 
 /**
