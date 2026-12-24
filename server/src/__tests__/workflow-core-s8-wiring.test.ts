@@ -233,7 +233,19 @@ describe("workflow-core s8 strict Rust SSOT wiring", () => {
     const crudDb = () => ({
       insert: () => ({ values: () => Promise.resolve() }),
       update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
-      select: () => ({ from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }) }),
+      // [S7-1 C1b] stage B1 부터 updateWorkflowDefinition 은 같은 트랜잭션에서 행을
+      //   `.for("no key update")` 로 잠가 읽고, 트랜잭션 밖 호출은 db.transaction 으로 래핑한다.
+      //   이 mock 이 그 체인을 제공하지 않아 B1 이후 2건이 실패했다(브랜치 자체 회귀) — 체인을
+      //   보태 기존 단언(toBeNull + Rust 스폰 +1)을 그대로 통과시킨다.
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            for: () => Promise.resolve([]),
+            limit: () => Promise.resolve([]),
+          }),
+        }),
+      }),
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(crudDb()),
     });
     // is(db, PgTransaction) 이 true 를 돌려주는 최소 객체에 store 가 쓰는 체인만 붙인다.
     const txDb = () => Object.assign(Object.create(PgTransaction.prototype), crudDb()) as unknown as Db;

@@ -13,12 +13,25 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { workflowDefinitions } from "@paperwork/db";
 import { conflict } from "../../errors.js";
+import { recordWorkflowDefinitionRevision } from "./definition-revisions.js";
+import type { WorkflowDefinitionWriteOptions } from "./workflow-store.js";
 
 /** [D6] 활성 invocation 존재 시의 typed 거부 코드(공개 409 계약). */
 export const WORKFLOW_DEFINITION_ACTIVE_CHILD_INVOCATIONS = "workflow_definition_has_active_child_invocations";
 
-/** [D6] 정의 보관(archive-only UPDATE) — 거부/경합 구조는 모듈 헤더 참조. false = 정의 없음. */
-export async function archiveWorkflowDefinitionWithGuard(db: Db, id: string): Promise<boolean> {
+/**
+ * [D6] 정의 보관(archive-only UPDATE) — 거부/경합 구조는 모듈 헤더 참조. false = 정의 없음.
+ * [S7-1 결정 1·2] 보관 UPDATE 성공 후, 이 트랜잭션이 이미 연 정의 행 잠금 안에서 archive
+ *   개정을 기록한다(before/after 상태와 함께). 이미 보관된 정의는 차이가 없어 행이 만들어지지
+ *   않고, 행이 없는 정의는 baseline 이 먼저 남는다(recordWorkflowDefinitionRevision 규약).
+ *   거부·경합은 UPDATE 전에 끝나므로 행을 남기지 않고, 기록 실패 시 트랜잭션 전체가 롤백되어
+ *   정의는 활성 상태로 남는다(결정 2). 잠금 순서·타임아웃·거부 검사는 그대로 둔다.
+ */
+export async function archiveWorkflowDefinitionWithGuard(
+  db: Db,
+  id: string,
+  options?: WorkflowDefinitionWriteOptions,
+): Promise<boolean> {
   try {
     return await db.transaction(async (tx) => {
       const txDb = tx as unknown as Db;
@@ -49,8 +62,16 @@ export async function archiveWorkflowDefinitionWithGuard(db: Db, id: string): Pr
           eq(workflowDefinitions.companyId, definition.companyId),
           sql`not workflow_definition_has_active_child_invocations(${workflowDefinitions.id})`,
         ))
-        .returning({ id: workflowDefinitions.id });
-      return rows.length > 0;
+        .returning();
+      if (rows.length === 0) return false;
+      // [S7-1 결정 1·2·7] 같은 트랜잭션·같은 행 잠금 안에서 archive 개정을 기록한다(stage B2).
+      await recordWorkflowDefinitionRevision(txDb, {
+        source: "archive",
+        beforeRow: definition,
+        afterRow: rows[0]!,
+        actor: options?.actor,
+      });
+      return true;
     });
   } catch (error) {
     // [설계 §3] 구조화 SQLSTATE 경합만 busy 로 분류한다 — 원본 오류는 그대로 전파한다.

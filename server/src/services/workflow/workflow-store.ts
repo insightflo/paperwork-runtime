@@ -24,6 +24,10 @@ import { createWorkflowRunWithDefinition } from "./workflow-run-create.js";
 import { stepTimeoutSignalsFromStep } from "../heartbeat-stability.js";
 import { mapWorkflowDefinitionValidationError, validateWorkflowDefinitionSteps } from './definition-step-validation.js';
 import { validateWorkflowDefinitionStepsWithNodeFallback } from './workflow-core-client-s8c.js';
+import {
+  recordWorkflowDefinitionRevision,
+  type WorkflowDefinitionRevisionActor,
+} from "./definition-revisions.js";
 import { applyComplexityAutoSplitExpansion } from "../missions/complexity-auto-split.js";
 import { resolveWorkflowRunListPage, type WorkflowRunListFilters } from "./workflow-run-list-pagination.js";
 
@@ -160,10 +164,30 @@ function mapWorkflowRunSlot(slot: typeof workflowRunSlots.$inferSelect): Workflo
   };
 }
 
+/** [S7-1 결정 9] 행위자는 선택 인자로 패치와 분리한다(패치에 행위자를 섞지 않는다). */
+export interface WorkflowDefinitionWriteOptions {
+  actor?: WorkflowDefinitionRevisionActor;
+  /**
+   * [S7-1 stage C1 — 내부 전용] restoreWorkflowDefinitionRevision(definition-revision-restore.ts)
+   * 만 설정한다. 라우트는 actor 만 만들므로 요청 본문에서 결코 도달하지 않는다. 설정되면 이 쓰기는
+   * 편집이 아니라 복원이다: steps 저장 정규화(자동 분할·진단 스탬프)를 건너뛰고 리비전의 원본
+   * steps 를 그대로 저장하며, 개정 행은 source=restore + restored_from_revision_id 로 남긴다.
+   * 검증은 일반 편집과 동일하게 engine 이 정규화해 넘긴 patch.steps 로 실행된다. 생성 경로
+   * (createWorkflowDefinition)은 이 값을 읽지 않는다.
+   */
+  internalRestore?: {
+    /** 리비전 스냅싯의 원본 steps — 그대로 steps_json 에 저장한다. */
+    steps: unknown[];
+    /** 복원 근거 리비전 행 id(source=restore 행의 restored_from_revision_id). */
+    restoredFromRevisionId: string;
+  };
+}
+
 /** Create a definition; validate QA policy and tool references before writing. */
 export async function createWorkflowDefinition(
   db: Db,
   input: CreateWorkflowDefinitionInput,
+  options?: WorkflowDefinitionWriteOptions,
 ): Promise<WorkflowDefinition> {
   const steps = applyComplexityAutoSplitExpansion({ units: input.steps as unknown as Record<string, unknown>[], steps: input.steps, copiedStepIds: input.copiedStepIds }).steps;
   await validateWorkflowDefinitionStepsForDb(db, steps);
@@ -171,38 +195,55 @@ export async function createWorkflowDefinition(
   const now = new Date();
   const executionMode = input.executionMode ?? inferWorkflowExecutionMode(input.name, steps);
 
-  await db.insert(workflowDefinitions).values({
-    id,
-    companyId: input.companyId,
-    name: input.name,
-    description: input.description ?? null,
-    status: input.status ?? "active",
-    stepsJson: steps,
-    schedule: input.schedule ?? null,
-    timezone: input.timezone ?? null,
-    deadlineTime: input.deadlineTime ?? null,
-    timeoutMinutes: input.timeoutMinutes ?? null,
-    maxDailyRuns: input.maxDailyRuns ?? null,
-    maxConcurrentRuns: input.maxConcurrentRuns ?? null,
-    triggerLabels: input.triggerLabels ?? [],
-    labelIds: input.labelIds ?? [],
-    projectId: input.projectId ?? null,
-    goalId: input.goalId ?? null,
-    missionId: input.missionId ?? null,
-    definitionHash: input.definitionHash ?? null,
-    createParentIssuePolicy: input.createParentIssuePolicy ?? null,
-    executionMode,
-    dynamicPlanBootstrapOnly: input.dynamicPlanBootstrapOnly ?? false,
-    runInputs: input.runInputs ?? [],
-    source: input.source ?? "native",
-    sourceKind: input.sourceKind ?? "workflow",
-    legacyPluginEntityId: input.legacyPluginEntityId ?? null,
-    legacyMetadata: input.legacyMetadata ?? {},
-    createdAt: now,
-    updatedAt: now,
-  });
+  const insertAndRecordRevision = async (writer: Db): Promise<WorkflowDefinition> => {
+    await writer.insert(workflowDefinitions).values({
+      id,
+      companyId: input.companyId,
+      name: input.name,
+      description: input.description ?? null,
+      status: input.status ?? "active",
+      stepsJson: steps,
+      schedule: input.schedule ?? null,
+      timezone: input.timezone ?? null,
+      deadlineTime: input.deadlineTime ?? null,
+      timeoutMinutes: input.timeoutMinutes ?? null,
+      maxDailyRuns: input.maxDailyRuns ?? null,
+      maxConcurrentRuns: input.maxConcurrentRuns ?? null,
+      triggerLabels: input.triggerLabels ?? [],
+      labelIds: input.labelIds ?? [],
+      projectId: input.projectId ?? null,
+      goalId: input.goalId ?? null,
+      missionId: input.missionId ?? null,
+      definitionHash: input.definitionHash ?? null,
+      createParentIssuePolicy: input.createParentIssuePolicy ?? null,
+      executionMode,
+      dynamicPlanBootstrapOnly: input.dynamicPlanBootstrapOnly ?? false,
+      runInputs: input.runInputs ?? [],
+      source: input.source ?? "native",
+      sourceKind: input.sourceKind ?? "workflow",
+      legacyPluginEntityId: input.legacyPluginEntityId ?? null,
+      legacyMetadata: input.legacyMetadata ?? {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    // [S7-1 결정 1·2] 개정 기록은 생성과 같은 트랜잭션에서. 호출자가 트랜잭션을 넘기면 그대로 쓴다.
+    const [row] = await writer.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, id)).limit(1);
+    if (row) {
+      await recordWorkflowDefinitionRevision(writer, {
+        source: "create",
+        beforeRow: null,
+        afterRow: row,
+        actor: options?.actor,
+      });
+      return mapWorkflowDefinition(row);
+    }
+    return null as unknown as WorkflowDefinition;
+  };
 
-  return getWorkflowDefinitionById(db, id) as Promise<WorkflowDefinition>;
+  if (is(db, PgTransaction)) {
+    return insertAndRecordRevision(db);
+  }
+  return db.transaction((tx) => insertAndRecordRevision(tx as unknown as Db));
 }
 
 /**
@@ -243,8 +284,16 @@ export async function updateWorkflowDefinition(
   db: Db,
   id: string,
   updates: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
+  options?: WorkflowDefinitionWriteOptions,
 ): Promise<WorkflowDefinition | null> {
-  const steps = updates.steps ? applyComplexityAutoSplitExpansion({ units: updates.steps as unknown as Record<string, unknown>[], steps: updates.steps }).steps : undefined;
+  // [S7-1 stage C1] 복원 쓰기는 리비전의 원본 steps 를 그대로 저장한다 — 저장 정규화(자동 분할·
+  //   진단 스탬프)를 건너뛴다. 검증 대상은 여전히 engine 이 정규화해 넘긴 steps(일반 편집과 동일).
+  const internalRestore = options?.internalRestore;
+  const steps = updates.steps
+    ? (internalRestore
+      ? updates.steps
+      : applyComplexityAutoSplitExpansion({ units: updates.steps as unknown as Record<string, unknown>[], steps: updates.steps }).steps)
+    : undefined;
   await validateWorkflowDefinitionStepsForDb(db, steps);
   const { steps: _rawSteps, ...rest } = updates;
   const patch: Partial<typeof workflowDefinitions.$inferInsert> = { updatedAt: new Date() };
@@ -253,24 +302,62 @@ export async function updateWorkflowDefinition(
       (patch as Record<string, unknown>)[key as string] = value;
     }
   }
-  if (steps) {
+  if (internalRestore && updates.steps) {
+    // [S7-1 stage C1] 복원: 리비전의 원본 steps 를 그대로 쓴다(분할·스탬프 없음).
+    patch.stepsJson = internalRestore.steps;
+  } else if (steps) {
     patch.stepsJson = steps;
   }
 
-  await db
-    .update(workflowDefinitions)
-    .set(patch)
-    .where(eq(workflowDefinitions.id, id));
+  // [S7-1 결정 7] 같은 트랜잭션에서: 정의 행을 for no key update 로 잠그고 → 변경 전 상태를 읽고 →
+  // 쓰고 → 최고 number+1 로 개정을 삽입한다. 호출자가 트랜잭션을 넘기면 그대로 쓴다.
+  const updateAndRecordRevision = async (writer: Db): Promise<WorkflowDefinition | null> => {
+    const [beforeRow] = await writer
+      .select()
+      .from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, id))
+      .for("no key update");
+    if (!beforeRow) return null;
 
-  return getWorkflowDefinitionById(db, id);
+    await writer
+      .update(workflowDefinitions)
+      .set(patch)
+      .where(eq(workflowDefinitions.id, id));
+
+    const [afterRow] = await writer
+      .select()
+      .from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, id))
+      .limit(1);
+    if (!afterRow) return null;
+
+    await recordWorkflowDefinitionRevision(writer, {
+      source: internalRestore ? "restore" : "update",
+      beforeRow,
+      afterRow,
+      actor: options?.actor,
+      restoredFromRevisionId: internalRestore?.restoredFromRevisionId,
+    });
+    return mapWorkflowDefinition(afterRow);
+  };
+
+  if (is(db, PgTransaction)) {
+    return updateAndRecordRevision(db);
+  }
+  return db.transaction((tx) => updateAndRecordRevision(tx as unknown as Db));
 }
 
 /**
  * [descope D6] 정의 보관(공개 DELETE 는 archive-only). 잠금/활성 invocation 재검사/typed 409
  * 구조는 workflow-definition-delete-guard.ts 의 bounded 헬퍼로 위임한다(설계 §5).
+ * [S7-1 결정 9] 행위자는 선택 인자로 가드에 그대로 전달한다(stage B2).
  */
-export async function deleteWorkflowDefinition(db: Db, id: string): Promise<boolean> {
-  return await archiveWorkflowDefinitionWithGuard(db, id);
+export async function deleteWorkflowDefinition(
+  db: Db,
+  id: string,
+  options?: WorkflowDefinitionWriteOptions,
+): Promise<boolean> {
+  return await archiveWorkflowDefinitionWithGuard(db, id, options);
 }
 
 /**

@@ -32,6 +32,7 @@ import {
   markWorkflowRunSlotFailed,
   recordWorkflowScheduleClaimed,
   recordWorkflowScheduleFailure,
+  type WorkflowDefinitionWriteOptions,
 } from "./workflow-store.js";
 import type {
   WorkflowDefinition,
@@ -75,9 +76,11 @@ export const workflowService = {
   async createDefinition(
     db: Db,
     input: CreateWorkflowDefinitionInput,
+    options?: WorkflowDefinitionWriteOptions,
   ): Promise<WorkflowDefinition> {
     // 생성 경로(정규화·검증·저장)는 create-definition.ts 로 추출 — 여기서는 위임한다.
-    return createWorkflowDefinitionWithNormalization(db, input);
+    // [S7-1 결정 9] 행위자는 선택 마지막 인자로 패치와 분리해 전달한다(stage B2).
+    return createWorkflowDefinitionWithNormalization(db, input, options);
   },
 
   /**
@@ -101,6 +104,7 @@ export const workflowService = {
     db: Db,
     id: string,
     updates: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
+    options?: WorkflowDefinitionWriteOptions,
   ): Promise<WorkflowDefinition | null> {
     await assertDefinitionNotQualityOwned(db, id);
     if (updates.steps) {
@@ -124,13 +128,14 @@ export const workflowService = {
       validateRunInputDeclarations(updates.runInputs);
     }
 
-    return updateWorkflowDefinition(db, id, updates);
+    // [S7-1 결정 9] 행위자는 선택 마지막 인자로 store 까지 전달한다(stage B2).
+    return updateWorkflowDefinition(db, id, updates, options);
   },
 
   /** Delete a workflow definition. */
-  async deleteDefinition(db: Db, id: string): Promise<boolean> {
+  async deleteDefinition(db: Db, id: string, options?: WorkflowDefinitionWriteOptions): Promise<boolean> {
     await assertDefinitionNotQualityOwned(db, id);
-    return deleteWorkflowDefinition(db, id);
+    return deleteWorkflowDefinition(db, id, options);
   },
 
   /** Trigger (create and execute) a workflow run. */

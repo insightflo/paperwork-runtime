@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router } from "express";
 import type { Db } from "@paperwork/db";
 import {
   agents, issues, labels, projects, workflowRuns, workflowStepRuns,
@@ -20,24 +20,18 @@ import {
 import { validate } from "../middleware/validate.js";
 import { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";
 import { logActivity } from "../services/activity-log.js";
-import {
-  setConfigHygieneWarningsHeader,
-  collectWorkflowAuthoringWarnings,
-  type ConfigHygieneWarning,
-} from "../services/config-hygiene-warnings.js";
+import { collectWorkflowAuthoringWarnings } from "../services/config-hygiene-warnings.js";
 import { issueService } from "../services/issues.js";
 import { missionService } from "../services/missions.js";
 import { safeMarkerForWorkflowRun } from "../services/operator-approval-wait.js";
 import { workProductService } from "../services/work-products.js";
 import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { cancelMissionWorkflowRuns } from "../services/workflow/workflow-cancellation.js";
-import { type WorkflowDefinitionStepWarning } from "../services/workflow/definition-step-validation.js";
 import {
   findWorkflowDefinitionStepWarningsWithNodeFallback,
   summarizeDefinitionStepWarningsWithNodeFallback,
 } from "../services/workflow/workflow-core-client-s8c.js";
 import { lintWorkflowDefinitionSelectors } from "../services/workflow/workflow-definition-selector-lint.js";
-import { WorkflowRunInputValidationError } from "../services/workflow/run-input-normalization.js";
 import { enableQaCapAcceptanceForCompany } from "../services/workflow/qa-cap-acceptance-rollout.js";
 import { parseWorkflowRunListQuery } from "../services/workflow/workflow-run-list-pagination.js";
 import { workflowService } from "../services/workflow/engine.js";
@@ -58,47 +52,26 @@ import {
   syncToolRegistryToolsToCore,
 } from "../services/workflow/tool-catalog.js";
 import type { WorkflowDefinition, WorkflowRun, WorkflowStepRun } from "../services/workflow/types.js";
-import { badRequest, conflict, HttpError, notFound, unauthorized, unprocessable } from "../errors.js";
+import { conflict, HttpError, notFound, unauthorized, unprocessable } from "../errors.js";
 import { accessService } from "../services/access.js";
 import { logger } from "../middleware/logger.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, getActorInfo } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
 import { workflowResumeRoutes } from "./workflow-resume.js";
-import { assertWorkflowQaConfigWrite, updateAuthorizedWorkflowDefinition } from './workflow-qa-config-auth.js';
+import { workflowDefinitionHistoryRoutes } from "./workflow-definition-history.js";
+import {
+  canAccessRecord,
+  emitConfigHygieneWarnings,
+  logDefinitionStepWarnings,
+  serializeDefinition,
+  serializeValue,
+  workflowDomainCall,
+} from "./workflow-definition-http.js";
+import { assertWorkflowQaConfigWrite, updateAuthorizedWorkflowDefinition, workflowDefinitionRevisionActor } from './workflow-qa-config-auth.js';
 import { QA_REWORK_CAP_BOOST_KEY } from "../services/workflow/control-flow/types.js";
 
-function serializeValue(value: unknown): unknown {
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(serializeValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, serializeValue(entry)]),
-    );
-  }
-  return value;
-}
-
-const serializeDefinition = (definition: WorkflowDefinition) => serializeValue(definition) as Record<string, unknown>;
 const serializeRun = (run: WorkflowRun) => serializeValue(run) as Record<string, unknown>;
 const serializeStepRun = (stepRun: WorkflowStepRun) => serializeValue(stepRun) as Record<string, unknown>;
-
-/** [산출물 소비 하드닝 1단계] 이번 쓰기에 저장된 steps의 규칙 없는 타-단계 참조 경고(warn-only).
- * 감사는 activity log details.definitionWarnings 요약 + logger.warn 전체 문구. */
-function logDefinitionStepWarnings(scope: { workflowId: string; companyId: string }, warnings: readonly WorkflowDefinitionStepWarning[]): void {
-  if (!warnings.length) return;
-  logger.warn({
-    workflowId: scope.workflowId, companyId: scope.companyId,
-    definitionWarnings: warnings.map(({ kind, stepId, referencedStepId, message }) => ({ kind, stepId, referencedStepId, message })),
-  }, "workflow definition saved with selector-less work product references");
-}
-
-/** [config hygiene] 저장 시점의 비차단 advisory 경고 — warn 로그 + JSON header.
- * body 계약은 건드리지 않아 기존 응답 assertion/UI가 그대로 동작한다. */
-function emitConfigHygieneWarnings(res: Response, scope: Record<string, unknown>, warnings: readonly ConfigHygieneWarning[]): void {
-  if (!warnings.length) return;
-  logger.warn({ ...scope, configHygieneWarnings: warnings }, "config hygiene advisory warnings");
-  setConfigHygieneWarningsHeader(res, warnings);
-}
 
 type AgentNameById = ReadonlyMap<string, string>;
 
@@ -215,68 +188,14 @@ function workflowRunSummaryForUi(
   };
 }
 
-function canAccessRecord(req: Request, companyId: string): boolean {
-  if (req.actor.type === "none") {
-    throw unauthorized();
-  }
-  if (req.actor.type === "agent") {
-    return req.actor.companyId === companyId;
-  }
-  if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) {
-    return true;
-  }
-  return (req.actor.companyIds ?? []).includes(companyId);
-}
-
-function translateWorkflowDomainError(error: unknown): never {
-  // [typed run-input error] 엔진 정규화 실패는 구조화 details를 그대로 400으로 번역한다.
-  // 기존 문자열 기반 매핑(정의 없음 → 404, DAG/runInputs → 422 등)은 그대로 유지된다.
-  if (error instanceof WorkflowRunInputValidationError) {
-    throw badRequest(error.message, error.details);
-  }
-  if (!(error instanceof Error)) {
-    throw error;
-  }
-
-  if (error.message.startsWith("Invalid workflow DAG:")) {
-    throw unprocessable(error.message);
-  }
-  if (error.message.startsWith("Invalid workflow runInputs:")) {
-    throw unprocessable(error.message);
-  }
-  if (error.message.startsWith("Workflow definition not found:") || error.message.startsWith("Workflow run not found:")) {
-    throw notFound(error.message);
-  }
-  if (error.message.startsWith("Workflow does not belong to company:")) {
-    throw notFound("Workflow definition not found");
-  }
-  if (error.message.startsWith("Cannot create workflow mission:")) {
-    throw conflict(error.message);
-  }
-  if (error.message.startsWith("Workflow tools are unavailable:")) {
-    throw conflict(error.message);
-  }
-  if (error.message.startsWith("Workflow already has scheduled workflow run for")) {
-    throw conflict(error.message);
-  }
-
-  throw error;
-}
-
-async function workflowDomainCall<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    translateWorkflowDomainError(error);
-  }
-}
-
 const actorForActivity = getActorInfo;
 
 export function workflowRoutes(db: Db) {
   const router = Router();
   const access = accessService(db);
   router.use(workflowResumeRoutes(db));
+  // [S7-1 stage C2] 정의 이력·복원 라우트 — workflows.ts 안에 마운트(app.ts 순서 불변).
+  router.use(workflowDefinitionHistoryRoutes(db));
   router.get("/companies/:companyId/workflows/overview", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
@@ -397,7 +316,7 @@ export function workflowRoutes(db: Db) {
   router.post("/companies/:companyId/workflows/qa-cap-acceptance/enable", async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertCompanyAdminAccess(access, req, companyId);
-    const result = await enableQaCapAcceptanceForCompany(db, companyId);
+    const result = await enableQaCapAcceptanceForCompany(db, companyId, workflowDefinitionRevisionActor(req));
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId,
@@ -423,11 +342,11 @@ export function workflowRoutes(db: Db) {
   router.post("/companies/:companyId/workflows", validate(createWorkflowDefinitionSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertCompanyWriteAccess(access, req, companyId);
-    assertWorkflowQaConfigWrite(req);
+    assertWorkflowQaConfigWrite(req, req.body.steps);
     const definition = await workflowDomainCall(() => workflowService.createDefinition(db, {
       ...req.body,
       companyId,
-    }));
+    }, { actor: workflowDefinitionRevisionActor(req) }));
     // POST는 항상 steps를 저장하므로 저장된 정의로 경고를 계산한다(빈 배열 포함, additive 필드).
     const warnings = await findWorkflowDefinitionStepWarningsWithNodeFallback(definition.steps);
     logDefinitionStepWarnings({ workflowId: definition.id, companyId }, warnings);
@@ -470,8 +389,8 @@ export function workflowRoutes(db: Db) {
       throw notFound("Workflow definition not found");
     }
     await assertCompanyWriteAccess(access, req, existing.companyId);
-    assertWorkflowQaConfigWrite(req, existing.steps);
-    const definition = await workflowDomainCall(() => updateAuthorizedWorkflowDefinition(db, workflowId, req));
+    assertWorkflowQaConfigWrite(req, req.body.steps, existing.steps);
+    const definition = await workflowDomainCall(() => updateAuthorizedWorkflowDefinition(db, workflowId, req, req.body));
     if (!definition) throw notFound("Workflow definition not found");
     // PATCH는 이번에 steps를 쓴 경우에만 경고를 계산한다(steps 미포함 패치는 경고 없음).
     const warnings = req.body.steps !== undefined ? await findWorkflowDefinitionStepWarningsWithNodeFallback(definition.steps) : undefined;
@@ -509,7 +428,7 @@ export function workflowRoutes(db: Db) {
       throw notFound("Workflow definition not found");
     }
     await assertCompanyWriteAccess(access, req, existing.companyId);
-    const archived = await workflowService.deleteDefinition(db, workflowId);
+    const archived = await workflowService.deleteDefinition(db, workflowId, { actor: workflowDefinitionRevisionActor(req) });
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId: existing.companyId,

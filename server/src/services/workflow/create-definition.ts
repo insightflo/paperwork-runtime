@@ -16,11 +16,13 @@ import { validateRunInputDeclarations } from "./run-input-derivations.js";
 import { assertWorkflowChildDefinitionCycles } from "./workflow-child-execution.js";
 import { listCompanyPlanningArtifactTools } from "../missions/mission-plan-publication-contract.js";
 import type { CreateWorkflowDefinitionInput, WorkflowDefinition } from "./types.js";
+import type { WorkflowDefinitionWriteOptions } from "./workflow-store.js";
 
 /** 생성 경로 전체(정규화·검증·저장). engine.ts workflowService.createDefinition 와 동일 행동. */
 export async function createWorkflowDefinitionWithNormalization(
   db: Db,
   input: CreateWorkflowDefinitionInput,
+  options?: WorkflowDefinitionWriteOptions,
 ): Promise<WorkflowDefinition> {
   const steps = normalizeWorkflowSteps(input.steps as unknown[], {
     executionMode: input.executionMode,
@@ -37,7 +39,8 @@ export async function createWorkflowDefinitionWithNormalization(
   // [workflow child step] 정의 생성 시 workflow-step 타깃 체인 CYCLE DFS(자기참조 거부, diamond 허용).
   await assertWorkflowChildDefinitionCycles(db, input.companyId, null, steps);
 
-  return createWorkflowDefinition(db, { ...input, steps });
+  // [S7-1 결정 9] 행위자는 선택 인자로 저장(store)까지 전달한다(stage B2).
+  return createWorkflowDefinition(db, { ...input, steps }, options);
 }
 
 export type { WorkflowStep };
