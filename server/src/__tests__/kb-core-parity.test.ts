@@ -11,6 +11,7 @@ import { applyWorkflowAndAgentKbContext } from "../services/knowledge/kb-auto-co
 import { upsertKbNode } from "../services/knowledge/kb-nodes.js";
 import { buildMissionPlanningDescription } from "../services/missions/mission-planning-description.js";
 import { buildRevisionMissionPlanningDescription } from "../services/missions/mission-revision-planning.js";
+import { knowledgeBases, knowledgeNodes, missions } from "@paperwork/db";
 
 const savedBin = process.env.PAPERCLIP_KB_CORE_BIN;
 const hasRustBin = Boolean(resolveKbCoreBin());
@@ -186,22 +187,32 @@ describe("kb-core Rust SSOT fail-closed & heartbeat TOC attachment", () => {
     });
     expect(withoutToc).not.toContain("## Company domain knowledge (KB L0 TOC)");
 
-    // Revision planning funnel passes explicit TOC and fails open when KB lookup throws
+    // Revision planning funnel passes explicit TOC and fails open when KB lookup throws.
+    // [prior-run section] 가짜 DB는 테이블로 판별한다: KB 조회(knowledgeBases/knowledgeNodes)에서만
+    // 오류를 던지고, 새로 추가된 이전 실행 조회(missions/workflowRuns/workflowStepRuns/heartbeatRuns)
+    // 는 실행 없음([])을 돌려줘야 KB fail-open 경로와 이전 실행 조회가 서로를 덮지 않는다.
+    // (검증 주장은 그대로 두었다 — 통과/페일오픈 결과도 변하지 않는다.)
     const makeRevisionDb = (throwOnKb: boolean) => {
-      let calls = 0;
-      return {
-        select: () => {
-          calls += 1;
-          if (throwOnKb && calls >= 2) throw new Error("kb db unavailable");
-          const chain = {
-            from: () => chain,
-            where: () => chain,
-            orderBy: () => chain,
-            limit: async () => (calls === 1 ? [{ id: "m1", sourceMissionId: null, sourceWorkflowRunId: null }] : []),
-          };
-          return chain;
-        },
-      } as never;
+      let currentTable: unknown = null;
+      const resolveRows = async (): Promise<unknown[]> => {
+        if (currentTable === knowledgeBases || currentTable === knowledgeNodes) {
+          if (throwOnKb) throw new Error("kb db unavailable");
+          return [];
+        }
+        if (currentTable === missions) return [{ id: "m1", sourceMissionId: null, sourceWorkflowRunId: null }];
+        return [];
+      };
+      const settle = (onFulfilled?: unknown, onRejected?: unknown) =>
+        resolveRows().then(onFulfilled as never, onRejected as never);
+      const chain: Record<string, unknown> = {
+        from: (table: unknown) => { currentTable = table; return chain; },
+        innerJoin: () => chain,
+        where: () => chain,
+        orderBy: () => chain,
+        limit: () => ({ then: settle }),
+        then: settle,
+      };
+      return { select: () => { currentTable = null; return chain; } } as never;
     };
     const passthrough = await buildRevisionMissionPlanningDescription(makeRevisionDb(false), {
       companyId: "c1", missionId: "m1", title: "T", description: null, runnableRosterLines: [], kbTocContent: toc,

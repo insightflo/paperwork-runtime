@@ -2,6 +2,7 @@ import type { Db } from "@paperwork/db";
 import { MISSION_REVISION_DELTA_SCHEMA_VERSION, type MissionRevisionDelta } from "@paperwork/shared/validators/mission-revision";
 import { buildMissionPlanningDescription, type MissionPlanningDescriptionInput } from "./mission-planning-description.js";
 import { buildMissionRevisionContext } from "./mission-revision-context.js";
+import { buildMissionPriorRunSection } from "./mission-prior-run-context.js";
 import { buildAgentKbTocContext } from "../knowledge/kb-nodes.js";
 
 /** Used for both initial planning and bounded plan-submission revision.
@@ -21,7 +22,15 @@ export async function buildRevisionMissionPlanningDescription(db: Pick<Db, "sele
     }
   }
   const description = buildMissionPlanningDescription({ ...input, kbTocContent, sourceRevisionContext: revisionContext });
-  if (!revisionContext?.sourceWorkflowRunId) return description;
+  if (!revisionContext?.sourceWorkflowRunId) {
+    // [S1-9 part 2] 수정 미션이 아닐 때만: 같은 미션의 이전 실행 단계 설정/산출물 참조 구역.
+    // KB 조회 뒤·try/catch 밖에서 실행되며, 이전 실행이 없으면 본문은 오늘 그대로다.
+    const priorRunSection = await buildMissionPriorRunSection(db, {
+      companyId: input.companyId, missionId: input.missionId,
+    });
+    if (priorRunSection !== null) return `${description}\n\n${priorRunSection}`;
+    return description;
+  }
   const revisionDeltaExample = {
     schemaVersion: MISSION_REVISION_DELTA_SCHEMA_VERSION,
     sourceWorkflowRunId: revisionContext.sourceWorkflowRunId,
