@@ -8,6 +8,21 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+const TERMINAL_TOOL_STEP_STATUSES: readonly string[] = ["failed", "cancelled", "completed"];
+
+// [S1-15] A terminal step whose queue was settled while never claimed, never dispatched, and
+//   never accepted is a queued tool no executor ever took: every claim path writes claimedAt,
+//   dispatchedAt, and lastDispatchAcceptedAt together before the tool can have any effect, and
+//   a settled row can no longer be claimed. Such residue is not execution in flight.
+function isQueuedNeverTakenTerminalStep(s: Step): boolean {
+  const metadata = record(s.metadata), invocation = record(metadata.toolInvocation), queue = record(metadata.toolQueue);
+  return TERMINAL_TOOL_STEP_STATUSES.includes(s.status)
+    && queue.status === "settled"
+    && queue.claimedAt == null
+    && invocation.dispatchedAt == null
+    && s.lastDispatchAcceptedAt == null;
+}
+
 // Read only machine-written request/result identity. Failed step status is not process quiescence.
 export async function replacementExecutionInFlight(db: Pick<Db, "select">, companyId: string, runId: string, steps: Step[]) {
   const ids = steps.map((s) => s.id), issues = steps.flatMap((s) => s.issueId ? [s.issueId] : []);
@@ -28,6 +43,7 @@ export async function replacementExecutionInFlight(db: Pick<Db, "select">, compa
     const metadata = record(s.metadata), invocation = record(metadata.toolInvocation), result = record(metadata.toolResult);
     const requestId = invocation.requestId ?? s.lastDispatchRequestId;
     if (!metadata.toolQueue && !invocation.queuedAt && !invocation.dispatchedAt) return false;
+    if (isQueuedNeverTakenTerminalStep(s)) return false;
     // Completed matching attempts leave queue metadata behind. A different/absent result cannot settle this request.
     return !(typeof requestId === "string" && result.requestId === requestId && typeof result.completedAt === "string")
       && !invocation.dispatchError;
