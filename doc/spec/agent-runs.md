@@ -735,6 +735,19 @@ On server startup:
    - reads full log stream via `RunLogStore` (or redirects/presigned URL for object store)
 8. `GET /api/companies/:companyId/events/ws`
    - websocket stream
+9. `GET /api/companies/:companyId/ops/runs/:runId/diagnosis`
+   - read-only diagnosis of one run for the operations bot (agent key of the same
+     company, or board actor; `assertCompanyAccess` fence; unknown/foreign/malformed
+     ids all answer 404)
+   - answer: `run` (ids, agent name, status, error code, wake reason, times, model,
+     fallback model — structured fields only), `state`, `lastRecordedHold`,
+     `recovery` (outcome + chain of later runs that name this run, capped at 10),
+     `findings` (fixed rules; error-code categories come from the exact table
+     `RUN_ERROR_CODE_CATEGORIES` in `server/src/services/ops-run-diagnosis.ts`),
+     `limits` (what the answer does not know)
+   - never returns error text, log text, prompts, comments, payloads, context or
+     result JSON, e-mail addresses or names of persons; no writes, wakes, locks,
+     activity entries or caches
 
 ## 13.2 Mutation logging
 
