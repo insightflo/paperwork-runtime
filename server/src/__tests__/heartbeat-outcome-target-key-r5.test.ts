@@ -45,10 +45,12 @@ const runRow = (id: string, retryOfRunId: string | null) => ({ id, retryOfRunId 
 function successfulAdapterResult() {
   return { exitCode: 0, signal: null, timedOut: false, errorMessage: null, usage: null, provider: "test", model: "test-model", resultJson: null, runtimeServices: [] };
 }
+// [provider-reset-timezone stage 1] 스탬프는 같은 UTC instant 에 명시적 Z 를 초 뒤에 붙인다 —
+//   zone-less 기본 해석이 바뀌어도 이 fixture 들의 instant 는 변하지 않는다(assertion 불변).
 const futureResetStamp = (minutesAhead: number) => {
   const d = new Date(Date.now() + minutesAhead * 60_000);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`;
 };
 // 라이브 쿼터 사고 재생(명시 reset 이 15분 초과 남음 → provider_unavailable:quota_exhausted).
 // "429" 토큰은 의도적으로 뺐다: 429 과부하 분류가 후속 providerBackoff child 를 남겨 헤드-of-큐

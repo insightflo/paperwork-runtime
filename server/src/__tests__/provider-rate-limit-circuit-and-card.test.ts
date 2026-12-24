@@ -32,7 +32,8 @@ const providerKey = providerPacingKeyToString(key);
 const resetAtMs = Date.UTC(2026, 11, 23, 5, 48, 5);
 const t0Ms = resetAtMs - 60 * 60_000;
 const resetIso = new Date(resetAtMs).toISOString();
-const rateLimitError = "429 provider_rate_limited: Weekly Limit Exhausted. Your limit will reset at 2026-12-23 05:48:05";
+// [provider-reset-timezone stage 1] 같은 instant 에 명시적 Z 를 초 뒤에 붙인다 — resetAtMs·모든 assertion 불변.
+const rateLimitError = "429 provider_rate_limited: Weekly Limit Exhausted. Your limit will reset at 2026-12-23 05:48:05Z";
 const target = { agentId: "agent-a", configuredSlots: 4, key };
 
 function recordResettingRateLimit(tracker: ReturnType<typeof createProviderPacingTracker>) {

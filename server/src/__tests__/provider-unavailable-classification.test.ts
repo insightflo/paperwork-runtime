@@ -18,10 +18,12 @@ import {
 
 const NOW_MS = Date.parse("2026-12-23T05:11:00.000Z");
 const inMinutes = (minutes: number) => new Date(NOW_MS + minutes * 60_000);
+// [provider-reset-timezone stage 1] 스탬프는 같은 UTC instant 에 명시적 Z 를 초 뒤에 붙인다 —
+//   zone-less 기본 해석이 바뀌어도 이 fixture 들의 instant 는 변하지 않는다(assertion 불변).
 const resetStamp = (minutes: number) => {
   const d = inMinutes(minutes);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`;
 };
 
 const LIVE_QUOTA_ERROR = (minutes: number) =>
