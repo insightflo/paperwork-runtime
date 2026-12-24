@@ -27,6 +27,7 @@ import {
   companies,
   createDb,
   heartbeatRuns,
+  issueWorkProducts,
   issues,
   missions,
   operatorDecisions,
@@ -198,6 +199,90 @@ async function planIssueOf(db: Db, missionId: string) {
   const [plan] = await db.select().from(issues).where(and(
     eq(issues.missionId, missionId), eq(issues.originKind, "mission_main_executor_plan")));
   return plan ?? null;
+}
+
+/** [r1] 기존 sectionPayload 검증(파싱·단일 최상위 JSON) 그대로에 단계 밖 필드까지 읽는다. */
+type PriorRunSectionPayload = ReturnType<typeof sectionPayload> & {
+  omitted?: string[];
+  unverifiedWorkProductIds?: string[];
+  unverifiedWorkProductOmittedCount?: number;
+};
+
+/** omitted 의 `steps ...` 항목을 파싱한다: 빠진 단계 id 는 처음 20개 + 나머지 개수(r1 spec 3). */
+function parseOmittedStepsEntry(payload: PriorRunSectionPayload): { listed: string[]; more: number } {
+  const stepsEntry = (payload.omitted ?? []).find(entry => entry.startsWith("steps "));
+  expect(stepsEntry, "omitted must name the left-out step ids").toBeDefined();
+  const rest = stepsEntry!.slice("steps ".length);
+  const moreMatch = /^(.*) and (\d+) more$/.exec(rest);
+  if (moreMatch) return { listed: moreMatch[1].split(","), more: Number(moreMatch[2]) };
+  return { listed: rest.split(","), more: 0 };
+}
+
+type SensitiveSelectorWorld = {
+  companyId: string;
+  ownerAgentId: string;
+  missionId: string;
+};
+
+/** [r1-a] QA 단계의 workProductSelectors 키가 단계 id(author_draft·secret_review·research_notes)이고
+ *  toolArtifactContract.inputStepId 가 author_draft 인 실행을 심는다(산출물 없음: 선택자 표시 검증). */
+async function seedSensitiveSelectorWorld(db: Db, root: string): Promise<SensitiveSelectorWorld> {
+  const companyId = randomUUID(), ownerAgentId = randomUUID(), missionId = randomUUID();
+  await db.insert(companies).values({ id: companyId, name: "Sensitive selector ids", issuePrefix: randomUUID(), workProductRoot: root });
+  await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", role: "operator", status: "active" });
+  await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: "Selector id world", status: "active" });
+  const steps = [
+    { id: "author_draft", name: "Write author draft", type: "agent", agentId: ownerAgentId, dependencies: [], graphWorkProductRequired: true },
+    { id: "secret_review", name: "Secret review", type: "agent", agentId: ownerAgentId, dependencies: ["author_draft"] },
+    { id: "research_notes", name: "Research notes", type: "agent", agentId: ownerAgentId, dependencies: ["secret_review"] },
+    { id: "qa", name: "QA review", type: "agent", qaType: "action", agentId: ownerAgentId, dependencies: ["research_notes"],
+      toolArtifactContract: { schemaVersion: "qa.result.v1", role: "qa", inputStepId: "author_draft" },
+      workProductSelectors: {
+        author_draft: { type: "document", title: "Author draft output.json" },
+        secret_review: { type: "document", title: "Secret review output.json" },
+        research_notes: { type: "document", title: "Research notes output.json" },
+      } },
+  ];
+  const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Sensitive selectors", stepsJson: steps }).returning();
+  const run = await createWorkflowRun(db, { companyId, workflowId: definition.id, missionId, triggeredBy: "board" });
+  await db.insert(workflowStepRuns).values(steps.map(step => ({ workflowRunId: run.id, stepId: step.id, status: "completed" })));
+  return { companyId, ownerAgentId, missionId };
+}
+
+type ManyStepsWorld = { companyId: string; missionId: string; stepIds: string[]; productIds: string[] };
+
+/** [r1-c] 36자 단계 id N개(+선택: 첫 단계 이슈에 생산자 증명 없는 산출물 M개)의 실행을 심는다.
+ *  단계 행은 이슈 없음(heartbeat 조회 0)·의존성은 체인: 개수 비한정 경로만 집중해 검증한다. */
+async function seedManyStepsWorld(db: Db, count: number, opts: { unverifiedProducts?: number } = {}): Promise<ManyStepsWorld> {
+  const companyId = randomUUID(), ownerAgentId = randomUUID(), missionId = randomUUID();
+  await db.insert(companies).values({ id: companyId, name: `Many steps ${count}`, issuePrefix: randomUUID() });
+  await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", role: "operator", status: "active" });
+  await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: `Many steps ${count}`, status: "active" });
+  const stepIds = Array.from({ length: count }, (_, i) => `s${String(i + 1).padStart(35, "0")}`);
+  const steps = stepIds.map((id, i) => ({ id, name: `Step ${i + 1}`, type: "agent",
+    agentId: ownerAgentId, dependencies: i === 0 ? [] : [stepIds[i - 1]] }));
+  const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: `Many steps ${count}`, stepsJson: steps }).returning();
+  const run = await createWorkflowRun(db, { companyId, workflowId: definition.id, missionId, triggeredBy: "board" });
+  const issue = opts.unverifiedProducts
+    ? (await db.insert(issues).values({ companyId, missionId, title: "Unverified products", status: "done" }).returning())[0]
+    : null;
+  const stepRows = stepIds.map((id, i) => issue && i === 0
+    ? { workflowRunId: run.id, stepId: id, issueId: issue.id, status: "completed" }
+    : { workflowRunId: run.id, stepId: id, status: "completed" });
+  for (let i = 0; i < stepRows.length; i += 500) {
+    await db.insert(workflowStepRuns).values(stepRows.slice(i, i + 500));
+  }
+  const productIds: string[] = [];
+  if (opts.unverifiedProducts) {
+    // 생산자 증명이 없는(createdByRunId null) 산출물: unverified 목록에만 등장한다.
+    const productRows = Array.from({ length: opts.unverifiedProducts }, (_, i) => ({ companyId, issueId: issue!.id,
+      type: "document", provider: "local_file", title: `Unverified output ${i + 1}`, status: "active" }));
+    for (let i = 0; i < productRows.length; i += 500) {
+      productIds.push(...(await db.insert(issueWorkProducts).values(productRows.slice(i, i + 500))
+        .returning({ id: issueWorkProducts.id })).map(row => row.id));
+    }
+  }
+  return { companyId, missionId, stepIds, productIds };
 }
 
 describeDb("mission prior run planning section", () => {
@@ -521,6 +606,138 @@ describeDb("mission prior run planning section", () => {
       }
       expect(section).toContain('"workProducts":[{"id":"');
       expect(section.length).toBeLessThanOrEqual(SECTION_MAX_CHARS);
+    }
+  }, 240_000);
+
+  it("(r1-a) selectors keyed by author_draft, secret_review and research_notes survive unchanged in the [PLAN] of a real owner replan", async () => {
+    const world = await seedSensitiveSelectorWorld(db, root);
+    const [ownerAction] = await db.insert(issues).values({ companyId: world.companyId, missionId: world.missionId,
+      title: "[Owner Action] blocked", status: "blocked", assigneeAgentId: world.ownerAgentId,
+      originKind: "mission_main_executor_unblock" }).returning();
+    const now = new Date();
+    const [heartbeat] = await db.insert(heartbeatRuns).values({ companyId: world.companyId,
+      agentId: world.ownerAgentId, issueId: ownerAction.id, status: "succeeded", startedAt: now, finishedAt: now })
+      .returning({ id: heartbeatRuns.id });
+    const decision = await recordMissionOwnerDecision({
+      db, issue: { id: ownerAction.id, companyId: world.companyId, missionId: world.missionId },
+      submission: { decision: "replan_mission", reason: "Selector ids must survive redaction." },
+      sourceIssueId: null, heartbeatRunId: heartbeat!.id,
+    });
+    const applied = await applyOwnerReplanDecision({
+      db, mission: await missionService(db).getById(world.missionId),
+      ownerActionIssueId: ownerAction.id, expectedDecisionEventId: decision.eventId,
+    });
+    expect(applied?.resultStatus).toBe("created");
+    const plan = await planIssueOf(db, world.missionId);
+    expect(plan).not.toBeNull();
+    const section = sectionOf(plan!.description);
+    expect(section.length).toBeLessThanOrEqual(SECTION_MAX_CHARS);
+    expect(section).not.toContain("[unscanned]");
+    const payload = sectionPayload(plan!.description) as PriorRunSectionPayload;
+    const qa = payload.steps.find(step => step.id === "qa");
+    expect(qa, "QA step must be listed").toBeDefined();
+    // r1 spec 1: '키=단계 id' 맵은 키를 비밀 이름으로 판단하지 않는다. redaction.ts 의 키 패턴은
+    // 부분 단어도 겹치므로(author_draft ← auth, secret_review ← secret) 이 어설션이 red 였다.
+    expect(qa!.workProductSelectors).toEqual({
+      author_draft: { type: "document", title: "Author draft output.json" },
+      secret_review: { type: "document", title: "Secret review output.json" },
+      research_notes: { type: "document", title: "Research notes output.json" },
+    });
+    // inputStepId 는 값이 아니 키: 오늘도 그대로여야 한다(회귀 방지).
+    expect(qa!.toolArtifactContract).toEqual({ schemaVersion: "qa.result.v1", role: "qa", inputStepId: "author_draft" });
+    expect(qa!.dependencies).toEqual(["research_notes"]);
+    // r1 spec 2: 최종 본문은 redactSensitiveText 를 지난 뒤에도 세 단계 id 를 그대로 담는다.
+    expect(section).toContain('"author_draft":{"type":"document","title":"Author draft output.json"');
+    expect(section).toContain('"secret_review":{"type":"document","title":"Secret review output.json"');
+    expect(section).toContain('"research_notes":{"type":"document","title":"Research notes output.json"');
+  }, 60_000);
+
+  it("(r1-b) a sk- token in a selector value and a Bearer token in toolArgs stay masked while the step-id key survives", async () => {
+    const selectorToken = "sk-ZZSELECTORTOKEN0123456789";
+    const bearerToken = "ZZBEARERTOKEN0123456789";
+    const companyId = randomUUID(), ownerAgentId = randomUUID(), missionId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Selector value redaction", issuePrefix: randomUUID() });
+    await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", role: "operator", status: "active" });
+    await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: "Selector value redaction", status: "active" });
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Selector value redaction", stepsJson: [
+      { id: "author_draft", name: "Write author draft", type: "agent", agentId: ownerAgentId, dependencies: [], graphWorkProductRequired: true },
+      { id: "qa", name: "QA review", type: "agent", qaType: "action", agentId: ownerAgentId, dependencies: ["author_draft"],
+        toolArtifactContract: { schemaVersion: "qa.result.v1", role: "qa", inputStepId: "author_draft" },
+        workProductSelectors: { author_draft: { type: "document", title: selectorToken } },
+        toolArgs: { headers: { Authorization: `Bearer ${bearerToken}` }, body: "ok" } },
+    ] }).returning();
+    const run = await createWorkflowRun(db, { companyId, workflowId: definition.id, missionId, triggeredBy: "board" });
+    await db.insert(workflowStepRuns).values([
+      { workflowRunId: run.id, stepId: "author_draft", status: "completed" },
+      { workflowRunId: run.id, stepId: "qa", status: "completed" },
+    ]);
+    const description = await buildRevisionMissionPlanningDescription(db, {
+      companyId, missionId, title: "Selector value redaction", description: null, runnableRosterLines: [],
+    });
+    const section = sectionOf(description);
+    expect(section).not.toContain(selectorToken);
+    expect(section).not.toContain(bearerToken);
+    const payload = sectionPayload(description) as PriorRunSectionPayload;
+    const qa = payload.steps.find(step => step.id === "qa");
+    expect(qa, "QA step must be listed").toBeDefined();
+    // 키(단계 id)는 살아남고 값의 토큰은 가려진다(sk-… 는 redactSensitiveText rule 6).
+    expect(qa!.workProductSelectors).toEqual({ author_draft: { type: "document", title: "[redacted]" } });
+    const toolArgs = qa!.toolArgs as Record<string, Record<string, unknown>>;
+    expect(["[redacted]", "***REDACTED***"]).toContain(toolArgs.headers?.Authorization);
+    expect(String(toolArgs.headers?.Authorization)).not.toContain(bearerToken);
+    expect(toolArgs.body).toBe("ok");
+  }, 60_000);
+
+  it("(r1-c) 300/1,000 steps and 300/1,000 unverified products keep the section bounded, parseable and exact about what was left out", async () => {
+    const readSection = async (world: { companyId: string; missionId: string }, title: string) =>
+      buildRevisionMissionPlanningDescription(db, {
+        companyId: world.companyId, missionId: world.missionId, title, description: null, runnableRosterLines: [],
+      });
+
+    // (c-1) 단계 수 비한정: 300과 1,000단계, 36자 id. r1 spec 3: 빠진 단계 id 는 처음 20개 + 나머지 수.
+    for (const count of [300, 1_000]) {
+      const world = await seedManyStepsWorld(db, count);
+      const description = await readSection(world, `Many steps ${count}`);
+      const section = sectionOf(description);
+      expect(section.length, `${count} steps: section length`).toBeLessThanOrEqual(SECTION_MAX_CHARS);
+      expect(section, `${count} steps: no [unscanned]`).not.toContain("[unscanned]");
+      const payload = sectionPayload(description) as PriorRunSectionPayload; // JSON 이 파싱된다
+      const { listed, more } = parseOmittedStepsEntry(payload);
+      expect(listed.length, `${count} steps: at most 20 left-out ids listed`).toBeLessThanOrEqual(20);
+      expect(payload.steps.length + listed.length + more, `${count} steps: left-out count is right`).toBe(count);
+      expect(listed, `${count} steps: listed ids are the first left-out ones`).toEqual(
+        world.stepIds.slice(payload.steps.length, payload.steps.length + listed.length));
+    }
+
+    // (c-2) 미검증 산출물 수 비한정: 300과 1,000개. 처음 20개 id + 나머지 개수.
+    for (const count of [300, 1_000]) {
+      const world = await seedManyStepsWorld(db, 2, { unverifiedProducts: count });
+      const description = await readSection(world, `Unverified ${count}`);
+      const section = sectionOf(description);
+      expect(section.length, `${count} products: section length`).toBeLessThanOrEqual(SECTION_MAX_CHARS);
+      expect(section, `${count} products: no [unscanned]`).not.toContain("[unscanned]");
+      const payload = sectionPayload(description) as PriorRunSectionPayload;
+      expect(payload.unverifiedWorkProductIds, `${count} products: bounded list present`).toBeDefined();
+      expect(payload.unverifiedWorkProductIds!.length).toBe(20);
+      expect(payload.unverifiedWorkProductOmittedCount, `${count} products: omitted count`).toBe(count - 20);
+      // 나열된 20개는 정확히 조회 순(id asc)의 앞 20개다.
+      expect(payload.unverifiedWorkProductIds!.slice().sort()).toEqual(world.productIds.slice().sort().slice(0, 20));
+    }
+
+    // (c-3) 둘 동시: 1,000단계 + 1,000 미검증 산출물.
+    {
+      const world = await seedManyStepsWorld(db, 1_000, { unverifiedProducts: 1_000 });
+      const description = await readSection(world, "Steps and products together");
+      const section = sectionOf(description);
+      expect(section.length, "combined: section length").toBeLessThanOrEqual(SECTION_MAX_CHARS);
+      expect(section, "combined: no [unscanned]").not.toContain("[unscanned]");
+      const payload = sectionPayload(description) as PriorRunSectionPayload;
+      const { listed, more } = parseOmittedStepsEntry(payload);
+      expect(listed.length, "combined: at most 20 left-out step ids listed").toBeLessThanOrEqual(20);
+      expect(payload.steps.length + listed.length + more, "combined: left-out step count is right").toBe(1_000);
+      expect(listed).toEqual(world.stepIds.slice(payload.steps.length, payload.steps.length + listed.length));
+      expect(payload.unverifiedWorkProductIds!.length, "combined: bounded product list").toBe(20);
+      expect(payload.unverifiedWorkProductOmittedCount, "combined: product omitted count").toBe(980);
     }
   }, 240_000);
 });

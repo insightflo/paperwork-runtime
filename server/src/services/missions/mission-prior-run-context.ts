@@ -5,6 +5,16 @@
 // 호출될 수 있다. 이 구역은 계획자를 위한 텍스트일 뿐이며 어떤 코드도 이를 파싱해 실행 권한으로
 // 쓰지 않는다(규칙 9). 스냅샷이 손상되거나 없으면 한 줄 안내만 남고 [PLAN] 생성은 실패하지 않는다.
 //
+// [S1-9b rework r1] 두 가지 계약 추가:
+//   1. workProductSelectors 는 '키=단계 id' 맵이다. redaction.ts 의 키 패턴은 부분 단어도
+//      겹치므로(author_draft ← auth, secret_review ← secret) 키를 비밀 이름으로 판단하면
+//      셀렉터가 통째로 가려진다. 이 맵만 키 검사 없이 값만 오늘과 같은 규칙으로 sanitize 한다
+//      (redaction.ts 자체는 불변). toolArtifactContract 는 평평한 객체, toolArgs 는 자유
+//      이름 키 맵이라 오늘의 마스킹을 유지한다.
+//   2. 단계 밖 목록(빠진 단계 id·unverifiedWorkProductIds)은 항목 수가 비한정이므로 처음
+//      20개 + 나머지 개수로 bound 한다. 그래야 어떤 단계/산출물 수에서도 크기 한도 안에
+//      완전한 JSON 이 남는다(plain cut 은 닿지 않아야 하는 가드).
+//
 // 산출물 필터 계약: 종결 경계(run-terminal-boundary)는 완료 단계의 executionGeneration 도 +1
 // 올리므로, mission-revision-context.ts 처럼 단계 행의 세대와 비교하면 종결된 실행의 산출물이
 // 전부 사라진다. 여기선 생산자·하트비트·산출물의 세로만 서로 같은지 비교하고, 하트비트는
@@ -22,6 +32,9 @@ import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { revisionCurrentHeartbeats } from "./revision-current-heartbeats.js";
 
 export const MISSION_PRIOR_RUN_SECTION_MAX_CHARS = 12_000;
+
+/** [r1] 단계 밖 목록이 나열하는 항목 수 상한: 처음 20개만 나열하고 나머지는 개수로 말한다. */
+const OUTER_LIST_ITEM_BOUND = 20;
 
 /** 스냅샷 단계는 passthrough 로 toolArtifactContract/workProductSelectors/knowledgeBaseIds 를
  *  그대로 보존한다(execution-definition-codec 참조). 표시용으로만 읽는다. */
@@ -51,6 +64,21 @@ function isRecordedSha256(...values: unknown[]): string | undefined {
     if (typeof value === "string" && SHA256_PATTERN.test(value)) return value;
   }
   return undefined;
+}
+
+/** [r1] '키=단계 id' 맵(workProductSelectors)은 키를 비밀 이름으로 판단하지 않는다:
+ *  redaction.ts 의 SECRET_PAYLOAD_KEY_RE 는 부분 단어까지 겹쳐 author_draft·secret_review
+ *  같은 단계 id 를 오판해 값 통째를 가린다. redaction.ts 는 그대로 두고(키 규칙은 이벤트
+ *  페이로드에는 여전히 필요), 이 맵만 값에 오늘과 같은 값 규칙을 적용한다. 무해한 키로 한 겹
+ *  싸서 sanitizeRecord 를 돌리는 건 값 경로(sanitizeValue)와 정확히 같은 결과를 준다. */
+const STEP_ID_KEYED_MAP_VALUE_KEY = "value";
+function sanitizeStepIdKeyedMap(map: unknown): unknown {
+  if (map === null || typeof map !== "object" || Array.isArray(map)) return map;
+  const sanitized: Record<string, unknown> = {};
+  for (const [stepId, value] of Object.entries(map)) {
+    sanitized[stepId] = sanitizeRecord({ [STEP_ID_KEYED_MAP_VALUE_KEY]: value })[STEP_ID_KEYED_MAP_VALUE_KEY];
+  }
+  return sanitized;
 }
 
 /** [mission-prior-run-context] 섹션 본문(heading + intro + JSON 1개). 이전 실행이 없으면 null. */
@@ -199,15 +227,28 @@ export async function buildMissionPriorRunSection(db: Pick<Db, "select">,
         ...(definitionStep?.toolNames ? { toolNames: definitionStep.toolNames } : {}),
         ...(options.withToolArgs && definitionStep?.toolArgs !== undefined ? { toolArgs: definitionStep.toolArgs } : {}),
         ...(definitionStep?.toolArtifactContract !== undefined ? { toolArtifactContract: definitionStep.toolArtifactContract } : {}),
-        ...(definitionStep?.workProductSelectors !== undefined ? { workProductSelectors: definitionStep.workProductSelectors } : {}),
         dependencies: definitionStep?.dependencies ?? [],
         ...(definitionStep?.knowledgeBaseIds ? { knowledgeBaseIds: definitionStep.knowledgeBaseIds } : {}),
         ...(options.withWorkProducts && (verifiedProductsByStepRunId.get(row.id)?.length ?? 0) > 0
           ? { workProducts: verifiedProductsByStepRunId.get(row.id) }
           : {}),
       };
-      return sanitizeRecord(view);
+      const sanitized = sanitizeRecord(view);
+      // [r1] 셀렉터 맵은 여기 넣지 않는다: sanitizeRecord 가 다시 키 검사를 적용하기 때문이다.
+      // 단계 id 키를 유지한 채 값만 오늘과 같은 규칙으로 sanitize 해서 마지막에 싣는다.
+      if (definitionStep?.workProductSelectors !== undefined) {
+        sanitized.workProductSelectors = sanitizeStepIdKeyedMap(definitionStep.workProductSelectors);
+      }
+      return sanitized;
     });
+
+  /** [r1] 빠진 단계 id 도 처음 20개 + 나머지 개수로 bound 한다(항목 수가 비한정이므로). */
+  const describeDroppedSteps = (dropped: string[]): string => {
+    const shown = dropped.slice(0, OUTER_LIST_ITEM_BOUND).join(",");
+    return dropped.length <= OUTER_LIST_ITEM_BOUND
+      ? `steps ${shown}`
+      : `steps ${shown} and ${dropped.length - OUTER_LIST_ITEM_BOUND} more`;
+  };
 
   const render = (views: StepView[], omitted: string[]): string => {
     const payload: Record<string, unknown> = {
@@ -215,7 +256,11 @@ export async function buildMissionPriorRunSection(db: Pick<Db, "select">,
       priorRun: { id: priorRun.id, status: priorRun.status },
       steps: views,
       ...(unverifiedProductIds.length > 0 ? {
-        unverifiedWorkProductIds: unverifiedProductIds,
+        // [r1] 미검증 산출물 수도 비한정이다: 처음 20개 id + 나머지 개수만 실고 조회 방법을 안내한다.
+        unverifiedWorkProductIds: unverifiedProductIds.slice(0, OUTER_LIST_ITEM_BOUND),
+        ...(unverifiedProductIds.length > OUTER_LIST_ITEM_BOUND ? {
+          unverifiedWorkProductOmittedCount: unverifiedProductIds.length - OUTER_LIST_ITEM_BOUND,
+        } : {}),
         notes: ["unverifiedWorkProductIds are registered on completed steps but their producer proof did not verify; look them up via GET /api/issues/{issueId}/work-products before reuse."],
       } : {}),
       ...(omitted.length > 0 ? { omitted } : {}),
@@ -239,7 +284,7 @@ export async function buildMissionPriorRunSection(db: Pick<Db, "select">,
       while (section.length > MISSION_PRIOR_RUN_SECTION_MAX_CHARS && kept > 0) {
         kept -= 1;
         const dropped = withoutWorkProducts.slice(kept).map(view => String(view.id));
-        section = render(withoutWorkProducts.slice(0, kept), [...baseOmitted, `steps ${dropped.join(",")}`]);
+        section = render(withoutWorkProducts.slice(0, kept), [...baseOmitted, describeDroppedSteps(dropped)]);
       }
       if (section.length > MISSION_PRIOR_RUN_SECTION_MAX_CHARS) {
         const end = MISSION_PRIOR_RUN_SECTION_MAX_CHARS;
