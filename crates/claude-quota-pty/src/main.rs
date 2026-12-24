@@ -71,6 +71,9 @@ mod tests {
 
     // Keep the intentional FD inheritance isolated from other probes.
     static TEST: Mutex<()> = Mutex::new(());
+    fn lock_tests() -> std::sync::MutexGuard<'static, ()> {
+        TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     fn shell(script: &str) -> PtyProbeSpec {
         PtyProbeSpec {
             program: "/bin/sh".into(), args: vec!["-c".into(), script.into()],
@@ -79,12 +82,14 @@ mod tests {
     }
     #[test]
     fn scheduled_echo() {
-        let _lock = TEST.lock().unwrap();
-        let mut spec = shell("stty -echo; IFS= read -r line && printf '<%s>\\n' \"$line\"");
+        let _lock = lock_tests();
+        // openpty starts with echo on, so the kernel echoes the input before the shell
+        // runs; the echoed bytes come first no matter how slowly the shell starts.
+        let mut spec = shell("IFS= read -r line && printf '<%s>\\n' \"$line\"");
         spec.inputs.push(ScheduledInput { delay_ms: 150, bytes: b"hello\r".to_vec() });
         let got = run_pty_probe(&spec).unwrap();
         assert_eq!((got.exit_code, got.schema_version, got.timed_out), (Some(0), 1, false));
-        assert_eq!(got.output, "<hello>\r\n");
+        assert_eq!(got.output, "hello\r\n<hello>\r\n");
     }
 
     fn sentinel(block_leader: bool) -> (PtyProbeSpec, File, File) {
@@ -104,7 +109,7 @@ mod tests {
     }
     #[test]
     fn leader_exits_before_descendant() {
-        let _lock = TEST.lock().unwrap();
+        let _lock = lock_tests();
         let (spec, mut reader, writer) = sentinel(false);
         let got = run_pty_probe(&spec).unwrap();
         drop(writer);
@@ -126,7 +131,7 @@ mod tests {
     #[test]
     fn shipped_binary_cancels_yes_with_blocked_sigterm() {
         use std::process::Stdio;
-        let _lock = TEST.lock().unwrap();
+        let _lock = lock_tests();
         // Unit-test targets don't get CARGO_BIN_EXE; locate the actual build artifact.
         let build = Command::new(env!("CARGO"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -212,7 +217,7 @@ mod tests {
     }
     #[test]
     fn capture_limit_and_deadline() {
-        let _lock = TEST.lock().unwrap();
+        let _lock = lock_tests();
         let mut spec = shell("trap '' TERM; exec /usr/bin/yes x");
         spec.timeout_ms = 500;
         let start = Instant::now();
@@ -223,7 +228,7 @@ mod tests {
     }
     #[test]
     fn leader_exits_during_term_grace() {
-        let _lock = TEST.lock().unwrap();
+        let _lock = lock_tests();
         let mut spec = shell("exec /bin/sleep 10");
         spec.timeout_ms = 500;
         let got = run_pty_probe(&spec).unwrap();
@@ -231,7 +236,7 @@ mod tests {
     }
     #[test]
     fn spawn_error_does_not_leak_fds() {
-        let _lock = TEST.lock().unwrap();
+        let _lock = lock_tests();
         let mut spec = shell("");
         spec.program = "/dev/null/nonexistent-pty-probe".into();
         let fd_count = || std::fs::read_dir("/dev/fd").unwrap().count();
@@ -246,7 +251,7 @@ mod tests {
     }
     #[test]
     fn normal_exit() {
-        let _lock = TEST.lock().unwrap();
+        let _lock = lock_tests();
         let got = run_pty_probe(&shell("exit 0")).expect("expected Ok");
         assert_eq!(got.exit_code, Some(0));
         assert!(!got.timed_out);
