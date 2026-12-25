@@ -1,6 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { workflowStepRuns } from "@paperwork/db";
+import { issues, workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import { isQaLikeStep } from "../missions/supervision-helpers.js";
 import { isWorkflowControlNode } from "./control-flow/control-node-executor.js";
@@ -117,6 +117,24 @@ export async function applyWorkflowStepRetryPass(input: {
   const failedRuns = input.stepRuns.filter((stepRun) => stepRun.status === "failed");
   if (failedRuns.length === 0) return input.stepRuns;
 
+  // [S1-35 rule 1] A failed step whose issue is cancelled is not eligible for a retry:
+  // wakeExistingWorkflowStepIssue refuses a cancelled issue at every due pass, so any
+  // scheduled mark would only hold the run running for ever. The issue status is read
+  // in one query for all failed steps of the pass, scoped to the run's company — a
+  // missing row or another company's issue is not a refusal (existing paths keep them).
+  const failedIssueIds = [...new Set(
+    failedRuns.map((failedRun) => failedRun.issueId).filter((issueId): issueId is string => Boolean(issueId)),
+  )];
+  const cancelledIssueIds = new Set<string>();
+  if (failedIssueIds.length > 0) {
+    const cancelledRows = await input.db.select({ id: issues.id }).from(issues).where(and(
+      inArray(issues.id, failedIssueIds),
+      eq(issues.companyId, input.context.run.companyId),
+      eq(issues.status, "cancelled"),
+    ));
+    for (const row of cancelledRows) cancelledIssueIds.add(row.id);
+  }
+
   let metadataChanged = false;
   // [Rust 4B] 분류 입력을 먼저 모아 classify-retry-batch 스폰 1회로 판정한다 —
   //   스폰은 db.transaction 밖(이 pass 자체가 비-tx, scheduleWorkflowStepRetry 가
@@ -154,6 +172,19 @@ export async function applyWorkflowStepRetryPass(input: {
         ? { ...configuredPolicy, enabled: false }
         : configuredPolicy;
     if (!policy.enabled) {
+      if (hasRetry) {
+        await clearRetryMetadata({ db: input.db, failedRun, metadata, appendTerminalAttempt: true });
+        metadataChanged = true;
+      }
+      continue;
+    }
+    // [S1-35 rule 1] Same shape as `!policy.enabled`: an existing mark is removed as one
+    // terminal attempt, no new number is scheduled, and retryCount is untouched. No
+    // exhaustion record is written (workflowRetryExhaustion would block the mission
+    // owner's resume) and the G2 gate is not evaluated — the person who cancelled the
+    // issue already intervened. in_review and every other status keep their existing
+    // paths (out of scope, S1-34).
+    if (failedRun.issueId && cancelledIssueIds.has(failedRun.issueId)) {
       if (hasRetry) {
         await clearRetryMetadata({ db: input.db, failedRun, metadata, appendTerminalAttempt: true });
         metadataChanged = true;

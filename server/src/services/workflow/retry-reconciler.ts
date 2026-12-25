@@ -23,10 +23,14 @@ import { reconcileReplacementStarts } from "./replacement-start-reconciler.js";
 import { reconcileAcceptedToolRecoveries } from "./tool-recovery-delivery.js";
 import type { ReconciliationResult } from "./reconciler.js";
 
-type DueRetryCandidate = { stepRunId: string; workflowRunId: string; retryNumber: number; sourceRequestId: string | null };
+type DueRetryCandidate = {
+  stepRunId: string; workflowRunId: string; companyId: string; issueId: string | null;
+  retryNumber: number; sourceRequestId: string | null;
+};
 type DueRetryCurrentRow = {
   stepRunId: string; workflowRunId: string; status: string; retryCount: number; metadata: unknown;
   lastDispatchRequestId: string | null; lastDispatchAcceptedAt: Date | null; startedAt: Date | null; completedAt: Date | null;
+  issueId: string | null; executionGeneration: number;
 };
 
 export function classifyDueWorkflowRetryRelease(
@@ -146,6 +150,12 @@ const MAX_ORPHANED_RETRY_RETURNS = 3;
 const LOST_ATTEMPT_EVENT = "workflow_retry_lost_attempt_failed";
 const LOST_ATTEMPT_ERROR_SUMMARY = "retry_run_lost";
 const ENDED_RUN_STATUSES = new Set(["failed", "cancelled", "timed_out", "succeeded"]);
+
+/** [S1-35 rule 2] END of a due waiting retry whose issue was cancelled: the step's
+ *  error summary, the transition event type and the reconciliation reason. */
+const CANCELLED_WAIT_EVENT = "workflow_retry_issue_cancelled";
+const CANCELLED_WAIT_ERROR_SUMMARY = "retry_issue_cancelled";
+const ENDED_CANCELLED_WAIT_REASON = "due workflow retry ended after its issue was cancelled";
 
 /** Durable dispatch token for the revert event key. Read from the LOCKED step row so two
  *  reconcilers of one loss compute the same key, while a second loss of the same retry
@@ -327,6 +337,105 @@ async function endLostRetryAttempt(
         workflowRunId: stepRun.workflowRunId, issueId: issue.id,
         retryNumber: retry.retryNumber, maxRetries: retry.maxRetries,
         iterationIndex: stepRun.iterationIndex ?? 0, reasonCode: LOST_ATTEMPT_EVENT,
+      },
+    });
+    return true;
+  });
+}
+
+/**
+ * [S1-35 rule 2] END of a due waiting retry whose issue was cancelled: one transaction
+ * turns the unstartable wait into one ordinary failed attempt — step `failed` with the
+ * error summary `retry_issue_cancelled`, the mark removed, retryCount kept, the run's
+ * startedAt refreshed. The issue itself is NOT changed. No new end path is introduced:
+ * the run converges through the ordinary finalizer, deadlock and stuck checks, and the
+ * retry pass refuses a cancelled issue from now on (rule 1), so no further number is
+ * scheduled for this attempt.
+ *
+ * Lock order follows endLostRetryAttempt: the workflow run FOR UPDATE first (this
+ * transaction holds nothing while it waits), then the issue and the step FOR UPDATE
+ * SKIP LOCKED. Under the locks everything is checked again: run running, issue
+ * cancelled, step pending with the SAME waiting mark observed after the sync (retry
+ * number, execution generation, nextEligibleAt), still due, and no live heartbeat or
+ * open wake — anything else belongs to another attempt and changes nothing here.
+ */
+async function endWaitingRetryForCancelledIssue(
+  db: Db,
+  candidate: {
+    stepRunId: string; workflowRunId: string; companyId: string; issueId: string;
+    retryNumber: number; observedExecutionGeneration: number; observedNextEligibleAt: string;
+  },
+  now: Date,
+): Promise<boolean> {
+  return db.transaction(async (rootTx) => {
+    const tx = rootTx as unknown as Db;
+    const [run] = await tx.select({ status: workflowRuns.status }).from(workflowRuns)
+      .where(and(eq(workflowRuns.id, candidate.workflowRunId), eq(workflowRuns.companyId, candidate.companyId)))
+      .for("update").limit(1);
+    if (run?.status !== "running") return false;
+    const [issue] = await tx.select().from(issues)
+      .where(and(eq(issues.id, candidate.issueId), eq(issues.companyId, candidate.companyId)))
+      .for("update", { skipLocked: true }).limit(1);
+    if (!issue || issue.status !== "cancelled") return false;
+    const [stepRun] = await tx.select().from(workflowStepRuns)
+      .where(eq(workflowStepRuns.id, candidate.stepRunId))
+      .for("update", { skipLocked: true }).limit(1);
+    if (!stepRun || stepRun.status !== "pending" || stepRun.issueId !== issue.id) return false;
+    const retry = readWorkflowRetryMetadata((stepRun.metadata as Record<string, unknown> | null)?.workflowRetry);
+    if (!retry || retry.state !== "waiting"
+      || retry.retryNumber !== candidate.retryNumber
+      || retry.nextEligibleAt !== candidate.observedNextEligibleAt
+      || stepRun.executionGeneration !== candidate.observedExecutionGeneration
+      || !isWorkflowRetryDue(retry, now)) return false;
+    if (await hasLiveRetryExecutionSignal(tx, {
+      companyId: candidate.companyId, stepRunId: stepRun.id, issueId: issue.id, now,
+    })) return false;
+
+    const metadata = (stepRun.metadata as Record<string, unknown> | null) ?? {};
+    const cleaned = { ...metadata };
+    delete cleaned.workflowRetry;
+    delete cleaned.workflowRetryExhaustion;
+    delete cleaned.workflowRetryDispatchingAt;
+    const failed = await setWorkflowStepRunStatus(tx, {
+      stepRunId: stepRun.id,
+      status: "failed",
+      patch: {
+        completedAt: now,
+        lastDispatchErrorAt: now,
+        lastDispatchErrorSummary: CANCELLED_WAIT_ERROR_SUMMARY,
+        metadata: cleaned,
+      },
+      expectedStatuses: ["pending"],
+    });
+    if (!failed) return false;
+    // Refreshes startedAt through the designated workflow-run writer (the run-status
+    // write chokepoint) so neither the 5-minute deadlock check nor the 60-minute stuck
+    // check can end the run between this commit and the following counting sync (the
+    // retry scheduler and endLostRetryAttempt do the same for the same reason).
+    await updateWorkflowRunStatus(tx, candidate.workflowRunId, "running");
+    // One event for the record only; the idempotency key covers a concurrent second
+    // pass that saw the same waiting mark.
+    await tx.insert(workflowTransitionEvents).values({
+      companyId: candidate.companyId, workflowRunId: stepRun.workflowRunId,
+      workflowStepRunId: stepRun.id, issueId: issue.id,
+      executionGeneration: stepRun.executionGeneration,
+      eventType: CANCELLED_WAIT_EVENT, layer: "workflow_retry",
+      fromStatus: "pending", toStatus: "failed", decision: "fail",
+      reason: CANCELLED_WAIT_ERROR_SUMMARY, reasonCode: CANCELLED_WAIT_EVENT,
+      idempotencyKey: `workflow-retry-issue-cancelled:${stepRun.id}:${retry.retryNumber}:${stepRun.executionGeneration}:${retry.nextEligibleAt}`,
+      payload: {
+        retryNumber: retry.retryNumber, maxRetries: retry.maxRetries,
+        issueStatus: issue.status, iterationIndex: stepRun.iterationIndex ?? 0,
+      },
+    }).onConflictDoNothing();
+    await tx.insert(activityLog).values({
+      companyId: candidate.companyId, actorType: "system", actorId: "workflow-retry",
+      action: "workflow.retry_issue_cancelled", entityType: "workflow_step_run",
+      entityId: stepRun.id,
+      details: {
+        workflowRunId: stepRun.workflowRunId, issueId: issue.id,
+        retryNumber: retry.retryNumber, maxRetries: retry.maxRetries,
+        iterationIndex: stepRun.iterationIndex ?? 0, reasonCode: CANCELLED_WAIT_EVENT,
       },
     });
     return true;
@@ -540,6 +649,8 @@ export async function reconcileDueWorkflowStepRetries(
     .select({
       stepRunId: workflowStepRuns.id,
       workflowRunId: workflowStepRuns.workflowRunId,
+      companyId: workflowRuns.companyId,
+      issueId: workflowStepRuns.issueId,
       status: workflowStepRuns.status,
       metadata: workflowStepRuns.metadata,
     })
@@ -573,6 +684,8 @@ export async function reconcileDueWorkflowStepRetries(
     due.push({
       stepRunId: candidate.stepRunId,
       workflowRunId: candidate.workflowRunId,
+      companyId: candidate.companyId,
+      issueId: candidate.issueId,
       retryNumber: retryMeta.retryNumber,
       sourceRequestId: retryMeta.sourceRequestId,
     });
@@ -592,10 +705,61 @@ export async function reconcileDueWorkflowStepRetries(
         lastDispatchAcceptedAt: workflowStepRuns.lastDispatchAcceptedAt,
         startedAt: workflowStepRuns.startedAt,
         completedAt: workflowStepRuns.completedAt,
+        issueId: workflowStepRuns.issueId,
+        executionGeneration: workflowStepRuns.executionGeneration,
       })
         .from(workflowStepRuns)
         .where(inArray(workflowStepRuns.id, dueCandidates.map((candidate) => candidate.stepRunId)));
       const currentById = new Map(currentRows.map((row) => [row.stepRunId, row]));
+      // [S1-35 rule 2] A due waiting retry that the sync could still not start because
+      // its issue is cancelled can never start: wakeExistingWorkflowStepIssue refuses a
+      // cancelled issue, and the preserved mark keeps the deadlock/stuck/terminal
+      // checks away, so the run would stay running until a person ends it. END turns
+      // the wait into one ordinary failed attempt; this covers the marks of decision
+      // gate A, of a returned lost run, and of an issue cancelled after scheduling.
+      let endedCancelledWaits = 0;
+      for (const candidate of dueCandidates) {
+        const current = currentById.get(candidate.stepRunId);
+        if (!current || !current.issueId) continue;
+        // [S1-35 rework] Rule 2's shape is decided WITHOUT the classifier: the classifier
+        // answers "failed" for retryCount !== retryNumber before it ever looks at the
+        // mark, and a checkpoint reopen with incrementRetry=false (checkpoint-stale-
+        // consumer.ts) of a skipped step that has an issue writes the waiting mark with
+        // retryNumber retryCount+1 while retryCount stays N — exactly the unstartable
+        // wait rule 2 must end when the issue is cancelled. Shape: the current row
+        // belongs to the same run, is pending, and holds a readable waiting mark with
+        // the candidate's retry number. Everything else is unchanged: the issue read,
+        // END's locked re-checks, and the classifier's role for the run-level results.
+        if (current.workflowRunId !== candidate.workflowRunId) continue;
+        if (current.status !== "pending") continue;
+        const retryMeta = readWorkflowRetryMetadata(
+          (current.metadata as Record<string, unknown> | null)?.workflowRetry,
+        );
+        if (!retryMeta || retryMeta.state !== "waiting"
+          || retryMeta.retryNumber !== candidate.retryNumber) continue;
+        // The issue status is read without a lock only to decide whether END may apply;
+        // END re-checks everything under its own locks.
+        const issueStatus = await readIssueStatusWithoutLock(db, candidate.companyId, current.issueId);
+        if (issueStatus !== "cancelled") continue;
+        if (await endWaitingRetryForCancelledIssue(db, {
+          stepRunId: candidate.stepRunId,
+          workflowRunId: candidate.workflowRunId,
+          companyId: candidate.companyId,
+          issueId: current.issueId,
+          retryNumber: candidate.retryNumber,
+          observedExecutionGeneration: current.executionGeneration,
+          observedNextEligibleAt: retryMeta.nextEligibleAt,
+        }, now)) endedCancelledWaits += 1;
+      }
+      if (endedCancelledWaits > 0) {
+        // One ordinary sync after the end: its issue-state sync re-stamps
+        // startedAt/completedAt from the issue, its retry pass refuses a cancelled
+        // issue (rule 1 of workflow-step-retry-pass), and its finalizer — or the
+        // deadlock/stuck checks — ends the run through the existing paths.
+        await syncWorkflowRunState(db, runId, "workflow_retry");
+        results.push({ runId, action: "recovered", reason: ENDED_CANCELLED_WAIT_REASON });
+        continue;
+      }
       const outcomes = dueCandidates.map((candidate) =>
         classifyDueWorkflowRetryRelease(candidate, currentById.get(candidate.stepRunId)));
       const action = outcomes.includes("recovered")
