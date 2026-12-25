@@ -13,6 +13,7 @@ import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { reconcileDueWorkflowStepRetries } from "../services/workflow/retry-reconciler.js";
 import { reconcileDeadlockedWorkflowRuns } from "../services/workflow/deadlock-reconciler.js";
 import { scheduleWorkflowStepRetry } from "../services/workflow/step-retry-scheduler.js";
+import { reopenCheckpointRow } from "../services/workflow/checkpoint-stale-consumer.js";
 import { readWorkflowRetryMetadata, type WorkflowRetryMetadata } from "../services/workflow/retry-policy.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -349,6 +350,152 @@ describeEP("workflow step retry with a cancelled issue (S1-35)", () => {
     expect(await eventsOfType(runId, END_EVENT)).toHaveLength(1);
     expect(await scheduledRetryEvents(runId)).toHaveLength(1);
     expect(await activityRows(stepRunId, "workflow.retry_issue_cancelled")).toHaveLength(1);
+  });
+
+  /**
+   * Revives a skipped step that has an issue the way invalidateStaleCheckpointConsumers
+   * does for a skipped downstream row: reopenCheckpointRow with incrementRetry false.
+   * The row keeps retryCount N while the waiting mark gets retryNumber N+1 — the
+   * S1-35 rework wedge shape. Returns the reopen time (the mark's nextEligibleAt).
+   */
+  async function reopenSkippedStepWithIssue(stepRunId: string): Promise<Date> {
+    const row = await readStep(stepRunId);
+    const reopenNow = new Date(Date.now() - 30_000);
+    let reopened = false;
+    await db.transaction(async (tx) => {
+      reopened = await reopenCheckpointRow(tx, {
+        row,
+        action: "auto_sync_stale",
+        reason: "stale_upstream_downstream_skip_clear",
+        incrementRetry: false,
+        bumpGeneration: true,
+        now: reopenNow,
+      });
+    });
+    if (!reopened) throw new Error("expected the checkpoint reopen to succeed");
+    return reopenNow;
+  }
+
+  it("a checkpoint-reopened step whose issue is cancelled ends its wait on the first due pass", async () => {
+    // [S1-35 rework] reopenCheckpointRow with incrementRetry false keeps retryCount
+    // at N while the waiting mark gets N+1. The due loop's classifier answered
+    // "failed" for retryCount !== retryNumber before it ever looked at the mark, so
+    // the wait could never end and the run stayed running. The first due pass must
+    // end it, one event, retryCount stays N, no further number, run terminal.
+    const { companyId, agentId } = await seedCompanyAgent();
+    const { runId } = await seedRun({ companyId, steps: [{ id: "s1", agentId }] });
+    const issueId = await seedIssue({ companyId, agentId, status: "cancelled" });
+    const stepRunId = await seedStepRun({
+      runId, stepId: "s1", issueId, status: "skipped", retryCount: 1,
+      completedAt: past(), metadata: { failureCascadeSkipped: true },
+    });
+    const reopenNow = await reopenSkippedStepWithIssue(stepRunId);
+
+    // The wedge shape is really on the row: pending, retryCount 1, waiting mark 2.
+    const reopenedStep = await readStep(stepRunId);
+    expect(reopenedStep.status).toBe("pending");
+    expect(reopenedStep.retryCount).toBe(1);
+    expect(readWorkflowRetryMetadata((reopenedStep.metadata as Record<string, unknown>).workflowRetry))
+      .toMatchObject({ state: "waiting", retryNumber: 2 });
+    expect(reopenedStep.executionGeneration).toBe(2);
+
+    const results = await reconcileDueWorkflowStepRetries(db, new Date());
+    expect(results).toContainEqual(expect.objectContaining({ runId, action: "recovered", reason: ENDED_REASON }));
+
+    const step = await readStep(stepRunId);
+    expect(step.status).toBe("failed");
+    expect(step.retryCount).toBe(1);
+    const metadata = step.metadata as Record<string, unknown>;
+    expect(metadata.workflowRetry).toBeUndefined();
+    expect(metadata.workflowRetryExhaustion).toBeUndefined();
+    expect(step.lastDispatchErrorSummary).toBe(END_SUMMARY);
+    expect(step.lastDispatchErrorAt).not.toBeNull();
+    expect(step.completedAt).not.toBeNull();
+
+    const events = await eventsOfType(runId, END_EVENT);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      workflowStepRunId: stepRunId, issueId,
+      executionGeneration: 2,
+      idempotencyKey: `workflow-retry-issue-cancelled:${stepRunId}:2:2:${reopenNow.toISOString()}`,
+      fromStatus: "pending", toStatus: "failed", decision: "fail", reason: END_SUMMARY,
+    });
+    expect(await activityRows(stepRunId, "workflow.retry_issue_cancelled")).toHaveLength(1);
+    // The reopen minted no number, and none is scheduled after the end.
+    expect(await scheduledRetryEvents(runId)).toHaveLength(0);
+    expect((await readRun(runId)).status).toBe("failed");
+
+    // More syncs add nothing: the retry pass refuses the cancelled issue (rule 1).
+    for (let i = 0; i < 3; i += 1) {
+      await syncWorkflowRunState(db, runId);
+      const after = await readStep(stepRunId);
+      expect(after.status).toBe("failed");
+      expect(after.retryCount).toBe(1);
+      const metaAfter = after.metadata as Record<string, unknown>;
+      expect(metaAfter.workflowRetry).toBeUndefined();
+      expect(metaAfter.workflowRetryExhaustion).toBeUndefined();
+    }
+    expect(await eventsOfType(runId, END_EVENT)).toHaveLength(1);
+    expect(await scheduledRetryEvents(runId)).toHaveLength(0);
+  });
+
+  it("a checkpoint-reopened step whose issue is todo keeps today's path", async () => {
+    // "As today" measured at the base commit: the launch loop wakes the todo issue, but
+    // the wake dies prestart — the wake identity system (producer-attempt.ts) requires
+    // the wake key's retry number to equal the row's retryCount, and the reopen mark is
+    // retryCount+1 — so the mark stays waiting. That identity wedge is pre-existing and
+    // outside this plan's file scope (reported). This test pins it so rule 2 is the only
+    // changed path: a todo wait must never be ended, only a cancelled one may.
+    const { companyId, agentId } = await seedCompanyAgent();
+    const { runId } = await seedRun({ companyId, steps: [{ id: "s1", agentId }] });
+    const issueId = await seedIssue({ companyId, agentId, status: "todo" });
+    const stepRunId = await seedStepRun({
+      runId, stepId: "s1", issueId, status: "skipped", retryCount: 1,
+      completedAt: past(), metadata: { failureCascadeSkipped: true },
+    });
+    await reopenSkippedStepWithIssue(stepRunId);
+
+    const results = await reconcileDueWorkflowStepRetries(db, new Date());
+    expect(results).not.toContainEqual(expect.objectContaining({ runId, reason: ENDED_REASON }));
+
+    const step = await readStep(stepRunId);
+    expect(step.status).toBe("pending");
+    expect(step.retryCount).toBe(1);
+    const mark = readWorkflowRetryMetadata((step.metadata as Record<string, unknown>).workflowRetry);
+    expect(mark?.state).toBe("waiting");
+    expect(mark?.retryNumber).toBe(2);
+    expect(step.lastDispatchErrorSummary).not.toBe(END_SUMMARY);
+    // The sync attempted the start through the ordinary wake path.
+    const wakes = await db.select().from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.issueId, issueId),
+      eq(agentWakeupRequests.idempotencyKey, `workflow-step-retry:${stepRunId}:2`),
+    ));
+    expect(wakes.length).toBeGreaterThan(0);
+    expect(await eventsOfType(runId, END_EVENT)).toHaveLength(0);
+    expect((await readRun(runId)).status).toBe("running");
+  });
+
+  it("a checkpoint-reopened step whose issue is in review keeps its mark", async () => {
+    const { companyId, agentId } = await seedCompanyAgent();
+    const { runId } = await seedRun({ companyId, steps: [{ id: "s1", agentId }] });
+    const issueId = await seedIssue({ companyId, agentId, status: "in_review" });
+    const stepRunId = await seedStepRun({
+      runId, stepId: "s1", issueId, status: "skipped", retryCount: 1,
+      completedAt: past(), metadata: { failureCascadeSkipped: true },
+    });
+    await reopenSkippedStepWithIssue(stepRunId);
+
+    await reconcileDueWorkflowStepRetries(db, new Date());
+
+    const step = await readStep(stepRunId);
+    expect(step.status).toBe("pending");
+    expect(step.retryCount).toBe(1);
+    const mark = readWorkflowRetryMetadata((step.metadata as Record<string, unknown>).workflowRetry);
+    expect(mark?.state).toBe("waiting");
+    expect(mark?.retryNumber).toBe(2);
+    expect(step.lastDispatchErrorSummary).not.toBe(END_SUMMARY);
+    expect(await eventsOfType(runId, END_EVENT)).toHaveLength(0);
+    expect((await readRun(runId)).status).toBe("running");
   });
 
   it("an issue reopened to todo before the end starts the retry", async () => {

@@ -721,16 +721,26 @@ export async function reconcileDueWorkflowStepRetries(
       for (const candidate of dueCandidates) {
         const current = currentById.get(candidate.stepRunId);
         if (!current || !current.issueId) continue;
-        // Still waiting after the sync, with the same retry number.
-        if (classifyDueWorkflowRetryRelease(candidate, current) !== "skipped") continue;
+        // [S1-35 rework] Rule 2's shape is decided WITHOUT the classifier: the classifier
+        // answers "failed" for retryCount !== retryNumber before it ever looks at the
+        // mark, and a checkpoint reopen with incrementRetry=false (checkpoint-stale-
+        // consumer.ts) of a skipped step that has an issue writes the waiting mark with
+        // retryNumber retryCount+1 while retryCount stays N — exactly the unstartable
+        // wait rule 2 must end when the issue is cancelled. Shape: the current row
+        // belongs to the same run, is pending, and holds a readable waiting mark with
+        // the candidate's retry number. Everything else is unchanged: the issue read,
+        // END's locked re-checks, and the classifier's role for the run-level results.
+        if (current.workflowRunId !== candidate.workflowRunId) continue;
+        if (current.status !== "pending") continue;
+        const retryMeta = readWorkflowRetryMetadata(
+          (current.metadata as Record<string, unknown> | null)?.workflowRetry,
+        );
+        if (!retryMeta || retryMeta.state !== "waiting"
+          || retryMeta.retryNumber !== candidate.retryNumber) continue;
         // The issue status is read without a lock only to decide whether END may apply;
         // END re-checks everything under its own locks.
         const issueStatus = await readIssueStatusWithoutLock(db, candidate.companyId, current.issueId);
         if (issueStatus !== "cancelled") continue;
-        const retryMeta = readWorkflowRetryMetadata(
-          (current.metadata as Record<string, unknown> | null)?.workflowRetry,
-        );
-        if (!retryMeta) continue;
         if (await endWaitingRetryForCancelledIssue(db, {
           stepRunId: candidate.stepRunId,
           workflowRunId: candidate.workflowRunId,
