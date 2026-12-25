@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  activityLog, agentWakeupRequests, agents, companies, createDb, issues,
+  activityLog, agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
 } from "@paperwork/db";
 import {
@@ -25,6 +25,9 @@ const END_SUMMARY = "retry_issue_cancelled";
 const ENDED_REASON = "due workflow retry ended after its issue was cancelled";
 const past = () => new Date(Date.now() - 60_000);
 
+/** Heartbeat runs seeded to fill the agents' only slot; the guard ignores exactly these. */
+const seededSlotRunIds = new Set<string>();
+
 /** A valid `waiting` retry mark as the scheduler writes it. */
 function waitingMark(retryNumber: number, nextEligibleAt: string) {
   return {
@@ -41,19 +44,46 @@ describeEP("workflow step retry with a cancelled issue (S1-35)", () => {
     tempDb = await startEmbeddedPostgresTestDatabase("retry-cancelled-");
     db = createDb(tempDb.connectionString);
   }, 60_000);
-  afterAll(async () => { await db.$client.end({ timeout: 5 }); await tempDb?.cleanup(); });
+  afterAll(async () => {
+    // [S1-35 rework 2] Guard: no test of this file may execute a run. Every seeded
+    // agent's only heartbeat slot is filled by a seeded running run, so a released
+    // wake must stay queued. Any other run with a startedAt means a wake was really
+    // promoted and executed.
+    const startedRuns = await db.select({
+      id: heartbeatRuns.id, agentId: heartbeatRuns.agentId, status: heartbeatRuns.status,
+    }).from(heartbeatRuns).where(isNotNull(heartbeatRuns.startedAt));
+    const unseededStarted = startedRuns.filter((run) => !seededSlotRunIds.has(run.id));
+    expect(unseededStarted, "a released wake started a heartbeat run instead of staying queued")
+      .toEqual([]);
+    await db.$client.end({ timeout: 5 });
+    await tempDb?.cleanup();
+  });
 
   async function seedCompanyAgent(status: "active" | "paused" = "active") {
     const companyId = randomUUID();
     const agentId = randomUUID();
     await db.insert(companies).values({
       id: companyId, name: `CancelCo-${companyId.slice(0, 8)}`, status: "active",
-      issuePrefix: `CX${companyId.replace(/-/g, "").slice(0, 5).toUpperCase()}`,
+      // Eight random hex characters: five collided across suites (S1-36 pattern).
+      issuePrefix: `CX${companyId.replace(/-/g, "").slice(0, 8).toUpperCase()}`,
     });
     await db.insert(agents).values({
       id: agentId, companyId, name: "Worker", role: "worker", status,
       adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {},
     });
+    // Fill the agent's only heartbeat slot (maxConcurrentRuns defaults to 1) with a
+    // running run that has no issue and no step. A released retry wake then stays
+    // queued — the product's normal busy-agent behaviour — so no test executes a run,
+    // touches the workspace/skill preparation, or invokes the codex_local adapter.
+    // The run is unlinked, so the live-signal checks that scope heartbeats by issue or
+    // step (retry-execution-state.ts, retry-reconciler.ts) never see it, and no mission
+    // runtime exists here to engage mission dedup.
+    const slotRunId = randomUUID();
+    await db.insert(heartbeatRuns).values({
+      id: slotRunId, companyId, agentId, status: "running",
+      invocationSource: "test", startedAt: past(),
+    });
+    seededSlotRunIds.add(slotRunId);
     return { companyId, agentId };
   }
 
@@ -440,12 +470,16 @@ describeEP("workflow step retry with a cancelled issue (S1-35)", () => {
   });
 
   it("a checkpoint-reopened step whose issue is todo keeps today's path", async () => {
-    // "As today" measured at the base commit: the launch loop wakes the todo issue, but
-    // the wake dies prestart — the wake identity system (producer-attempt.ts) requires
-    // the wake key's retry number to equal the row's retryCount, and the reopen mark is
-    // retryCount+1 — so the mark stays waiting. That identity wedge is pre-existing and
-    // outside this plan's file scope (reported). This test pins it so rule 2 is the only
-    // changed path: a todo wait must never be ended, only a cancelled one may.
+    // "As today" measured at the base commit: a todo wait is never ended. The launch
+    // loop wakes the todo issue through the ordinary wake path. [S1-35 rework 2] With
+    // the agent's only heartbeat slot filled by the seeded run the wake is admitted and
+    // stays queued, so the ordinary release marks the retry dispatching (the mark's
+    // dispatching CAS needs an accepted wake, retry-launch-dispatch.ts) — at the base
+    // the wake was refused prestart (identity wedge, retry key N+1 vs retryCount N,
+    // producer-attempt.ts) before that CAS, which left the mark waiting. What must not
+    // change either way: no END event, the step stays pending, the run stays running.
+    // This pin keeps rule 2 the only changed path: a todo wait must never be ended,
+    // only a cancelled one may.
     const { companyId, agentId } = await seedCompanyAgent();
     const { runId } = await seedRun({ companyId, steps: [{ id: "s1", agentId }] });
     const issueId = await seedIssue({ companyId, agentId, status: "todo" });
@@ -462,15 +496,17 @@ describeEP("workflow step retry with a cancelled issue (S1-35)", () => {
     expect(step.status).toBe("pending");
     expect(step.retryCount).toBe(1);
     const mark = readWorkflowRetryMetadata((step.metadata as Record<string, unknown>).workflowRetry);
-    expect(mark?.state).toBe("waiting");
+    expect(mark?.state).toBe("dispatching");
     expect(mark?.retryNumber).toBe(2);
     expect(step.lastDispatchErrorSummary).not.toBe(END_SUMMARY);
-    // The sync attempted the start through the ordinary wake path.
+    // The sync enqueued the wake through the ordinary wake path; the seeded slot run
+    // keeps the agent's only slot filled, so the wake stays queued and nothing starts.
     const wakes = await db.select().from(agentWakeupRequests).where(and(
       eq(agentWakeupRequests.issueId, issueId),
       eq(agentWakeupRequests.idempotencyKey, `workflow-step-retry:${stepRunId}:2`),
     ));
     expect(wakes.length).toBeGreaterThan(0);
+    expect(wakes.every((wake) => wake.status === "queued")).toBe(true);
     expect(await eventsOfType(runId, END_EVENT)).toHaveLength(0);
     expect((await readRun(runId)).status).toBe("running");
   });
@@ -590,6 +626,17 @@ describeEP("workflow step retry with a cancelled issue (S1-35)", () => {
       expect(mark?.state, testCase.name).toBe(testCase.expectedMark);
       expect(await eventsOfType(runId, END_EVENT), testCase.name).toHaveLength(0);
       expect(step.lastDispatchErrorSummary, testCase.name).not.toBe(END_SUMMARY);
+      // A released wake stays queued: the seeded slot run fills the agent's only slot,
+      // so the wake is admitted (a queued run may be linked to it) but nothing is ever
+      // claimed or executed (asserted by the afterAll startedAt guard too).
+      if (testCase.expectedMark === "dispatching") {
+        const [wake] = await db.select().from(agentWakeupRequests).where(and(
+          eq(agentWakeupRequests.issueId, issueId),
+          eq(agentWakeupRequests.idempotencyKey, `workflow-step-retry:${stepRunId}:1`),
+        ));
+        expect(wake, testCase.name).toBeDefined();
+        expect(wake?.status, testCase.name).toBe("queued");
+      }
     }
   });
 
@@ -647,7 +694,7 @@ describeEP("workflow step retry with a cancelled issue (S1-35)", () => {
       const otherCompanyId = randomUUID();
       await db.insert(companies).values({
         id: otherCompanyId, name: "OtherCo", status: "active",
-        issuePrefix: "OT",
+        issuePrefix: `OT${otherCompanyId.replace(/-/g, "").slice(0, 8).toUpperCase()}`,
       });
       const foreignIssueId = await seedIssue({ companyId: otherCompanyId, status: "cancelled" });
       const { runId } = await seedRun({ companyId, steps: [{ id: "s1", agentId }] });
