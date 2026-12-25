@@ -489,6 +489,116 @@ describeDb("B: the ownerless window between release and promotion", () => {
   });
 });
 
+describeDb("Rework 1: the mission queue branch settles before merging into an existing queued wake", () => {
+  /** Seeds the S1-38 window plus an EXISTING queued runId-null wake for the same issue — the
+   *  rows heartbeat-retry-enqueue and queuePausedAgentWakeupRequest produce — and an in-flight
+   *  run of the same mission, so the second resume wake of generation 1 takes the mission
+   *  queue branch and merges into that queued row instead of inserting one. `typedQueuedRow`
+   *  selects the row shape: with the step and generation 1 typed columns (a paused-queue row
+   *  of a resume wake) or with no typed generation (a retry row of a parent run without a
+   *  step binding). Returns the world, the deferred row id and the queued row id. */
+  async function seedWindowWithQueuedWake(options: { typedQueuedRow: boolean }) {
+    const w = await seedWorld();
+    const r0 = await seedRunningRun(w, { generation: 0, stepRunId: w.stepRunId });
+    await reworkStep(w, 1);
+    const first = await enqueueHeartbeatWakeup(enqueueDeps(), w.agentId, resumeWakeOptions(w, {
+      source: "assignment", triggerDetail: "system", actor: "wake1",
+      priorQaFindings: [{ id: "finding-1", summary: "tighten the summary", layer: "content" }],
+    }));
+    expect(first).toBeNull();
+    const deferred = await deferredRows(w);
+    expect(deferred).toHaveLength(1);
+    const queuedSeeds = await db.insert(agentWakeupRequests).values({
+      companyId: w.companyId, agentId: w.agentId, source: "automation", triggerDetail: "system",
+      ...(options.typedQueuedRow
+        ? { reason: "workflow_step_runnable", requestKind: "workflow_resume",
+          payload: { issueId: w.issueId, missionId: w.missionId, mutation: "workflow_resume",
+            workflowRunId: w.workflowRunId, workflowDefinitionId: w.workflowId, stepId: "write",
+            workflowStepRunId: w.stepRunId,
+            [DEFERRED_WAKE_CONTEXT_KEY]: { issueId: w.issueId, taskId: w.issueId, missionId: w.missionId,
+              workflowRunId: w.workflowRunId, workflowDefinitionId: w.workflowId,
+              workflowStepRunId: w.stepRunId, workflowStepId: "write", stepId: "write",
+              source: "workflow.resume", wakeReason: "workflow_step_runnable" } } }
+        : { reason: "process_lost_retry", requestKind: "process_lost_retry",
+          payload: { issueId: w.issueId, missionId: w.missionId, retryOfRunId: r0 } }),
+      status: "queued", issueId: w.issueId, missionId: w.missionId,
+      ...(options.typedQueuedRow ? { workflowRunId: w.workflowRunId, workflowStepRunId: w.stepRunId,
+        workflowExecutionGeneration: 1 } : {}),
+      requestedByActorType: "system", requestedByActorId: "queued-row-seed",
+    }).returning();
+    // A different in-flight run of the same mission keeps the second wake on the
+    // mission queue branch even after the issue run is gone.
+    await db.insert(heartbeatRuns).values({ companyId: w.companyId, agentId: w.agentId,
+      issueId: null, invocationSource: "assignment", status: "running", startedAt: minutesAgo(1),
+      contextSnapshot: { missionId: w.missionId } });
+    await releaseIssue(w, r0, "succeeded", "in_progress");
+    return { w, deferredId: deferred[0]!.id, queuedId: queuedSeeds[0]!.id };
+  }
+
+  /** Verdict r1 P1: merging into an existing queued wake must settle the plain deferred row
+   *  of generation <= G (completed, runId null) and merge its stored context below the new
+   *  wake's, in BOTH ways of the mission queue branch. Exactly one run starts, and after the
+   *  issue is done the promote sweeps start nothing and the issue stays done. */
+  async function existingQueuedWakeScenario(options: { typedQueuedRow: boolean }) {
+    const { w, deferredId, queuedId } = await seedWindowWithQueuedWake(options);
+    const second = await enqueueHeartbeatWakeup(enqueueDeps(), w.agentId,
+      resumeWakeOptions(w, { source: "automation", triggerDetail: "reconciler", actor: "wake2" }));
+    expect(second).toBeNull();
+    // [rule 2 / note 1] merging into the existing queued wake also creates the queued
+    // execution the new resume wake stands for, so the deferred row is settled completed
+    // with runId null — never left deferred to reopen the done issue with a second run.
+    expect(await wakeRow(deferredId)).toMatchObject({ status: "completed", runId: null, finishedAt: expect.any(Date) });
+    // The existing queued row itself is treated as on main (its typed columns are unchanged).
+    const queued = await wakeRow(queuedId);
+    expect(queued).toMatchObject({ status: "queued", runId: null, coalescedCount: 1 });
+    if (options.typedQueuedRow) {
+      expect(queued).toMatchObject({ workflowStepRunId: w.stepRunId, workflowExecutionGeneration: 1 });
+    } else {
+      expect(queued).toMatchObject({ workflowStepRunId: null, workflowExecutionGeneration: null });
+    }
+    // [note 3] the merged queued wake keeps the first wake's prior findings in its context.
+    const queuedContext = parseObject(parseObject(queued!.payload)[DEFERRED_WAKE_CONTEXT_KEY]);
+    expect(queuedContext.priorQaFindings).toEqual([{ id: "finding-1", summary: "tighten the summary", layer: "content" }]);
+    expect(queuedContext.wakeSource).toBe("automation");
+
+    // The occupier finishes; the queued-wake promotion starts exactly one run.
+    await db.update(heartbeatRuns).set({ status: "succeeded", finishedAt: new Date() })
+      .where(and(eq(heartbeatRuns.companyId, w.companyId), eq(heartbeatRuns.status, "running"),
+        isNullSafeIssueNull()));
+    const agent = (await db.select().from(agents).where(eq(agents.id, w.agentId)))[0]!;
+    const promoted = await promoteQueuedViaQueue(queueDeps(), agent, queuedId);
+    expect(promoted).toMatchObject({ issueId: w.issueId, agentId: w.agentId });
+    const runs = (await runsForIssue(w)).filter((run) => run.status !== "succeeded");
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.id).toBe(promoted!.id);
+    const promotedContext = parseObject((await runRow(promoted!.id))!.contextSnapshot);
+    expect(promotedContext.priorQaFindings).toEqual([{ id: "finding-1", summary: "tighten the summary", layer: "content" }]);
+    if (options.typedQueuedRow) {
+      expect(await stepRow(w.stepRunId)).toMatchObject({ status: "running", executionGeneration: 1 });
+    }
+
+    // After the promoted run ends and the issue is done (owners cleared, as the release
+    // does), the promote sweeps start nothing and the issue stays done.
+    await db.update(heartbeatRuns).set({ status: "succeeded", finishedAt: new Date() })
+      .where(eq(heartbeatRuns.id, promoted!.id));
+    await db.update(issues).set({ status: "done", completedAt: new Date(), executionRunId: null,
+      checkoutRunId: null, executionAgentNameKey: null, executionLockedAt: null })
+      .where(eq(issues.id, w.issueId));
+    const swept = await promoteStoredDeferredWakes(db, promotionDeps(), agent, 5, isWorkflowStepResumeWake);
+    expect(swept).toEqual([]);
+    expect((await runsForIssue(w)).filter((run) => run.status === "queued" || run.status === "running")).toHaveLength(0);
+    expect(await issueRow(w.issueId)).toMatchObject({ status: "done" });
+  }
+
+  it("queued row of the same step and generation 1: settled completed, findings kept, one run, done stays done", async () => {
+    await existingQueuedWakeScenario({ typedQueuedRow: true });
+  });
+
+  it("queued row without a typed generation: the same settle, findings kept, one run, done stays done", async () => {
+    await existingQueuedWakeScenario({ typedQueuedRow: false });
+  });
+});
+
 describeDb("B2: promotion and the second wake race on two connections", () => {
   function sessionDb(applicationName: string) {
     const separator = temp.connectionString.includes("?") ? "&" : "?";

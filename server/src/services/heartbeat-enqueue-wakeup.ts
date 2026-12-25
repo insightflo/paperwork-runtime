@@ -653,58 +653,17 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
           )
           .limit(1);
         if (existingMissionRun.length > 0) {
-          const existingQueuedWake = await tx
-            .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
-            .from(agentWakeupRequests)
-            .where(
-              and(
-                eq(agentWakeupRequests.companyId, agent.companyId),
-                eq(agentWakeupRequests.agentId, agentId),
-                eq(agentWakeupRequests.status, "queued"),
-                sql`${agentWakeupRequests.runId} is null`,
-                sql`${agentWakeupRequests.payload} ->> 'issueId' = ${issue.id}`,
-                mergeableWakeupKeyCondition(opts.idempotencyKey),
-              ),
-            )
-            .orderBy(asc(agentWakeupRequests.requestedAt))
-            .limit(1)
-            .then((rows) => rows[0] ?? null);
-
-          if (existingQueuedWake) {
-            const existingQueuedPayload = parseObject(existingQueuedWake.payload);
-            const existingQueuedContext = parseObject(existingQueuedPayload[deferredWakeContextKey]);
-            const mergedQueuedContext = mergeCoalescedContextSnapshot(
-              existingQueuedContext,
-              enrichedContextSnapshot,
-            );
-            refreshStepInputManifest(
-              mergedQueuedContext,
-              deriveTaskKey(mergedQueuedContext, null),
-            );
-            const mergedQueuedPayload = mergeCoalescedPayloadSnapshot(existingQueuedWake.payload, {
-              ...(payload ?? {}),
-              issueId,
-              [deferredWakeContextKey]: mergedQueuedContext,
-            });
-
-            await tx
-              .update(agentWakeupRequests)
-              .set({
-                payload: mergedQueuedPayload,
-                coalescedCount: (existingQueuedWake.coalescedCount ?? 0) + 1,
-                updatedAt: new Date(),
-              })
-              .where(eq(agentWakeupRequests.id, existingQueuedWake.id));
-
-            return { kind: "deferred" as const };
-          }
-
-          // [S1-38 rule 2, mission queue branch] a queued wake is being created for a resume
-          //   wake of generation G: plain deferred rows of the same step with generation <= G
-          //   are settled in the same transaction. Review 2 note 1: status completed + runId
-          //   null (the superseded convention — coalesced with a null runId is read as live
-          //   for ever by terminal-alert-wakeup-liveness). An equal-G resume row's stored
-          //   context is merged below the new wake's context so prior QA findings survive.
+          // [S1-38 rule 2, mission queue branch — rework 1] the settle and the context merge run
+          //   BEFORE the lookup of an existing queued runId-null wake: merging into that row
+          //   also creates the queued execution the new resume wake stands for, so a plain
+          //   deferred row of the same step with generation <= G must be settled here as well
+          //   (verdict r1 P1: the surviving row would later reopen the done issue with a
+          //   second run). Review 2 note 1: status completed + runId null (the superseded
+          //   convention — coalesced with a null runId is read as live for ever by
+          //   terminal-alert-wakeup-liveness). An equal-G resume row's stored context is
+          //   merged below the new wake's context so prior QA findings survive (note 3). The
+          //   existing queued row itself is treated as on main: its own typed columns and
+          //   identity are never rewritten by this settle.
           let queuedContext: Record<string, unknown> = enrichedContextSnapshot;
           if (resumeWakeGeneration !== null) {
             const plainDeferredRows = await findPlainDeferredResumeRows(tx as unknown as Db, {
@@ -728,6 +687,56 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
               }
             }
           }
+
+          const existingQueuedWake = await tx
+            .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
+            .from(agentWakeupRequests)
+            .where(
+              and(
+                eq(agentWakeupRequests.companyId, agent.companyId),
+                eq(agentWakeupRequests.agentId, agentId),
+                eq(agentWakeupRequests.status, "queued"),
+                sql`${agentWakeupRequests.runId} is null`,
+                sql`${agentWakeupRequests.payload} ->> 'issueId' = ${issue.id}`,
+                mergeableWakeupKeyCondition(opts.idempotencyKey),
+              ),
+            )
+            .orderBy(asc(agentWakeupRequests.requestedAt))
+            .limit(1)
+            .then((rows) => rows[0] ?? null);
+
+          if (existingQueuedWake) {
+            const existingQueuedPayload = parseObject(existingQueuedWake.payload);
+            const existingQueuedContext = parseObject(existingQueuedPayload[deferredWakeContextKey]);
+            // [rework 1] the merged context (the settled rows' findings below the new wake's
+            //   context) is the incoming context in BOTH ways of this branch.
+            const mergedQueuedContext = mergeCoalescedContextSnapshot(
+              existingQueuedContext,
+              queuedContext,
+            );
+            refreshStepInputManifest(
+              mergedQueuedContext,
+              deriveTaskKey(mergedQueuedContext, null),
+            );
+            const mergedQueuedPayload = mergeCoalescedPayloadSnapshot(existingQueuedWake.payload, {
+              ...(payload ?? {}),
+              issueId,
+              [deferredWakeContextKey]: mergedQueuedContext,
+            });
+
+            await tx
+              .update(agentWakeupRequests)
+              .set({
+                payload: mergedQueuedPayload,
+                coalescedCount: (existingQueuedWake.coalescedCount ?? 0) + 1,
+                updatedAt: new Date(),
+              })
+              .where(eq(agentWakeupRequests.id, existingQueuedWake.id));
+
+            return { kind: "deferred" as const };
+          }
+
+          // [rework 1] no existing queued wake: insert one with the same merged context.
           const queuedPayload = {
             ...(payload ?? {}),
             issueId,
