@@ -23,10 +23,19 @@ import { hasPendingWorkflowRetryAuthority } from "../services/workflow/workflow-
 import { sweepTerminalAnchorDeadCards } from "../services/operator-decision-dead-card-sweep.js";
 
 // Settlement-sync probe (round 3): can be armed to fail the first settlement sync of one
-// run. Used by the lost-retry D scenario to prove a sync that throws after END is
-// reported by the existing per-row catch while the run stays running. Product code is
-// never changed for the injection; unarmed calls go straight through.
-const { syncStateProbe } = vi.hoisted(() => ({ syncStateProbe: { failOnceForRunId: null as string | null } }));
+// run, or to run a hook right before it. The failure arm is used by the lost-retry D
+// scenario to prove a sync that throws after END is reported by the existing per-row
+// catch while the run stays running. The before-hook arm simulates an issue-state change
+// landing between settleOrphanedDispatchingRetry's unlocked read and the settle sync (the
+// acceptance-C race window) without touching product code; unarmed calls go straight
+// through.
+const { syncStateProbe } = vi.hoisted(() => ({
+  syncStateProbe: {
+    failOnceForRunId: null as string | null,
+    beforeFirstSyncForRunId: null as string | null,
+    beforeFirstSync: null as (() => Promise<void>) | null,
+  },
+}));
 vi.mock("../services/workflow/dag-engine.js", async (original) => {
   const actual = await original<typeof import("../services/workflow/dag-engine.js")>();
   const actualSyncWorkflowRunState = actual.syncWorkflowRunState;
@@ -41,6 +50,12 @@ vi.mock("../services/workflow/dag-engine.js", async (original) => {
       if (syncStateProbe.failOnceForRunId === runId) {
         syncStateProbe.failOnceForRunId = null;
         return Promise.reject(new Error("injected settlement sync failure"));
+      }
+      if (syncStateProbe.beforeFirstSyncForRunId === runId && syncStateProbe.beforeFirstSync) {
+        const hook = syncStateProbe.beforeFirstSync;
+        syncStateProbe.beforeFirstSyncForRunId = null;
+        syncStateProbe.beforeFirstSync = null;
+        return hook().then(() => actualSyncWorkflowRunState(db, runId, source, options));
       }
       return actualSyncWorkflowRunState(db, runId, source, options);
     },
@@ -727,5 +742,226 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
       expect(await lostEvents(world)).toHaveLength(1);
       expect(await nextNumberWakes(world)).toHaveLength(1);
     }
+  });
+
+  // ── verdict fk_c1c9c784f874 round 1 (P1): the unlocked issue read decides the sync ──
+
+  // The lost run of the attempt: failed and finished 10 minutes ago, scoped to the step
+  // and its issue, so it is not live but its finishedAt is proof of when the attempt
+  // ended (the late-evidence grace reference of END).
+  async function seedLostHeartbeatRun(world: BoundaryWorld) {
+    await db.insert(heartbeatRuns).values({
+      companyId: world.companyId, agentId: world.agentId,
+      workflowStepRunId: world.stepRunId, issueId: world.stepIssueId,
+      status: "failed", invocationSource: "test",
+      startedAt: new Date(Date.now() - 11 * 60_000),
+      finishedAt: new Date(Date.now() - 10 * 60_000),
+    });
+  }
+
+  /**
+   * [acceptance C at the limit] Holds the workflow run row FOR UPDATE, lets the pass run
+   * until END is genuinely blocked on it (observed through pg_stat_activity), flips the
+   * issue to the raced state inside the same transaction and commits: the pass then wakes
+   * with a stale unlocked picture (the issue was read as todo) and a locked issue in the
+   * raced state. END locks the run first and waits on nothing else, and no earlier part of
+   * the pass locks the run row, so the wait is observable exactly at END's run lock.
+   */
+  async function raceIssueStateUnderEndRunLock(
+    world: BoundedWorld,
+    racedStatus: "done" | "blocked" | "cancelled" | "in_review",
+  ): Promise<void> {
+    const client = await db.$client.reserve();
+    const q = (text: string, params: unknown[] = []) => client.unsafe(text, params);
+    let pass: Promise<unknown> | null = null;
+    try {
+      await q("begin");
+      await q("set local lock_timeout = '5s'");
+      await q("select id from workflow_runs where id = $1 for update", [world.runId]);
+      const holder = (await q("select pg_backend_pid() as pid"))[0] as { pid: number };
+      pass = reconcileDueWorkflowStepRetries(db, new Date());
+      // Deterministic ordering: the reconciler must be blocked on the held run row before
+      // the issue flips, otherwise its unlocked issue read could already see the raced
+      // state and the race would not be exercised at all.
+      const deadline = Date.now() + 5_000;
+      let observedWait = false;
+      while (!observedWait && Date.now() < deadline) {
+        const waiters = (await db.execute(sql`
+          select pg_blocking_pids(pid) as blockers from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+        `)) as unknown as Array<{ blockers: number[] }>;
+        observedWait = waiters.some((row) => (row.blockers ?? []).includes(holder.pid));
+        if (!observedWait) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await q(
+        "update issues set status = $1, completed_at = $2::timestamptz, updated_at = now() where id = $3",
+        [racedStatus, racedStatus === "done" ? new Date(Date.now() - 10 * 60_000).toISOString() : null, world.stepIssueId],
+      );
+      await q("commit");
+      await pass;
+      if (!observedWait) throw new Error("the reconciler never waited on the held workflow run row");
+    } catch (err) {
+      await q("rollback").catch(() => {});
+      if (pass) await pass.catch(() => {});
+      throw err;
+    } finally {
+      await client.release();
+    }
+  }
+
+  // [C / verdict P1] At the limit the unlocked issue read decides that no settle sync is
+  // needed (todo is returnable). When the issue flips to a non-returnable state while the
+  // pass waits for END's workflow-run lock, the first pass must change nothing: rule 2's
+  // mandatory sync for the new state has not run, so END refuses it and the next pass
+  // settles the new state first (rule 2) before anything is ended or counted.
+  for (const stepStatus of ["running", "pending"] as const) {
+    it(`round 3 C: at the limit a ${stepStatus} step whose issue flips to a non-returnable state under END's lock changes nothing this pass`, async () => {
+      for (const racedStatus of ["done", "blocked", "cancelled", "in_review"] as const) {
+        const world = await seedBoundedRetryWorld({ issueStatus: "todo", stepStatus, returns: 3 });
+        await seedLostHeartbeatRun(world);
+
+        await raceIssueStateUnderEndRunLock(world, racedStatus);
+
+        // The first pass changed nothing: step status, dispatching mark, retry number,
+        // issue state and the event ledger are exactly as the race left them.
+        const step = await readStep(world.stepRunId);
+        const meta = step.metadata as Record<string, unknown>;
+        expect(step.status).toBe(stepStatus);
+        expect(step.retryCount).toBe(1);
+        expect(meta.workflowRetry).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+        expect(meta.workflowRetryDispatchingAt).toBe(world.dispatchingAt.toISOString());
+        const [issue] = await db.select().from(issues).where(eq(issues.id, world.stepIssueId));
+        expect(issue!.status).toBe(racedStatus);
+        if (racedStatus === "done") expect(issue!.completedAt).not.toBeNull();
+        else expect(issue!.completedAt).toBeNull();
+        expect(await lostEvents(world)).toHaveLength(0);
+        expect(await revertedEvents(world)).toHaveLength(0);
+
+        // The next pass gives the rule-2 result for the new state.
+        await reconcileDueWorkflowStepRetries(db, new Date());
+        if (racedStatus === "done") {
+          // A done step WITH its evidence completes; nothing is counted.
+          const settled = await readStep(world.stepRunId);
+          expect(settled.status).toBe("completed");
+          expect(settled.completedAt).not.toBeNull();
+          expect((settled.metadata as Record<string, unknown>).workflowRetry).toBeUndefined();
+          expect(await lostEvents(world)).toHaveLength(0);
+          expect(await revertedEvents(world)).toHaveLength(0);
+          expect(await nextNumberWakes(world)).toHaveLength(0);
+        } else {
+          // The sync fails the step and the ordinary retry pass counts it exactly once.
+          const settled = await readStep(world.stepRunId);
+          expect(settled.status).toBe("pending");
+          expect(settled.retryCount).toBe(2);
+          expect(readWorkflowRetryMetadata((settled.metadata as Record<string, unknown>).workflowRetry))
+            .toMatchObject({ retryNumber: 2, maxRetries: 2 });
+          expect(await lostEvents(world)).toHaveLength(0);
+          expect(await revertedEvents(world)).toHaveLength(0);
+          if (racedStatus === "blocked") expect(await nextNumberWakes(world)).toHaveLength(1);
+          else expect(await nextNumberWakes(world)).toHaveLength(0);
+        }
+      }
+    }, 30_000);
+  }
+
+  // [C / verdict P1, settled-state variant] The settle sync of rule 2 ran for one
+  // non-returnable state (blocked, the unlocked read); the issue is in ANOTHER one (done)
+  // under END's locks. END must change nothing: the sync that must settle the done state
+  // first has not run for it. The flip is injected between settle's unlocked read and the
+  // sync, so the sync itself already sees the done issue and its work-product gate holds
+  // the step — exactly the state the plan's rule 2 leaves to END, but for the wrong
+  // settled status.
+  it("round 3 C: END changes nothing when the sync ran for a different non-returnable state than the locked one", async () => {
+    const world = await seedBoundedRetryWorld({
+      issueStatus: "blocked", stepStatus: "running", returns: 0,
+      graphWorkProductRequired: true,
+    });
+    await seedLostHeartbeatRun(world);
+    syncStateProbe.beforeFirstSyncForRunId = world.runId;
+    syncStateProbe.beforeFirstSync = async () => {
+      await db.update(issues).set({ status: "done", completedAt: new Date(Date.now() - 10 * 60_000) })
+        .where(eq(issues.id, world.stepIssueId));
+    };
+    try {
+      await reconcileDueWorkflowStepRetries(db, new Date());
+    } finally {
+      syncStateProbe.beforeFirstSyncForRunId = null;
+      syncStateProbe.beforeFirstSync = null;
+    }
+
+    // The first pass changed nothing beyond the test's own flip: the running step keeps
+    // its dispatching mark and the done issue keeps its completion.
+    const step = await readStep(world.stepRunId);
+    expect(step.status).toBe("running");
+    expect(step.retryCount).toBe(1);
+    expect((step.metadata as Record<string, unknown>).workflowRetry)
+      .toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+    const [issue] = await db.select().from(issues).where(eq(issues.id, world.stepIssueId));
+    expect(issue!.status).toBe("done");
+    expect(issue!.completedAt).not.toBeNull();
+    expect(await lostEvents(world)).toHaveLength(0);
+    expect(await revertedEvents(world)).toHaveLength(0);
+
+    // The next pass settles the done state first (the gate still holds the step), then
+    // END ends the attempt and the ordinary retry pass counts it exactly once.
+    await reconcileDueWorkflowStepRetries(db, new Date());
+    const settled = await readStep(world.stepRunId);
+    expect(settled.status).toBe("pending");
+    expect(settled.retryCount).toBe(2);
+    expect(readWorkflowRetryMetadata((settled.metadata as Record<string, unknown>).workflowRetry))
+      .toMatchObject({ retryNumber: 2, maxRetries: 2 });
+    expect(await lostEvents(world)).toHaveLength(1);
+    const [after] = await db.select().from(issues).where(eq(issues.id, world.stepIssueId));
+    // END removed the done completion; the next number then checks the issue out again
+    // in the same pass (the A scenario asserts the same invariant), so its status is
+    // whatever the ordinary dispatch left, not the blocked END write itself.
+    expect(after!.completedAt).toBeNull();
+    expect(await nextNumberWakes(world)).toHaveLength(1);
+  });
+
+  // [G / verdict P2] The rule-2 matrix also at iterationIndex 1: the sync skips a pending
+  // rework step awaiting its issue (dag-rework-observation), so END ends and counts it
+  // itself; a running rework step is settled by the sync exactly like iteration 0, and a
+  // done issue completes it. END turns in_review into blocked before the counting, so
+  // its next number is dispatched; cancelled is never started, as on main.
+  for (const issueStatus of ["blocked", "cancelled", "in_review"] as const) {
+    for (const stepStatus of ["pending", "running"] as const) {
+      it(`round 3 G: at the limit an iteration-1 ${stepStatus} step with a ${issueStatus} issue is counted exactly once`, async () => {
+        const world = await seedBoundedRetryWorld({ issueStatus, stepStatus, returns: 3, iterationIndex: 1 });
+
+        await reconcileDueWorkflowStepRetries(db, new Date());
+
+        const step = await readStep(world.stepRunId);
+        expect(step.status).toBe("pending");
+        expect(step.retryCount).toBe(2);
+        expect(readWorkflowRetryMetadata((step.metadata as Record<string, unknown>).workflowRetry))
+          .toMatchObject({ retryNumber: 2, maxRetries: 2 });
+        // The pending rework step was skipped by the sync, so END ended the attempt
+        // itself; the running one was failed and counted by the sync.
+        expect(await lostEvents(world)).toHaveLength(stepStatus === "pending" ? 1 : 0);
+        expect(await revertedEvents(world)).toHaveLength(0);
+        // The counted failure releases the next number: END leaves a blocked issue
+        // blocked and turns in_review into blocked before the counting, so those pending
+        // cases dispatch it; the sync's own settlement of a running step keeps the issue
+        // state it found, so in_review and cancelled are never started, as on main.
+        const expectNextNumberWake = issueStatus === "blocked"
+          || (stepStatus === "pending" && issueStatus === "in_review");
+        expect(await nextNumberWakes(world)).toHaveLength(expectNextNumberWake ? 1 : 0);
+      });
+    }
+  }
+
+  it("round 3 G: at the limit an iteration-1 running step with a done issue completes through the sync", async () => {
+    const world = await seedBoundedRetryWorld({ issueStatus: "done", stepStatus: "running", returns: 3, iterationIndex: 1 });
+
+    await reconcileDueWorkflowStepRetries(db, new Date());
+
+    const step = await readStep(world.stepRunId);
+    expect(step.status).toBe("completed");
+    expect(step.completedAt).not.toBeNull();
+    expect((step.metadata as Record<string, unknown>).workflowRetry).toBeUndefined();
+    expect(await lostEvents(world)).toHaveLength(0);
+    expect(await revertedEvents(world)).toHaveLength(0);
+    expect(await nextNumberWakes(world)).toHaveLength(0);
   });
 });

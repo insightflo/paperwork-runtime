@@ -211,11 +211,25 @@ async function heartbeatRunEnded(db: Db, runId: string | null): Promise<boolean>
  * issue younger than the late-evidence grace (the later of its completion and the
  * newest finished run of this step or issue) also changes nothing.
  *
+ * [acceptance C] `settledIssueStatus` is the issue status for which rule 2's settle sync
+ * has just run in this pass (`null` when no sync ran — a returnable issue at the limit,
+ * which goes straight to rule 3). The sync decision came from an UNLOCKED issue read,
+ * so it is re-checked here under the locks: when the locked issue status is not
+ * returnable and is not the status the sync ran for, rule 2's mandatory sync for the
+ * new state has not run, and END acting now would skip it — turning, for instance, a
+ * recoverable done step into a counted failure. END changes nothing and returns false;
+ * the next pass reads the new state and settles it through the sync first.
+ *
  * The run's startedAt is refreshed in the same commit so neither the 5-minute deadlock
  * check nor the 60-minute stuck check can end the run between this commit and the
  * counting sync (the retry scheduler does the same for the same reason).
  */
-async function endLostRetryAttempt(db: Db, candidate: OrphanDispatchingRow, now: Date): Promise<boolean> {
+async function endLostRetryAttempt(
+  db: Db,
+  candidate: OrphanDispatchingRow,
+  now: Date,
+  settledIssueStatus: string | null,
+): Promise<boolean> {
   const issueId = candidate.issueId;
   if (!issueId) return false;
   return db.transaction(async (rootTx) => {
@@ -243,6 +257,11 @@ async function endLostRetryAttempt(db: Db, candidate: OrphanDispatchingRow, now:
     // Rule 1 applies under the locks (the unlocked picture was stale): change nothing.
     if ((stepRun.status === "pending" || RETURNABLE_ISSUE_STATUSES.has(issue.status))
       && returns < MAX_ORPHANED_RETRY_RETURNS) return false;
+    // Rule 2's settle sync has run for `settledIssueStatus` only. A locked issue status
+    // that is non-returnable and different from it means the unlocked read that decided
+    // the sync was stale: the sync that must settle the new state first has not run for
+    // it, so END changes nothing and the next pass settles the new state (acceptance C).
+    if (settledIssueStatus !== issue.status && !RETURNABLE_ISSUE_STATUSES.has(issue.status)) return false;
     if (issue.status === "done") {
       // The grace for late evidence: the newest proof of when this attempt itself ended.
       const [latestFinished] = await tx.select({ finishedAt: heartbeatRuns.finishedAt }).from(heartbeatRuns).where(and(
@@ -324,7 +343,11 @@ async function endLostRetryAttempt(db: Db, candidate: OrphanDispatchingRow, now:
  *    count, and a pending step at the limit with one of those states: the run sync
  *    first, exactly as #1701 does. It completes a done step that has its evidence and
  *    fails the others, which the ordinary retry pass then counts. At the limit with a
- *    returnable issue no sync runs before rule 3.
+ *    returnable issue no sync runs before rule 3. The status the sync ran for is handed
+ *    to END (rule 3): it re-checks under its locks that the issue is still returnable or
+ *    still that status, and if the unlocked read raced (the issue moved to a different
+ *    non-returnable state), END changes nothing and the next pass runs the sync for the
+ *    new state first — the settle decision is never trusted past the locks (acceptance C).
  * 3. END. If the same orphan is still there afterwards (or directly at the limit with a
  *    returnable issue), endLostRetryAttempt ends the attempt in one transaction.
  * 4. COUNT. After END the sync runs again in the same pass: its ordinary retry pass
@@ -362,12 +385,18 @@ async function settleOrphanedDispatchingRetry(
       const atLimit = returns >= MAX_ORPHANED_RETRY_RETURNS;
       const runningNonReturnable = stepRun.status === "running" && !RETURNABLE_ISSUE_STATUSES.has(issueStatus);
       if (runningNonReturnable || atLimit) {
-        // Rule 2: the sync settles what it can before END is attempted.
+        // Rule 2: the sync settles what it can before END is attempted. The issue status
+        // the sync ran for is handed to END (null when none ran — a returnable issue at
+        // the limit): if the issue moved to a different non-returnable state before END's
+        // locks, that state's mandatory sync has not run and END must leave it to the
+        // next pass (acceptance C).
+        let settledIssueStatus: string | null = null;
         if (!RETURNABLE_ISSUE_STATUSES.has(issueStatus)) {
           await syncWorkflowRunState(db, row.workflowRunId, "workflow_retry");
+          settledIssueStatus = issueStatus;
         }
         // Rule 3: if the orphan survived the sync (or none ran), end the attempt.
-        if (!(await endLostRetryAttempt(db, row, now))) return null;
+        if (!(await endLostRetryAttempt(db, row, now, settledIssueStatus))) return null;
         // Rule 4: count through the ordinary retry pass of the same pass's sync.
         await syncWorkflowRunState(db, row.workflowRunId, "workflow_retry");
         return "ended";
