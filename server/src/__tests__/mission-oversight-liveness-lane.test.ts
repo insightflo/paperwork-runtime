@@ -133,6 +133,31 @@ describe("mission oversight liveness lane (isolated PostgreSQL)", () => {
     for (const f of [fresh, failure, ready, waiting, idle, initial, assignment, paused]) expect(await markers(f)).toHaveLength(0);
   });
 
+  it("a young tool step without a live heartbeat gets no claim and no wake; after 5 minutes it does (S1-42)", async () => {
+    const f = await world();
+    // Model a tool step without a progress policy: the workflow step is running while
+    // no heartbeat row is (or ever will be) bound to it.
+    await db.delete(heartbeatRuns).where(eq(heartbeatRuns.id, f.hb.id));
+    await db.update(workflowStepRuns).set({ startedAt: ago(60_000) }).where(eq(workflowStepRuns.id, f.step.id));
+    expect(await verdict(f)).toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none" });
+    const { lane: fast, wake } = await lane();
+    await fast.run();
+    expect(wake).not.toHaveBeenCalled();
+    expect(await markers(f)).toHaveLength(0);
+
+    // The same step, once it has been running for the 5-minute window, produces exactly one claim and wake.
+    await db.update(workflowStepRuns).set({ startedAt: ago(5 * 60_000) }).where(eq(workflowStepRuns.id, f.step.id));
+    expect(await verdict(f)).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+      reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: f.step.id }] });
+    await fast.run();
+    await fast.run();
+    expect(wake).toHaveBeenCalledTimes(1);
+    const idempotencyKey = `mission-oversight-liveness:${f.mission.id}:${Math.floor(NOW.getTime() / BUCKET_MS)}`;
+    expect(wake.mock.calls[0][0]).toMatchObject({ mission: { id: f.mission.id, companyId: f.company.id, ownerAgentId: f.agent.id },
+      verdict: { state: "RUNNING", triggerKind: "liveness_ghost", reasonCode: "heartbeat_stale_while_running" }, idempotencyKey });
+    expect(await markers(f)).toHaveLength(1);
+  });
+
   it("restart-safe: a recreated lane with the same durable marker does not re-wake", async () => {
     const f = await world({ status: "planning" });
     const first = await lane(); await first.lane.run(); first.lane.stop();
