@@ -729,6 +729,32 @@ describe("usePluginData — request numbering (S7-1b stage D, point 12)", () => 
     expect(mounted.text()).not.toContain("error:");
     await mounted.unmount();
   });
+
+  it("a refresh of a company that was left does nothing: it neither hides the error of the present company nor keeps its loading on", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness companyId="company-1" />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+    // 회사 A 에서 시작한 저장이 끝나면 언마운트된 표가 이 옛 갱신을 부른다.
+    const refreshOfA = harness.api.latest!.refresh;
+    await mounted.rerender(<harness.Harness companyId="company-2" />);
+
+    // B 의 첫 요청이 도는 중에 불려도 그 요청의 끝이 loading 을 끝내고 오류를 보인다.
+    let outcome: unknown = "unset";
+    await act(async () => { void refreshOfA().then((data) => { outcome = data; }); });
+    await io.respondFor("companies/company-2/workflows/overview", { error: "b-failed" }, 500);
+    expect(mounted.text()).toContain("error:b-failed");
+    expect(mounted.text()).not.toContain("loading");
+
+    expect(outcome).toBeUndefined();
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(0);
+
+    // 오류가 보인 뒤에 불려도 그대로다.
+    await act(async () => { void refreshOfA(); });
+    expect(mounted.text()).toContain("error:b-failed");
+    expect(mounted.text()).not.toContain("loading");
+    await mounted.unmount();
+  });
 });
 
 describe("WorkflowRunDetailPanel — rerun success is not a false failure (R1 commit A)", () => {

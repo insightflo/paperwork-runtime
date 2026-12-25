@@ -44,6 +44,9 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
   const refresh = useCallback(async (): Promise<T | null | undefined> => {
     // 이 클로저의 요청 신원 — 렌더 시점의 paramsKey 와 함께 고정된다.
     const refreshKey = `${key}\u0000${paramsKey}`;
+    // [S7-1b D] 이미 떠난 신원의 갱신(예: 회사 전환 뒤에 끝난 저장이 부르는 옛 표의 갱신)은 시작하지
+    //   않는다 — 번호를 받고 loading 을 켜면 끝낼 요청이 없어, 지금 회사의 오류가 로딩에 가려진다.
+    if (latestRequestKeyRef.current !== refreshKey) return undefined;
     // [S7-1b D] 첫 await 전에 동기적으로 번호를 매긴다.
     const sequence = ++requestSeqRef.current;
     const parsedParams = JSON.parse(paramsKey) as Record<string, unknown>;
