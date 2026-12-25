@@ -3680,13 +3680,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             "terminal heartbeat followup remains durably pending after actual drain");
           }
         } else if ((recorded.outcome === "written" || recorded.outcome === "existing") && actual.outcome === "fulfilled") {
-          try {
-            const { syncWorkflowRunState } = await import("./workflow/dag-engine.js");
-            await syncWorkflowRunState(db, actualDrainIdentity.workflowRunId, "heartbeat_promotion", { requireRunning: true });
-          } catch (syncErr) {
-            logger.warn({ err: syncErr, runId: run.id, workflowRunId: actualDrainIdentity.workflowRunId },
-              "heartbeat actual-drain workflow re-evaluation failed; durable evidence remains available");
-          }
+          await syncWorkflowRunStateAfterActualDrain(db, actualDrainIdentity.workflowRunId, run.id);
         } else if (recorded.outcome === "held") {
           logger.warn({ runId: run.id, reason: recorded.reason }, "heartbeat actual-drain evidence remains held");
         }
@@ -3695,6 +3689,11 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
       }
     }
+    // [S1-38 ended-run recheck] After the actual-drain block, for v1 and for the legacy
+    // release and for every terminal outcome: when the terminal release is not held, the
+    // ended run rechecks the workflow step it executed — the rework wake merged into this
+    // run while it was ending is recovered in seconds instead of by the five-minute tick.
+    if (!unresolvedTerminalReleaseHoldReason) await recheckEndedWorkflowStepRun(db, run.id);
     if (c5RootSettlementConfirmed && c5RootNotifications) await drainC5RootNotifications(c5RootNotifications);
   }
 
@@ -5221,6 +5220,7 @@ import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
 import { bindHeartbeatC5OwnerRuntime } from "./heartbeat-c5-runtime-context.js";
 import { activeHeartbeatExecutionFrames, activeHeartbeatExecutionFramesByDb, type ActiveHeartbeatExecutionFrame } from "./heartbeat-execution-frames.js";
 import { isPrestartUnprovenWorkflowCancel, releasePrestartUnprovenCancelIssue, shouldAutoBlockFailedOwnerRun } from "./heartbeat-prestart-cancel-release.js";
+import { recheckEndedWorkflowStepRun, syncWorkflowRunStateAfterActualDrain } from "./heartbeat-ended-run-followup.js";
 export { extractClaimedArtifactPaths } from "./heartbeat-artifact-registration.js";
 export { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";
 export { isSucceededHeartbeatRunStatus } from "./heartbeat-run-status.js";
