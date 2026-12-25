@@ -98,6 +98,11 @@ async function expectRestoreError(
   const error = caught as HttpError;
   expect(error.status).toBe(status);
   expect(error.message).toBe(message);
+  // [S7-1 U1] 모든 거부는 기계 판별 가능한 details.code 를 가진다 — 문구가 시작하는 고정 이름과
+  // 정확히 같아야 한다. UI(U3)는 문구가 아니라 이 코드로 거부 사유를 매핑한다.
+  expect((error.details as { code?: string } | undefined)?.code).toBe(
+    message.split(":")[0]!.trim(),
+  );
   return error;
 }
 
@@ -578,6 +583,10 @@ describe("workflow definition revision restore (real database)", () => {
     const reason = rejected[0]!.reason as HttpError;
     expect(reason.status).toBe(409);
     expect(reason.message).toContain("workflow_definition_restore_outdated_view");
+    // [S7-1 U1] 경합 패자의 거부도 details.code 로 기계 판별 가능하다.
+    expect((reason.details as { code?: string } | undefined)?.code).toBe(
+      "workflow_definition_restore_outdated_view",
+    );
 
     const rows = await revisionsFor(created.id);
     expect(rows).toHaveLength(3);

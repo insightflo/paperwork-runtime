@@ -34,6 +34,12 @@ import {
 } from "./workflow-layout-styles.js";
 import { WorkflowDefinitionRail } from "./workflow-definition-rail.js";
 import { WorkflowWebhookPanel } from "./workflow-webhook-panel.js";
+import {
+  WorkflowHistoryPanel,
+  type WorkflowHistoryRestoredDefinition,
+  type WorkflowHistoryRestoreOutcome,
+  type WorkflowHistoryRestoreRequest,
+} from "./workflow-history-panel.js";
 
 type WorkflowRunOverlayBannerProps = Parameters<typeof WorkflowRunOverlayBanner>[0];
 
@@ -89,6 +95,10 @@ export function WorkflowDefinitionEditorShell({
   onCancelEdit,
   onToggleStatus,
   onDeleteWorkflow,
+  historyReloadToken,
+  tableActionPending,
+  onHistoryRestoreRun,
+  onHistoryRestoreRetryRefresh,
 }: {
   railCollapsed: boolean;
   onRailCollapsedChange: (collapsed: boolean) => void;
@@ -141,6 +151,14 @@ export function WorkflowDefinitionEditorShell({
   onCancelEdit: () => void;
   onToggleStatus: (workflow: WorkflowOverviewData["workflows"][number]) => void;
   onDeleteWorkflow: (workflow: WorkflowOverviewData["workflows"][number]) => void;
+  /** [S7-1 U3] 이력 패널 배선 — 패널은 CompanyContext 에서 companyId/canWrite 를 읽는다. */
+  historyReloadToken?: number;
+  /** [S7-1 R2] 표의 다른 동작이 실행 중이면 패널의 복원 버튼·확인 버튼이 막힌다. */
+  tableActionPending?: boolean;
+  /** [S7-1 R2] 복원 실행 — 표가 POST → 엄격 갱신 → 초안을 하나의 동작으로 수행하고 결과를 돌려준다. */
+  onHistoryRestoreRun?: (request: WorkflowHistoryRestoreRequest) => Promise<WorkflowHistoryRestoreOutcome>;
+  /** [S7-1 R2] 갱신 실패 뒤의 다시 시도 — 갱신만 반복한다. */
+  onHistoryRestoreRetryRefresh?: (restored: WorkflowHistoryRestoredDefinition) => Promise<WorkflowHistoryRestoreOutcome>;
 }): JSX.Element {
   return (
     <div id="wf-editor" key="selected-workflow-shell" style={{ ...workflowManagementShellStyle, overflowX: "auto", overflowY: editStepMode === "graph" ? "auto" : "hidden", gridTemplateColumns: railCollapsed ? "36px minmax(640px, 1fr)" : "280px minmax(640px, 1fr)" }}>
@@ -242,7 +260,17 @@ export function WorkflowDefinitionEditorShell({
             </div>
           </div>
           {/* [B1] 패널 수명을 워크플로 신원에 묶는다 — 신원 변경 시 상태/시크릿 재마운트 초기화. */}
-          <WorkflowWebhookPanel key={editingWorkflow.id} workflowId={editingWorkflow.id} />
+          {/* [S7-1 #1695] 같은 부모의 형제끼리는 key 가 서로 달라야 한다 — 두 패널이 같은 key 를 쓰면 React 가 갱신 때 형제를 복제/유실한다. 접두어로 구분하고, 신원(id) 변화 시 재마운트는 그대로다. */}
+          <WorkflowWebhookPanel key={`webhook-${editingWorkflow.id}`} workflowId={editingWorkflow.id} />
+          {/* [S7-1 U3] 정의 이력 패널 — 웹훅 패널과 같은 방식(신원에 묶은 key)으로 마운트하되, 형제와 겹치지 않는 접두어를 쓴다. */}
+          <WorkflowHistoryPanel
+            key={`history-${editingWorkflow.id}`}
+            workflowId={editingWorkflow.id}
+            reloadToken={historyReloadToken}
+            tableActionPending={tableActionPending}
+            onRestoreRun={onHistoryRestoreRun}
+            onRetryRefresh={onHistoryRestoreRetryRefresh}
+          />
           <WorkflowRunOverlayBanner
             runId={inspectedRunId}
             runSummary={inspectedRunSummary}

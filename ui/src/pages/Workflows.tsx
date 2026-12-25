@@ -143,6 +143,52 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
   );
 }
 
+/**
+ * [S7-1 U2] 갱신 조정기 — 갱신이 이미 실행 중이면 곧바로 돌아가지 않고 실행 중인 것을 기다린
+ *   뒤 정확히 한 번 더 로드한다(여러 대기 호출자가 같은 후속 로드를 공유). 그 덕분에
+ *   await refresh() 가 돌아온 시점에 그 호출 이후에 시작된 로드가 완료돼 있다 — 이력 복원
+ *   (U3)이 새 행을 읽는 전제다. startLoad 는 매 호출마다 실제 로드를 시작하고 그 결과(거절
+ *   포함)를 그대로 돌려줘야 한다. 선행 로드가 실패해도 후속 로드는 계속된다 — 선행 실패는 선행을
+ *   기다린 최초 호출자에게 이미 전달됐기 때문이다.
+ * [S7-1 R2] 갱신은 불러온 데이터를 돌려준다 — 첫 호출자는 첫 로드의 데이터를, 대기 호출자들은
+ *   공유된 그 후속 로드 하나의 데이터를 받는다. startLoad 가 undefined 로 끝나면(회사가 바뀌어
+ *   답이 폐기됨) 호출자도 undefined 를 받고 아무 것도 하지 않는다.
+ */
+export function createSharedRefreshCoordinator<Data>(
+  startLoad: () => Promise<Data | undefined>,
+): () => Promise<Data | undefined> {
+  let inflight: Promise<Data | undefined> | null = null;
+  let followUp: Promise<Data | undefined> | null = null;
+  async function refresh(): Promise<Data | undefined> {
+    if (inflight) {
+      if (!followUp) {
+        followUp = (async () => {
+          try {
+            await inflight;
+          } catch {
+            // 선행 로드의 실패는 그 로드를 직접 기다린 최초 호출자에게 전달된다. 후속 로드는 계속한다.
+          } finally {
+            followUp = null;
+            inflight = null;
+          }
+          return await refresh();
+        })();
+      }
+      return followUp;
+    }
+    const load = (async () => {
+      return await startLoad();
+    })();
+    inflight = load;
+    try {
+      return await load;
+    } finally {
+      if (inflight === load) inflight = null;
+    }
+  }
+  return refresh;
+}
+
 export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const companyCtx = useContext(CompanyContext);
   const canWrite = companyCtx?.canWrite ?? false;
@@ -169,16 +215,40 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const [labels, setLabels] = useState<LabelOption[]>([]);
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
 
-  async function refreshOverview(): Promise<void> {
-    if (isRefreshing) {
-      return;
-    }
-    setIsRefreshing(true);
-    try {
-      await overview.refresh();
-    } finally {
-      setIsRefreshing(false);
-    }
+  // [S7-1 U2] 갱신 조정 — 실행 중인 갱신을 기다렸따 정확히 한 번 더 로드한다(대기 호출자 공유).
+  //   overview.refresh 는 companyId(paramsKey)가 바뀔 때만 교체되므로 조정기도 그 때 새로 만든다.
+  //   setIsRefreshing 은 useState setter 라 안정적이다(의존성 목록에 넣지 않는다).
+  // [S7-1 R1] 거절하는 갱신(refreshOverviewStrict)은 이력 복원 흐름만 쓴다 — 아래 참조.
+  // [S7-1 R2] 조정기는 불러온 데이터를 돌려준다 — 이력 복원 동작(B2)이 그 답의 행으로 초안을 채운다.
+  const refreshOverviewStrict = useMemo(
+    () => createSharedRefreshCoordinator(async () => {
+      setIsRefreshing(true);
+      try {
+        return await overview.refresh();
+      } finally {
+        setIsRefreshing(false);
+      }
+    }),
+    [overview.refresh],
+  );
+
+  /**
+   * [S7-1 R1] 기존 호출자(저장·생성·스텝 재실행·보관·상태 전환·레거시 복원·재시도 버튼)에 건네는
+   *   갱신 — 거절하지 않는다(c1496a46e 의 계약). 동작 자체는 성공했고 갱신만 실패한 경우를
+   *   거짓 실패로 바꾸지 않는다. 갱신 실패는 여전히 usePluginData 의 오류 상태, 그리고 데이터가
+   *   표시 중일 때 아래 한 줄 안내로 드러난다. 거절이 필요한 이력 복원 흐름은
+   *   refreshOverviewStrict 를 표(definitions-table)에 따로 전달한다.
+   */
+  const refreshOverview = useMemo(
+    () => async (): Promise<void> => {
+      await refreshOverviewStrict().catch(() => undefined);
+    },
+    [refreshOverviewStrict],
+  );
+
+  /** [S7-1 U2] 버튼 등 void 문맥에서 쓰는 래퍼 — 갱신 실패(거절)를 미처리로 남기지 않는다. */
+  function runOverviewRefresh(): void {
+    void refreshOverview();
   }
 
   useEffect(() => {
@@ -248,11 +318,13 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const filteredWorkflows = workflowStatusFilter === "active" ? activeWorkflows : archivedWorkflows;
 
   if (shouldShowWorkflowLoadingState(overview.loading, overview.data !== null)) {
-    return <WorkflowLoadingState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview} />;
+    return <WorkflowLoadingState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh} />;
   }
 
-  if (overview.error) {
-    return <WorkflowErrorState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview} message={`Failed to load workflows: ${overview.error.message}`} onRetry={refreshOverview} />;
+  // [S7-1 U2] 전체 오류 화면은 데이터가 없을 때뿐 — 실패한 수동 갱신은 이미 표시 중인 데이터를
+  // 유지한다(workflow-page-api). 데이터가 있으면 페이지는 그대로 렌더된다.
+  if (overview.error && !overview.data) {
+    return <WorkflowErrorState pluginId={PLUGIN_ID} isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh} message={`Failed to load workflows: ${overview.error.message}`} onRetry={runOverviewRefresh} />;
   }
 
   const data = {
@@ -297,9 +369,16 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
       <style data-wf-cockpit-style="true">{COCKPIT_CSS}</style>
       <WorkflowControlBar runningCount={scopedActiveRuns.length} workflowCount={filteredWorkflows.length} runCount={scopedRecentRuns.length}
         showHelp={showHelp} onToggleHelp={() => setShowHelp(!showHelp)} showNewWorkflowForm={showNewWorkflowForm} onNewWorkflow={() => { if (!canWrite) return; setShowNewWorkflowForm(true); }}
-        isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview}
+        isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={runOverviewRefresh}
         canWrite={canWrite} currentRole={currentRole} />
       <WorkflowsHarnessHeaderStrip companyId={companyId} className="mx-3.5 mt-2" />
+      {/* [S7-1 R1] 데이터가 표시 중일 때 실패한 갱신은 숨기지 않고 한 줄로 알린다 — 다음 성공
+          갱신(usePluginData 가 오류를 지운다)에서 사라진다. 전체 오류 화면은 데이터가 없을 때뿐. */}
+      {overview.error && overview.data ? (
+        <p key="overview-refresh-failed" role="status" className="mx-3.5 mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-200">
+          워크플로 목록을 갱신하지 못했습니다: {overview.error.message}
+        </p>
+      ) : null}
       <section
         id="wf-definitions"
         key="definitions-section"
@@ -332,10 +411,14 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
               <WorkflowCreateForm companyId={companyId} projects={data.projects ?? []} toolSystem={toolSystem} availableTools={availableTools} availableToolGrants={availableToolGrants} renderGraphEditor={renderLazyWorkflowGraphEditor} onCreated={refreshOverview} onCancel={() => setShowNewWorkflowForm(false)} onLabelsRefresh={refreshLabels} />
             ) : (
               <DefinitionsTable
-                key="definitions-table"
+                key={companyId}
                 workflows={filteredWorkflows}
                 companyId={companyId}
                 refreshOverview={refreshOverview}
+                // [S7-1 R2 B2] 데이터를 돌려주는 조정기를 직접 전달한다 — 표의 복원 동작이 그
+                //   답의 행으로 초안을 채운다. 회사별 key 로 표를 다시 마운트한다(두 번째 안전장치 —
+                //   로딩 화면이 이미 언마운트한다).
+                refreshOverviewStrict={refreshOverviewStrict}
                 projects={data.projects ?? []}
                 labels={labels}
                 refreshLabels={refreshLabels}

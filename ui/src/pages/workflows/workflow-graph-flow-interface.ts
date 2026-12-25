@@ -6,6 +6,24 @@ import type { WorkflowGraphRequestFillPreview } from "./workflow-graph-types-tes
 import type { WorkflowGraphFlowEnvVariable, WorkflowGraphFlowInput, WorkflowGraphInterfaceInput, WorkflowGraphInterfaceSummary } from "./workflow-graph-types-interface.js";
 import { readBooleanSetting } from "./workflow-graph-step-metadata.js";
 
+/**
+ * [S7-1 U1] 흐름 변수 원시 컨테이너를 우선순위 체인으로 읽는다 — 요약(summarize)과 편집 초안
+ * (workflow-definition-edit-draft)이 공유하는 유일한 체이다. 정규화(normalize)하지 않고 첫
+ * 유효 원시 값(배열·JSON 문자열·그 외 값 전체)을 그대로 돌려준다: 초안은 항목·필드를
+ * 삭제하는 normalize 를 쓰지 않고 이 원시 값을 표시해야 저장이 파싱 오류를 거절할 수 있다.
+ * `??` 체인이라 null 값은 다음 이름으로 넘어간다(값이 "없는" 것이다).
+ */
+export function readWorkflowGraphFlowEnvVariablesRaw(input: unknown): unknown {
+  const record = readPlainObject(input);
+  const legacyMetadata = readPlainObject(record.legacyMetadata);
+  return record.graphFlowEnvVariables
+    ?? record.graphFlowEnv
+    ?? record.flowEnvVariables
+    ?? legacyMetadata.graphFlowEnvVariables
+    ?? legacyMetadata.graphFlowEnv
+    ?? legacyMetadata.flowEnvVariables;
+}
+
 export function summarizeWorkflowGraphInterface(input: WorkflowGraphInterfaceInput): WorkflowGraphInterfaceSummary {
   const legacyMetadata = readPlainObject(input.legacyMetadata);
   const inputs = normalizeFlowInputs(
@@ -14,14 +32,9 @@ export function summarizeWorkflowGraphInterface(input: WorkflowGraphInterfaceInp
       ?? legacyMetadata.graphFlowInputs
       ?? legacyMetadata.flowInputs,
   );
-  const envVariables = normalizeFlowEnvVariables(
-    input.graphFlowEnvVariables
-      ?? input.graphFlowEnv
-      ?? input.flowEnvVariables
-      ?? legacyMetadata.graphFlowEnvVariables
-      ?? legacyMetadata.graphFlowEnv
-      ?? legacyMetadata.flowEnvVariables,
-  );
+  // [S7-1 U1] 흐름 변수 원시 컨테이너 체인은 readWorkflowGraphFlowEnvVariablesRaw 로 공유한다 —
+  // 여기와 편집 초안(workflow-definition-edit-draft)이 같은 우선순위를 쓴다.
+  const envVariables = normalizeFlowEnvVariables(readWorkflowGraphFlowEnvVariablesRaw(input));
   const requiredInputCount = inputs.filter((flowInput) => flowInput.required).length;
   const secretEnvCount = envVariables.filter((envVariable) => envVariable.secret).length;
   const badges: string[] = [];
