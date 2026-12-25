@@ -186,6 +186,16 @@ async function click(root: HTMLElement, label: string, exact = false): Promise<v
   await act(async () => { button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 
+/** 편집기 왼쪽 목록에서 다른 워크플로를 연다 — 이 버튼은 저장·일시정지 답을 기다리는 동안에도 열려 있다. */
+async function openRow(root: HTMLElement, rowName: string): Promise<void> {
+  if (root.querySelector('button[aria-label="Expand sidebar"]')) await click(root, "Expand sidebar", true);
+  const button = [...root.querySelectorAll("button")].find((candidate) =>
+    [...candidate.querySelectorAll("strong")].some((node) => node.textContent?.trim() === rowName));
+  expect(button, `rail row "${rowName}" not found`).toBeTruthy();
+  expect(button!.disabled).toBe(false);
+  await act(async () => { button!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+}
+
 async function save(root: HTMLElement): Promise<void> {
   await click(root, "Save", true);
 }
@@ -415,6 +425,81 @@ describe("DefinitionsTable — the editor save base (S7-1b stage C)", () => {
     await respondPatch(io, 1, refusal.body, refusal.status);
     expect(mounted.text()).toContain("그동안 이 워크플로가 다른 곳에서");
     expect(editorNameValue(mounted.container)).toBe("탭 B 편집");
+    await mounted.unmount();
+  });
+
+  // [S7-1b] 답을 기다리는 동안 편집기가 다른 초안으로 넘어갈 수 있다(행 클릭은 막히지 않는다).
+  //   늦은 답은 그 답을 보낸 초안에만 적용된다.
+  it("a late save answer never reaches a draft opened in the meantime: A -> B -> A keeps the base of the reopened row", async () => {
+    const io = stubFetch();
+    const harness = createTableHarness([
+      workflowRow({ latestRevisionId: "rev-1" }),
+      workflowRow({ id: "wf-2", name: "둘째", latestRevisionId: "b-1" }),
+    ]);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await setEditorName(mounted.container, "저장한 이름");
+    await save(mounted.container);
+    await openRow(mounted.container, "둘째");
+    expect(editorNameValue(mounted.container)).toBe("둘째");
+    await openRow(mounted.container, "첫 이름");
+    expect(editorNameValue(mounted.container)).toBe("첫 이름");
+    await respondPatch(io, 0, savedDefinitionAnswer({ name: "저장한 이름" }));
+    await act(async () => { harness.refreshCalls[0]!.resolve([
+      workflowRow({ name: "저장한 이름", latestRevisionId: "rev-2" }),
+      workflowRow({ id: "wf-2", name: "둘째", latestRevisionId: "b-1" }),
+    ]); });
+    await act(async () => {});
+    // 다시 연 초안은 저장 전의 옛 내용이다 — 새 id 를 붙이면 방금 저장한 이름을 조용히 되돌린다.
+    await save(mounted.container);
+    expect(patchBody(io.patchAt(1))).toMatchObject({ name: "첫 이름", expectedLatestRevisionId: "rev-1" });
+    await mounted.unmount();
+  });
+
+  it("a late refusal or pause answer of A leaves the open draft of B alone, and the refusal of A is still told by name", async () => {
+    const io = stubFetch();
+    const rows = [
+      workflowRow({ latestRevisionId: null }),
+      workflowRow({ id: "wf-2", name: "둘째", latestRevisionId: null }),
+    ];
+    const harness = createTableHarness(rows);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await pause(mounted.container);
+    await openRow(mounted.container, "둘째");
+    await respondPatch(io, 0, savedDefinitionAnswer({ status: "paused", latestRevisionId: "rev-1", previousLatestRevisionId: null }));
+    await act(async () => { harness.refreshCalls[0]!.resolve(rows); });
+    await act(async () => {});
+    expect(editorStatusValue(mounted.container)).toBe("active");
+
+    await openRow(mounted.container, "첫 이름");
+    await save(mounted.container);
+    await openRow(mounted.container, "둘째");
+    const refusal = outdatedViewRefusal();
+    await respondPatch(io, 1, refusal.body, refusal.status);
+    expect(mounted.text()).toContain("첫 이름: 그동안 이 워크플로가 다른 곳에서");
+    expect(mounted.text()).not.toContain("현재 버전 열기");
+    await save(mounted.container);
+    expect(patchBody(io.patchAt(2))).toMatchObject({ name: "둘째", status: "active", expectedLatestRevisionId: null });
+    await mounted.unmount();
+  });
+
+  it("open the present version: a draft opened while the refresh runs is not replaced", async () => {
+    const io = stubFetch();
+    const rows = [workflowRow({ latestRevisionId: "rev-1" }), workflowRow({ id: "wf-2", name: "둘째", latestRevisionId: "b-1" })];
+    const harness = createTableHarness(rows);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await save(mounted.container);
+    const refusal = outdatedViewRefusal();
+    await respondPatch(io, 0, refusal.body, refusal.status);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await click(mounted.container, "현재 버전 열기", true);
+    await openRow(mounted.container, "둘째");
+    await setEditorName(mounted.container, "둘째 편집 중");
+    await act(async () => { harness.strictCalls[0]!.resolve(rows); });
+    await act(async () => {});
+    expect(editorNameValue(mounted.container)).toBe("둘째 편집 중");
     await mounted.unmount();
   });
 

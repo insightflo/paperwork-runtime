@@ -232,6 +232,11 @@ export function DefinitionsTable({
   // [S7-1b C10] 오래된 뷰 거부 안내 — 거부된 저장의 대상 워크플로. 초안은 그대로 두고 안내만 띤다.
   //   "현재 버전 열기"가 엄격 갱신 뒤 초안을 다시 채우면 지워진다.
   const [outdatedSaveView, setOutdatedSaveView] = useState<{ workflowId: string } | null>(null);
+  // [S7-1b] 초안의 세대 — 초안이 새로 채워질 때마다 오른다. 편집기 왼쪽 목록은 답을 기다리는 동안에도
+  //   막히지 않으므로, 늦은 답은 그 요청을 보낸 초안이 아직 열려 있을 때만 초안에 적용한다. 워크플로
+  //   id 비교로는 부족하다: A → B → A 로 돌아오면 저장 전 내용의 초안에 새 개정 id 가 붙어, 다음
+  //   저장이 방금 저장한 변경을 검사에 걸리지 않고 되돌린다.
+  const draftGenerationRef = useRef(0);
   // [S7-1 R2] 이력 복원 실행 중 — 하나의 모달 동작이다(패널의 확인 대화상자가 페이지를 막는다).
   //   복원된 행이 초안에 들어오거나 요청이 거절되기 전까지 유지되고, 그동안 저장 함수는 곧바로
   //   돌아간다. 커밓 B 의 레코드·요청 번호·pending 마커·대기 효과는 모두 없다.
@@ -258,6 +263,7 @@ export function DefinitionsTable({
   }
 
   function applyEditDraft(draft: WorkflowDefinitionEditDraft): void {
+    draftGenerationRef.current += 1;
     setEditingName(draft.name);
     setEditingDescription(draft.description);
     setEditingStatus(draft.status);
@@ -450,6 +456,7 @@ export function DefinitionsTable({
       return;
     }
 
+    const draftGeneration = draftGenerationRef.current;
     setPendingWorkflowId(workflowId);
     setTableError("");
     try {
@@ -493,8 +500,10 @@ export function DefinitionsTable({
       // [S7-1b C8] 답의 최신 개정 id 를 곧바로 초안에 반영한다 — 갱신 성공 여부와 무관하게 PATCH
       //   답에서만 취한다. 갱신된 행에서 취하면 내 저장 뒤에 끼어든 남의 변경을 제 것으로 오인해
       //   다음 저장이 그 위에 덮어쓴다.
-      setEditingSaveBaseRevisionId(readLatestRevisionIdFromAnswer(answer));
-      setOutdatedSaveView(null);
+      if (draftGenerationRef.current === draftGeneration) {
+        setEditingSaveBaseRevisionId(readLatestRevisionIdFromAnswer(answer));
+        setOutdatedSaveView(null);
+      }
       await refreshOverview();
       setTableNotice({ tone: "success", message: "저장되었습니다." });
       // [S7-1 U3] 정상 저장 후 열려 있는 이력 목록은 다시 로드된다(토큰 상승).
@@ -503,7 +512,12 @@ export function DefinitionsTable({
       if (isOutdatedViewSaveRefusal(error)) {
         // [S7-1b C10] 오래된 뷰 거부 — 초안은 그대로 둔다(아무 편집 상태도 되돌리지 않는다)고
         //   안내만 바꾼다. 서버가 아무 것도 쓰지 않았으므로 화면을 다시 읽지도 않는다.
-        setOutdatedSaveView({ workflowId });
+        if (draftGenerationRef.current === draftGeneration) {
+          setOutdatedSaveView({ workflowId });
+        } else {
+          // 그 초안은 이미 닫혔다 — 열린 편집기의 안내로 오인되지 않게 이름을 붙여 알리기만 한다.
+          setTableError(`${nextName}: ${OUTDATED_SAVE_VIEW_MESSAGE}`);
+        }
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
@@ -523,6 +537,7 @@ export function DefinitionsTable({
       ? window.confirm(OUTDATED_SAVE_VIEW_OPEN_CONFIRM)
       : true;
     if (!accepted) return;
+    const draftGeneration = draftGenerationRef.current;
     const strictRefresh = refreshOverviewStrict ?? (async (): Promise<WorkflowOverviewData | null | undefined> => {
       await refreshOverview();
       return undefined; // 데이터를 돌려주지 않는 마운트 — 초안을 다시 채울 수 없어 동작을 폐기한다.
@@ -543,6 +558,8 @@ export function DefinitionsTable({
     // [게이트 2] 갱신 뒤에도 표가 마운트돼 있는지 다시 확인한다 — 언마운트된 표의 동작은 아무
     //   상태도 바꾸지 않는다.
     if (!aliveRef.current) return;
+    // 기다리는 동안 다른 초안을 열었다 — 그 편집을 이 답으로 바꾸지 않는다.
+    if (draftGenerationRef.current !== draftGeneration) return;
     const row = data.workflows.find((workflow) => workflow.id === target.workflowId) ?? null;
     if (!row) {
       // 행이 이 목록에서 사라졌다(보관 등) — 안내만 지운다. 편집기는 workflows prop 갱신 뒤
@@ -619,6 +636,7 @@ export function DefinitionsTable({
     }
 
     const nextStatus = normalized === "active" ? "paused" : "active";
+    const draftGeneration = draftGenerationRef.current;
     setPendingWorkflowId(workflow.id);
     setTableError("");
     try {
@@ -636,7 +654,8 @@ export function DefinitionsTable({
       //   받는다. 다르면(그 사이 다른 곳에서 바뀌었으면) 초안은 그대로 — 다음 저장은 서버가
       //   거부하고 거부 안내가 길을 안내한다. 초안의 status 는 저장 패치에 실리므로 이 반영이
       //   "일시정지 뒤 저장"이 일시정지를 되살리는 일을 막는다.
-      if (editingWorkflowId === workflow.id && answerPreviousMatchesSaveBase(answer, editingSaveBaseRevisionId)) {
+      if (editingWorkflowId === workflow.id && draftGenerationRef.current === draftGeneration
+        && answerPreviousMatchesSaveBase(answer, editingSaveBaseRevisionId)) {
         setEditingStatus(typeof answer?.status === "string" ? answer.status : nextStatus);
         setEditingSaveBaseRevisionId(readLatestRevisionIdFromAnswer(answer));
       }
