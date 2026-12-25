@@ -27,7 +27,7 @@ export type GateWorld = {
 /** strict 세계: 선택+정책 대상+base 일치 템플릿 1개, 적용 추가 검사 1개(check-add). */
 export async function seedGateWorld(db: Db, options?: { policy?: boolean; extraChecks?: AddendumCheck[]; extraTemplateId?: string; maxEvidenceResubmissions?: number }): Promise<GateWorld> {
   const companyId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "Gate Co", issuePrefix: `GT${companyId.slice(0, 4)}` });
+  await db.insert(companies).values({ id: companyId, name: "Gate Co", issuePrefix: `GT${companyId.slice(0, 8)}` });
   const ownerAgentId = randomUUID();
   const reviewerAgentId = randomUUID();
   await db.insert(agents).values([

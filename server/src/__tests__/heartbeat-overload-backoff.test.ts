@@ -150,10 +150,10 @@ type RunRow = typeof heartbeatRuns.$inferSelect;
 
 async function seedFixture(db: Db) {
   const companyId = randomUUID(), agentId = randomUUID(), missionId = randomUUID(), issueId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "P0-50", issuePrefix: `P50${companyId.slice(0, 3)}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(companies).values({ id: companyId, name: "P0-50", issuePrefix: `P50${companyId.slice(0, 8)}`, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({ id: agentId, companyId, name: "P0-50 worker", role: "engineer", status: "active", adapterType: "pi_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "P0-50 mission", status: "active" });
-  await db.insert(issues).values({ id: issueId, companyId, missionId, title: "P0-50 issue", status: "todo", assigneeAgentId: agentId, identifier: `P50-${companyId.slice(0, 3)}` });
+  await db.insert(issues).values({ id: issueId, companyId, missionId, title: "P0-50 issue", status: "todo", assigneeAgentId: agentId, identifier: `P50-${companyId.slice(0, 8)}` });
   return { companyId, agentId, missionId, issueId };
 }
 

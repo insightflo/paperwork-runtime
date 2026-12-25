@@ -28,7 +28,7 @@ export async function seedCloseoutMission(
   const candidateIssueId = randomUUID(); const replacementIssueId = randomUUID(); const oversightIssueId = randomUUID();
   const qaIssueId = randomUUID(); const supersededArtifactId = randomUUID(); const activeArtifactId = randomUUID();
   const oldHash = `old-${randomUUID()}`; const newHash = `new-${randomUUID()}`;
-  await db.insert(companies).values({ id: companyId, name: "Closeout Co", issuePrefix: `C${companyId.slice(0, 5)}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(companies).values({ id: companyId, name: "Closeout Co", issuePrefix: `C${companyId.slice(0, 8)}`, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: "Closeout mission",
     description: workflowCreated ? `Created automatically for workflow run: ${runId}` : "ordinary mission",
