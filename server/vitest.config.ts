@@ -23,6 +23,13 @@ export default defineConfig({
   test: {
     environment: "node",
     isolate: true,
+    // [loopback S1-40/S1-41] supertest의 요청별 서버가 부르는 인자 하나 listen(0)만
+    //   테스트 프로세스에서 127.0.0.1로 동기 바인딩한다. 무호스트 listen(0)은 '::'
+    //   와일드카드에 바인딩되고 macOS는 127.0.0.1에서 이미 점유 중인 와일드카드 포트를
+    //   배정해 다른 로컬 프로그램이 응답할 수 있다(실측 9/1000). 제품 코드는
+    //   listen(port, host, cb)을 쓰므로 영향이 없다.
+    //   상세: src/__tests__/helpers/loopback-listen-setup.ts
+    setupFiles: ["./src/__tests__/helpers/loopback-listen-setup.ts"],
     // [목적] 파일별 child process 분리 → process.env / globalThis 변이가 다른
     //   테스트 파일로 누출되지 않게 한다. 여러 server 테스트가 process.env
     //   (HOME, PAPERCLIP_HOME, CODEX_HOME, ... )를 바꾸는데, 기본 threads 풀에선

@@ -139,7 +139,7 @@ describeQualityDb("Quality evaluation native agent steps", () => {
     const verdict = await post(owned.db, `/api/issues/${verifierIssueId}/quality/evaluations/${evaluationId}/v1/verify`, {}, "verifier");
     expect(verdict.status).toBe(200);
     expect(verdict.body.data).toMatchObject({ status: "pass" });
-    expect(readCurrentEvaluationVerdict(owned.db, { companyId: f.companyId, actionId: f.actionId })).resolves.toMatchObject({ evaluationId, status: "pass" });
+    await expect(readCurrentEvaluationVerdict(owned.db, { companyId: f.companyId, actionId: f.actionId })).resolves.toMatchObject({ evaluationId, status: "pass" });
   });
 
   it("blocks evaluation step completion and pass verdicts before the dedicated verdict evidence", async () => {
