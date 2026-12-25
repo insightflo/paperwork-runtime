@@ -6,7 +6,7 @@
  */
 
 import type { Db } from "@paperwork/db";
-import { workflowDefinitions, workflowRunSlots, workflowRuns, workflowStepRuns, issues } from "@paperwork/db";
+import { workflowDefinitions, workflowDefinitionRevisions, workflowRunSlots, workflowRuns, workflowStepRuns, issues } from "@paperwork/db";
 import { eq, and, desc, sql, inArray, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { HttpError } from "../../errors.js";
@@ -14,7 +14,7 @@ import { isRunReopenGuardEnabled, isRunRecoveryServiceEnabled, RUN_REOPEN_RESUMA
 import { latestTerminalDecision, recoverTerminalRun } from "./run-recovery-authority.js";
 import { archiveWorkflowDefinitionWithGuard } from "./workflow-definition-delete-guard.js";
 import type {
-  WorkflowDefinition, WorkflowRun, WorkflowRunInput, WorkflowRunSlot, WorkflowStepRun, WorkflowStepExecutionContract,
+  WorkflowDefinition, WorkflowDefinitionUpdateResult, WorkflowRun, WorkflowRunInput, WorkflowRunSlot, WorkflowStepRun, WorkflowStepExecutionContract,
   CreateWorkflowDefinitionInput, CreateWorkflowRunInput,
 } from "./types.js";
 import { isDynamicOwnerPlanWorkflowDefinition, normalizeWorkflowStepsForExecution } from "./execution-steps.js";
@@ -168,6 +168,15 @@ function mapWorkflowRunSlot(slot: typeof workflowRunSlots.$inferSelect): Workflo
 export interface WorkflowDefinitionWriteOptions {
   actor?: WorkflowDefinitionRevisionActor;
   /**
+   * [S7-1b] 호출자가 편집을 시작한 뷰의 최신 개정 id(리비전이 하나도 없는 정의면 null).
+   * undefined 면 검사를 건너뛴다 — 필드 없는 기존 호출자(에이전트·스크립트)는 오늘과 동일하게
+   * 마지막 쓰기가 이긴다. 설정되면 updateWorkflowDefinition 이 정의 행 잠금을 얻은 뒤·쓰기 전에
+   * 같은 회사·같은 정의 스코프의 최고 number 개정 id 와 비교해 다르면 아무것도 쓰지 않고
+   * 409 details.code "workflow_definition_update_outdated_view" 로 거부한다. 생성 경로는
+   * 이 값을 읽지 않는다.
+   */
+  expectedLatestRevisionId?: string | null;
+  /**
    * [S7-1 stage C1 — 내부 전용] restoreWorkflowDefinitionRevision(definition-revision-restore.ts)
    * 만 설정한다. 라우트는 actor 만 만들므로 요청 본문에서 결코 도달하지 않는다. 설정되면 이 쓰기는
    * 편집이 아니라 복원이다: steps 저장 정규화(자동 분할·진단 스탬프)를 건너뛰고 리비전의 원본
@@ -279,13 +288,42 @@ export async function listWorkflowDefinitions(
   return results.map(mapWorkflowDefinition);
 }
 
+/**
+ * [S7-1b] 이 회사·이 정의 스코프의 최고 number 개정 id(리비전이 하나도 없으면 null).
+ * 반드시 정의 행 잠금(for no key update)을 쥔 같은 트랜잭션 안에서 호출한다 — 모든 개정 기록
+ * 경로(편집·보관·복원)는 정의 행을 먼저 잠그므로, 잠금 안에서는 이 읽기와 쓰기 사이에 다른
+ * 기록자가 끼어들 수 없다. 회사·정의 스코프는 잠긴 행에서 온다(호출자 입력이 아니다) — 그래서
+ * 다른 회사·다른 정의의 리비전 id 는 결코 일치할 수 없다.
+ */
+async function selectLatestRevisionId(
+  writer: Db,
+  companyId: string,
+  workflowDefinitionId: string,
+): Promise<string | null> {
+  const [row] = await writer
+    .select({ id: workflowDefinitionRevisions.id })
+    .from(workflowDefinitionRevisions)
+    .where(
+      and(
+        eq(workflowDefinitionRevisions.companyId, companyId),
+        eq(workflowDefinitionRevisions.workflowDefinitionId, workflowDefinitionId),
+      ),
+    )
+    .orderBy(desc(workflowDefinitionRevisions.number))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** [S7-1b] 오래된 뷰에서 온 저장의 기계 판별 코드 — 문구가 아닌 details.code 로만 판별한다(U1 관례). */
+const UPDATE_OUTDATED_VIEW_CODE = "workflow_definition_update_outdated_view";
+
 /** Update a workflow definition. */
 export async function updateWorkflowDefinition(
   db: Db,
   id: string,
   updates: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
   options?: WorkflowDefinitionWriteOptions,
-): Promise<WorkflowDefinition | null> {
+): Promise<WorkflowDefinitionUpdateResult | null> {
   // [S7-1 stage C1] 복원 쓰기는 리비전의 원본 steps 를 그대로 저장한다 — 저장 정규화(자동 분할·
   //   진단 스탬프)를 건너뛴다. 검증 대상은 여전히 engine 이 정규화해 넘긴 steps(일반 편집과 동일).
   const internalRestore = options?.internalRestore;
@@ -311,13 +349,28 @@ export async function updateWorkflowDefinition(
 
   // [S7-1 결정 7] 같은 트랜잭션에서: 정의 행을 for no key update 로 잠그고 → 변경 전 상태를 읽고 →
   // 쓰고 → 최고 number+1 로 개정을 삽입한다. 호출자가 트랜잭션을 넘기면 그대로 쓴다.
-  const updateAndRecordRevision = async (writer: Db): Promise<WorkflowDefinition | null> => {
+  const updateAndRecordRevision = async (writer: Db): Promise<WorkflowDefinitionUpdateResult | null> => {
     const [beforeRow] = await writer
       .select()
       .from(workflowDefinitions)
       .where(eq(workflowDefinitions.id, id))
       .for("no key update");
     if (!beforeRow) return null;
+
+    // [S7-1b] 잠금 안·쓰기 전: 호출자가 본 최신 개정이 지금도 최고 number 인지 확인한다(복원의
+    //   [결정 6] 과 같은 자리). 잠금 없이 미리 읽으면 경쟁이 되살아난다 — 반드시 여기서 비교한다.
+    //   회사·정의 스코프는 잠긴 행에서 온다. 기대값이 null 이면 "리비전 없는 정의"를 뜻한다.
+    const previousLatestRevisionId = await selectLatestRevisionId(writer, beforeRow.companyId, beforeRow.id);
+    if (
+      options?.expectedLatestRevisionId !== undefined
+      && options.expectedLatestRevisionId !== previousLatestRevisionId
+    ) {
+      throw new HttpError(
+        409,
+        "workflow_definition_update_outdated_view: the expected latest revision is not the current highest one",
+        { code: UPDATE_OUTDATED_VIEW_CODE },
+      );
+    }
 
     await writer
       .update(workflowDefinitions)
@@ -338,7 +391,11 @@ export async function updateWorkflowDefinition(
       actor: options?.actor,
       restoredFromRevisionId: internalRestore?.restoredFromRevisionId,
     });
-    return mapWorkflowDefinition(afterRow);
+
+    // [S7-1b] 같은 트랜잭션 안·커밋 전에 쓰기 뒤의 최신을 다시 읽는다(무변경 저장은 개정 행이
+    //   없어 그대로). 커밋 뒤 재읽기 금지 — 다른 사람의 쓰기를 제 것으로 오인할 수 있다(계획 4번).
+    const latestRevisionId = await selectLatestRevisionId(writer, afterRow.companyId, afterRow.id);
+    return { ...mapWorkflowDefinition(afterRow), latestRevisionId, previousLatestRevisionId };
   };
 
   if (is(db, PgTransaction)) {

@@ -4,6 +4,10 @@ import { assertBoard, getActorInfo } from './authz.js';
 import { workflowDefinitions, type Db } from '@paperwork/db';
 import { eq } from 'drizzle-orm';
 import { workflowService } from '../services/workflow/engine.js';
+import type {
+  WorkflowDefinition,
+  WorkflowDefinitionUpdateResult,
+} from '../services/workflow/types.js';
 import type { WorkflowDefinitionRevisionActor } from '../services/workflow/definition-revisions.js';
 
 function policy(steps: unknown): string {
@@ -36,23 +40,40 @@ export function workflowDefinitionRevisionActor(req: Request): WorkflowDefinitio
 
 /** Serialize the policy comparison with the write; a stale route read cannot remove a new board policy.
  * [S7-1 stage C2, 결정 8] 패치를 명시적으로 받는다 — 복원 경로처럼 req.body 에 steps 가 없는
- * 호출자도 같은 헬퍼를 쓸 수 있다. PATCH 호출자는 검증된 req.body 를 그대로 넘긴다. */
+ * 호출자도 같은 헬퍼를 쓸 수 있다. PATCH 호출자는 검증된 req.body 를 그대로 넘긴다.
+ *
+ * [S7-1b] 검증된 PATCH 본문의 선택 expectedLatestRevisionId 는 정의 패치에서 분리해 쓰기
+ * 옵션으로만 내려간다 — 절대 컬럼 패치(Drizzle set)에 닿지 않고 changedFields 에도 남지 않게
+ * 라우트에서 걷어낸다(stage B). 양 분기(평문/트랜잭션)가 같은 옵션을 전달한다.
+ * 반환값은 store 의 갱신 결과 — 잠긴 트랜잭션 안에서 읽은 개정 id 두 개를 실어 올린다.
+ * (engine.updateDefinition 의 선언 반환형은 WorkflowDefinition | null 로 좁혀 있지만 실제
+ * 반환값은 store 결과를 그대로 전달하므로 항상 id 를 포함한다 — 이 다운캐스트는 안전하다.)
+ */
 export async function updateAuthorizedWorkflowDefinition(
   db: Db,
   id: string,
   req: Request,
-  patch: Partial<Omit<import("../services/workflow/types.js").WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
-) {
+  patch: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">> & {
+    /** [S7-1b] 저장이 시작된 뷰의 최신 개정 id — uuid 또는 null(리비전 없음). */
+    expectedLatestRevisionId?: string | null;
+  },
+): Promise<WorkflowDefinitionUpdateResult | null> {
   // [S7-1 stage B3] 인증된 행위자를 두 분기(평문/트랜잭션)에 같은 값으로 전달한다.
   const actor = workflowDefinitionRevisionActor(req);
-  if (req.actor.type !== 'agent' || patch.steps === undefined) {
-    return workflowService.updateDefinition(db, id, patch, { actor });
+  // [S7-1b] 기대 리비전 id 는 패치에서 제거한다 — undefined 면 옵션에서도 생략해 기존 호출자의
+  //   호출 모양과 완전히 같게 유지한다(mock 계약 포함).
+  const { expectedLatestRevisionId, ...definitionPatch } = patch;
+  const writeOptions = expectedLatestRevisionId === undefined
+    ? { actor }
+    : { actor, expectedLatestRevisionId };
+  if (req.actor.type !== 'agent' || definitionPatch.steps === undefined) {
+    return workflowService.updateDefinition(db, id, definitionPatch, writeOptions) as Promise<WorkflowDefinitionUpdateResult | null>;
   }
   return db.transaction(async tx => {
     const [current] = await tx.select({ steps: workflowDefinitions.stepsJson }).from(workflowDefinitions)
       .where(eq(workflowDefinitions.id, id)).for('update');
     if (!current) return null;
-    assertWorkflowQaConfigWrite(req, patch.steps, current.steps);
-    return workflowService.updateDefinition(tx as unknown as Db, id, patch, { actor });
+    assertWorkflowQaConfigWrite(req, definitionPatch.steps, current.steps);
+    return workflowService.updateDefinition(tx as unknown as Db, id, definitionPatch, writeOptions) as Promise<WorkflowDefinitionUpdateResult | null>;
   });
 }
