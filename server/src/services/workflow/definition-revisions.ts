@@ -537,6 +537,39 @@ export async function recordWorkflowDefinitionRevision(
   });
 }
 
+/**
+ * [S7-1b] 한 회사의 정의별 최신(number 최고) 개정 id 를 회사 스코프 **한 번의 쿼리**로 읽는다.
+ * 리비전이 하나도 없는 정의는 맵에 없다 — 호출자는 null 로 해석한다. 이 조회는 정의 목록보다
+ * 반드시 먼저(await 로) 실행돼야 한다: 두 읽기 사이에 쓰기가 끼어들면 개요가 주는 id 가
+ * 오래된 것이 되어 그 뒤의 저장은 409 로 거부될 뿐(불필요한 거부), 조용한 덮어쓰기는 생기지
+ * 않는다(계획 5번). Promise.all 에 나눠 넣으면 순서가 보장되지 않으므로 단독 await 다.
+ */
+export async function mapLatestRevisionIdsForCompany(
+  db: Db,
+  companyId: string,
+): Promise<Map<string, string>> {
+  const rows = await db
+    .select({
+      workflowDefinitionId: workflowDefinitionRevisions.workflowDefinitionId,
+      id: workflowDefinitionRevisions.id,
+      number: workflowDefinitionRevisions.number,
+    })
+    .from(workflowDefinitionRevisions)
+    .where(eq(workflowDefinitionRevisions.companyId, companyId));
+  const latest = new Map<string, { id: string; number: number }>();
+  for (const row of rows) {
+    const current = latest.get(row.workflowDefinitionId);
+    if (!current || row.number > current.number) {
+      latest.set(row.workflowDefinitionId, { id: row.id, number: row.number });
+    }
+  }
+  const latestIds = new Map<string, string>();
+  for (const [workflowDefinitionId, { id }] of latest) {
+    latestIds.set(workflowDefinitionId, id);
+  }
+  return latestIds;
+}
+
 /** 한 회사 스코프로 정의의 개정을 최신(number)부터 나열한다. */
 export async function listWorkflowDefinitionRevisions(
   db: Db,

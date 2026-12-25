@@ -39,9 +39,19 @@ POST /api/companies/{companyId}/workflows
 ```
 PATCH /api/workflows/{workflowId}
 {
-  "name": "Weekly briefing v2"
+  "name": "Weekly briefing v2",
+  "expectedLatestRevisionId": "{latestRevisionId or null}"
 }
 ```
+
+`expectedLatestRevisionId` is optional: send the `latestRevisionId` of the workflow row you started
+editing from, or `null` when that row had no revision yet. If the workflow definition was changed
+elsewhere in the meantime — another tab of the same person or a server-side setting can be the cause
+— the save is refused with 409 and `details.code`
+`workflow_definition_update_outdated_view` and nothing is written. A successful answer carries
+`latestRevisionId` and `previousLatestRevisionId`, both read inside the update transaction. Callers
+that do not send the field keep the previous last-write-wins behavior and can still overwrite a
+newer change; agents and scripts currently rely on this.
 
 ### Delete Workflow
 
@@ -57,7 +67,9 @@ Deletes the workflow definition.
 GET /api/companies/{companyId}/workflows/overview
 ```
 
-Returns a summary of workflows and their recent run states.
+Returns a summary of workflows and their recent run states. Each workflow entry also carries
+`latestRevisionId`, the id of its newest definition revision (`null` when it has none) — send it
+back as `expectedLatestRevisionId` on the next update to refuse saving over a newer change.
 
 ## Workflow Tools
 
