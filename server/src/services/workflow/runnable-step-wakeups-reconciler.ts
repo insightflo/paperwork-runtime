@@ -22,15 +22,28 @@ import { hasActiveWorkflowReworkIteration } from "./rework-liveness.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { MISSION_RUNTIME_WORK_BLOCKING_STATUSES } from "../missions/mission-runtime-admission.js";
 
+/** [S1-38 ended-run recheck] Narrows a reconciliation pass to one workflow run and one
+ *  step. It only adds `workflowRuns.id = scope.workflowRunId` to the candidate WHERE and
+ *  filters the pending steps to `scope.stepRunId`: every guard, the settling cutoff and
+ *  the result shape stay exactly as they are, and without a scope the behaviour is
+ *  identical to the periodic tick. A call right after a run ended is just one more caller
+ *  of the same tick — no new authority, no new wake path. */
+export type RunnableStepWakeupScope = { workflowRunId: string; stepRunId: string };
+
 export async function reconcileRunnableWorkflowStepWakeups(
   db: Db,
   settlingMinutes: number = 5,
+  scope?: RunnableStepWakeupScope,
 ): Promise<ReconciliationResult[]> {
   const settlingCutoff = new Date(Date.now() - settlingMinutes * 60 * 1000);
   const candidates = await db
     .select()
     .from(workflowRuns)
-    .where(and(eq(workflowRuns.status, "running"), lt(workflowRuns.startedAt, settlingCutoff)));
+    .where(and(
+      eq(workflowRuns.status, "running"),
+      lt(workflowRuns.startedAt, settlingCutoff),
+      ...(scope ? [eq(workflowRuns.id, scope.workflowRunId)] : []),
+    ));
 
   const results: ReconciliationResult[] = [];
   for (const run of candidates) {
@@ -53,7 +66,8 @@ export async function reconcileRunnableWorkflowStepWakeups(
       })) continue;
 
       const runSteps = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id));
-      const pending = runSteps.filter((step) => step.status === "pending" && step.issueId);
+      const pending = runSteps.filter((step) => step.status === "pending" && step.issueId
+        && (!scope || step.id === scope.stepRunId));
       if (pending.length === 0) continue;
 
       const definition = await db
