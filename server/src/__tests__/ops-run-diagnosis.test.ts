@@ -914,7 +914,7 @@ const SERVER_WRITTEN_WAKE_REASONS: readonly string[] = [
   "heartbeat.disabled", "heartbeat.wakeOnDemand.disabled",
   // comment / approval / telegram wakes
   "issue_comment_mentioned", "issue_commented", "issue_reopened_via_comment",
-  "approval_approved", "telegram_ops_chat_message",
+  "approval_approved", "telegram_ops_chat_message", "collab_thread_message",
   // operator decision / mission owner wakes
   "operator_decision_resolved", "operator_decision_resolved_assignee_wakeup",
   "mission_owner_planning_issue_created", "mission_owner_plan_rework_requested",

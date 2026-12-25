@@ -228,6 +228,7 @@ const LISTED_WAKE_REASONS = new Set([
   "issue_reopened_via_comment",
   "approval_approved",
   "telegram_ops_chat_message",
+  "collab_thread_message",
   // operator decision / mission owner wakes
   "operator_decision_resolved",
   "operator_decision_resolved_assignee_wakeup",
