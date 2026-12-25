@@ -18,6 +18,7 @@ import {
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { syncWorkflowRunState } from "./dag-engine.js";
 import { setWorkflowStepRunStatus } from "./step-status-fencing.js";
+import { updateWorkflowRunStatus } from "./workflow-store.js";
 import { reconcileReplacementStarts } from "./replacement-start-reconciler.js";
 import { reconcileAcceptedToolRecoveries } from "./tool-recovery-delivery.js";
 import type { ReconciliationResult } from "./reconciler.js";
@@ -280,8 +281,9 @@ async function endLostRetryAttempt(db: Db, candidate: OrphanDispatchingRow, now:
       },
       expectedStatuses: [stepRun.status],
     });
-    await tx.update(workflowRuns).set({ startedAt: now })
-      .where(eq(workflowRuns.id, candidate.workflowRunId));
+    // Refreshes startedAt through the designated workflow-run writer (the run-status write
+    // chokepoint); the status is `running` already, checked under this transaction's lock.
+    await updateWorkflowRunStatus(tx, candidate.workflowRunId, "running");
     // One event for the record only; the idempotency key covers a second pass that sees
     // the same loss again (same dispatch token from the locked step row).
     await tx.insert(workflowTransitionEvents).values({
