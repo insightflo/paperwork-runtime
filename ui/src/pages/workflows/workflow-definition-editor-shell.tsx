@@ -260,10 +260,11 @@ export function WorkflowDefinitionEditorShell({
             </div>
           </div>
           {/* [B1] 패널 수명을 워크플로 신원에 묶는다 — 신원 변경 시 상태/시크릿 재마운트 초기화. */}
-          <WorkflowWebhookPanel key={editingWorkflow.id} workflowId={editingWorkflow.id} />
-          {/* [S7-1 U3] 정의 이력 패널 — 웹훅 패널과 같은 방식(같은 key)으로 신원에 묶는다. */}
+          {/* [S7-1 #1695] 같은 부모의 형제끼리는 key 가 서로 달라야 한다 — 두 패널이 같은 key 를 쓰면 React 가 갱신 때 형제를 복제/유실한다. 접두어로 구분하고, 신원(id) 변화 시 재마운트는 그대로다. */}
+          <WorkflowWebhookPanel key={`webhook-${editingWorkflow.id}`} workflowId={editingWorkflow.id} />
+          {/* [S7-1 U3] 정의 이력 패널 — 웹훅 패널과 같은 방식(신원에 묶은 key)으로 마운트하되, 형제와 겹치지 않는 접두어를 쓴다. */}
           <WorkflowHistoryPanel
-            key={editingWorkflow.id}
+            key={`history-${editingWorkflow.id}`}
             workflowId={editingWorkflow.id}
             reloadToken={historyReloadToken}
             tableActionPending={tableActionPending}
