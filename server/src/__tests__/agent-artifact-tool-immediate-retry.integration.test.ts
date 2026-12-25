@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { activityLog, agentWakeupRequests, heartbeatRuns, issues, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { agentArtifactFixture } from "./helpers/agent-artifact-tool-fixture.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import { executeAgentArtifactTool } from "../services/workflow/agent-artifact-tool.js";
@@ -211,6 +211,55 @@ async function orphanClearedEvents(w: World) {
     eq(workflowTransitionEvents.workflowStepRunId, w.stepRunId),
     eq(workflowTransitionEvents.eventType, "workflow_retry_dispatching_orphan_cleared"),
   ));
+}
+
+// ── S1-18/S1-25 round 3: a lost retry comes back at most three times, then its attempt
+// is a counted failure ──
+
+const LOST_ATTEMPT_EVENT = "workflow_retry_lost_attempt_failed";
+
+async function lostAttemptEvents(w: World) {
+  return w.db.select().from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.workflowStepRunId, w.stepRunId),
+    eq(workflowTransitionEvents.eventType, LOST_ATTEMPT_EVENT),
+  ));
+}
+
+/** Every durable retry wake of this step (one per start of any retry number). */
+async function retryStarts(w: World) {
+  return w.db.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(
+    eq(agentWakeupRequests.workflowStepRunId, w.stepRunId),
+    sql`${agentWakeupRequests.idempotencyKey} like 'workflow-step-retry:%'`,
+  ));
+}
+
+/** Moves the finishedAt/completedAt evidence of the lost attempt past the grace. */
+async function ageLostRunEvidence(w: World) {
+  const past = new Date(Date.now() - 9 * 60_000);
+  await w.db.update(heartbeatRuns).set({ finishedAt: past })
+    .where(and(eq(heartbeatRuns.companyId, w.f.companyId), sql`${heartbeatRuns.finishedAt} is not null`));
+  await w.db.update(issues).set({ completedAt: past })
+    .where(and(eq(issues.id, w.issueId), sql`${issues.completedAt} is not null`));
+}
+
+/** Dispatches retry number 1, then loses it three times (three counted returns). */
+async function loseThreeTimes(w: World) {
+  for (let loss = 0; loss < 3; loss++) {
+    const wakes = await wakesWithRetryNumber(w, 1);
+    const live = wakes.filter((row) => ! ["failed", "completed"].includes(row.status)).at(-1) ?? wakes.at(-1)!;
+    const [run] = await runsForWake(w, live.id);
+    await loseRun(w, run!.id, live.id);
+    await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
+    await reconcileDueWorkflowStepRetries(w.db);
+  }
+  expect(await orphanRevertEvents(w)).toHaveLength(3);
+  expect((await readStep(w.db, w.stepRunId)).retryCount).toBe(1);
+  // The fourth loss happens with three returns already recorded.
+  const wakes = await wakesWithRetryNumber(w, 1);
+  const live = wakes.filter((row) => ! ["failed", "completed"].includes(row.status)).at(-1) ?? wakes.at(-1)!;
+  const [run] = await runsForWake(w, live.id);
+  await loseRun(w, run!.id, live.id);
+  await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
 }
 
 describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)", () => {
@@ -539,21 +588,21 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
     }
   });
 
-  // ── fk_e729c12a28a4: a running step with an issue never loses its retry ──
+  // ── S1-18 + S1-25 round 3: a lost retry comes back at most three times ──
   //
-  // P1 (1): the settlement sync can resolve without moving a running step — a QA-gate
-  // step whose issue is done without an official verdict is kept at running by the
-  // validation rule, and a graphWorkProductRequired step with no registered work product
-  // is held at running by the dependency gate. The orphan pass must revert such a step
-  // to waiting (pending + a waiting retry) instead of clearing the mark.
+  // P1 (1) revisited: a running step whose issue is done without the evidence the sync
+  // needs (QA verdict, required work product) no longer goes back to waiting for ever.
+  // Rule 2 settles it through the sync first; rule 3 (END) then ends the attempt as one
+  // counted failure once the late-evidence grace has passed, and the ordinary retry pass
+  // does the counting. Tests K and L follow the round-3 rules.
 
-  it("K: a lost QA-gate step whose done issue has no verdict is reverted to waiting with its retry", async () => {
+  it("K: a lost QA-gate step whose done issue has no verdict ends as one counted failure after the evidence grace", async () => {
     const w = await seedImmediateRetry({ qaStepPatch: { type: "qa" } });
     const { run: dispatchedRun, wake } = await dispatchDueRetry(w);
     const run = await ensureRunning(w, dispatchedRun);
     expect((await callTool(w, run.id)).status).toBe(200);
-    // The issue is done with no official verdict, so the settlement sync that runs
-    // before the revert deliberately leaves the step at running.
+    // The issue is done with no official verdict: the settlement sync cannot complete
+    // the step, so END is the only way out — but not while the grace is open.
     await w.db.update(issues).set({ status: "done", completedAt: new Date() })
       .where(eq(issues.id, w.issueId));
     await loseRun(w, run.id, wake.id);
@@ -561,77 +610,139 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
 
     await reconcileDueWorkflowStepRetries(w.db);
 
-    const after = await readStep(w.db, w.stepRunId);
-    // Red at cececce38: running with the mark cleared. The mark must survive.
-    expect(after.status).toBe("pending");
-    expect(after.startedAt).toBeNull();
-    expect(retryOf(after)).toMatchObject({ retryNumber: 1, maxRetries: 2 });
-    // The revert itself went running -> pending + waiting, and never cleared.
-    const reverted = await orphanRevertEvents(w);
-    expect(reverted).toHaveLength(1);
-    expect(reverted[0]!.fromStatus).toBe("running");
-    expect(reverted[0]!.toStatus).toBe("pending");
+    const withinGrace = await readStep(w.db, w.stepRunId);
+    expect(withinGrace.status).toBe("running");
+    expect(retryOf(withinGrace)).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+    expect((withinGrace.metadata as Record<string, unknown>).workflowRetryDispatchingAt).toBeTruthy();
+    expect(await lostAttemptEvents(w)).toHaveLength(0);
+    expect(await orphanRevertEvents(w)).toHaveLength(0);
     expect(await orphanClearedEvents(w)).toHaveLength(0);
-    // Acceptance C (done state): the same pass re-dispatched the preserved retry exactly
-    // once through the existing bounded retry wake path (the issue is resumable for a
-    // retry wake); the next pass adds no further wake while that run is live.
-    expect(retryOf(after)!.state).toBe("dispatching");
-    const wakes = await wakesWithRetryNumber(w, 1);
-    expect(wakes).toHaveLength(2);
-    expect(await runsForWake(w, wakes.find((row) => row.id !== wake.id)!.id)).toHaveLength(1);
+
+    await ageLostRunEvidence(w);
     await reconcileDueWorkflowStepRetries(w.db);
-    expect(await wakesWithRetryNumber(w, 1)).toHaveLength(2);
-    expect(retryOf(await readStep(w.db, w.stepRunId))!.state).toBe("dispatching");
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("failed");
+    expect(after.retryCount).toBe(1);
+    // A QA step type is never retried by the ordinary pass, so this one counted
+    // failure is the end of the step.
+    expect((after.metadata as Record<string, unknown>).workflowRetry).toBeUndefined();
+    expect(await lostAttemptEvents(w)).toHaveLength(1);
+    // Binding note 3: the dispatch error fields and the activity log entry.
+    expect(after.lastDispatchErrorSummary).toBe("retry_run_lost");
+    expect(after.lastDispatchErrorAt).not.toBeNull();
+    const audits = await w.db.select().from(activityLog).where(and(
+      eq(activityLog.companyId, w.f.companyId),
+      eq(activityLog.action, "workflow.retry_lost_attempt_failed"),
+      eq(activityLog.entityType, "workflow_step_run"),
+      eq(activityLog.entityId, w.stepRunId),
+    ));
+    expect(audits).toHaveLength(1);
+    // No start of the old or a new number: the bound holds.
+    expect(await retryStarts(w)).toHaveLength(1);
+    expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
   });
 
-  it("K: a lost step held at running by the work-product gate is reverted to waiting with its retry", async () => {
+  it("K: a lost step held by the work-product gate ends as one counted failure and the next number is dispatched", async () => {
     const w = await seedImmediateRetry({ qaStepPatch: { graphWorkProductRequired: true } });
     const { run: dispatchedRun, wake } = await dispatchDueRetry(w);
     const run = await ensureRunning(w, dispatchedRun);
     expect((await callTool(w, run.id)).status).toBe(200);
     // The issue is done but the required work product was never registered, so the
-    // settlement sync holds the step at running through the dependency gate.
+    // settlement sync holds the step and END must end the attempt.
     await w.db.update(issues).set({ status: "done", completedAt: new Date() })
       .where(eq(issues.id, w.issueId));
     await loseRun(w, run.id, wake.id);
     await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
 
     await reconcileDueWorkflowStepRetries(w.db);
+    expect(await lostAttemptEvents(w)).toHaveLength(0);
+
+    await ageLostRunEvidence(w);
+    await reconcileDueWorkflowStepRetries(w.db);
 
     const after = await readStep(w.db, w.stepRunId);
-    // Red at cececce38: running with the mark cleared. The mark must survive.
     expect(after.status).toBe("pending");
-    expect(after.startedAt).toBeNull();
-    expect(retryOf(after)).toMatchObject({ retryNumber: 1, maxRetries: 2 });
-    const reverted = await orphanRevertEvents(w);
-    expect(reverted).toHaveLength(1);
-    expect(reverted[0]!.fromStatus).toBe("running");
-    expect(reverted[0]!.toStatus).toBe("pending");
+    expect(after.retryCount).toBe(2);
+    expect(retryOf(after)).toMatchObject({ retryNumber: 2, maxRetries: 2 });
+    expect(await lostAttemptEvents(w)).toHaveLength(1);
+    expect(await orphanRevertEvents(w)).toHaveLength(0);
     expect(await orphanClearedEvents(w)).toHaveLength(0);
-    // Acceptance C (done state): same shape as the QA-gate variant above.
-    expect(retryOf(after)!.state).toBe("dispatching");
-    const wakes = await wakesWithRetryNumber(w, 1);
-    expect(wakes).toHaveLength(2);
-    expect(await runsForWake(w, wakes.find((row) => row.id !== wake.id)!.id)).toHaveLength(1);
+    // (The dispatch error fields are asserted in the QA-gate variant above: there the
+    // ordinary pass never retries, so the scheduler reset does not clear them.)
+
+    // The counted failure released the next number; the next pass dispatches it once.
     await reconcileDueWorkflowStepRetries(w.db);
-    expect(await wakesWithRetryNumber(w, 1)).toHaveLength(2);
-    expect(retryOf(await readStep(w.db, w.stepRunId))!.state).toBe("dispatching");
+    expect(await retryStarts(w)).toHaveLength(2);
+    const second = await ensureRunning(w, (await runsForWake(w, (await wakesWithRetryNumber(w, 2))[0]!.id))[0]!);
+    expect((await callTool(w, second.id)).status).toBe(200);
+
+    // The second number is lost the same way (issue done without the work product):
+    // one more counted failure, then exhaustion. The starts stay inside the bound.
+    await w.db.update(issues).set({ status: "done", completedAt: new Date(Date.now() - 10 * 60_000) })
+      .where(eq(issues.id, w.issueId));
+    await loseRun(w, second.id, (await wakesWithRetryNumber(w, 2))[0]!.id);
+    await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
+    await ageLostRunEvidence(w);
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const exhausted = await readStep(w.db, w.stepRunId);
+    expect(exhausted.status).toBe("failed");
+    expect(exhausted.retryCount).toBe(2);
+    expect((exhausted.metadata as Record<string, unknown>).workflowRetryExhaustion)
+      .toEqual({ attempts: 3, maxRetries: 2 });
+    expect(await lostAttemptEvents(w)).toHaveLength(2);
+    expect(await retryStarts(w)).toHaveLength(2);
   });
 
-  // P1 (2): the issue status changes between the settlement helper's unlocked read and
-  // the locked revert. The helper has already read todo (so no settlement sync runs);
-  // the revert re-reads the issue after the change. A running step that has an issue
-  // still goes back to waiting — the mark is never cleared while an issue exists.
+  it("B: a verdict that arrives inside the grace completes the step instead of ending the attempt", async () => {
+    const w = await seedImmediateRetry({ qaStepPatch: { type: "qa" } });
+    const { run: dispatchedRun, wake } = await dispatchDueRetry(w);
+    const run = await ensureRunning(w, dispatchedRun);
+    expect((await callTool(w, run.id)).status).toBe(200);
+    await w.db.update(issues).set({ status: "done", completedAt: new Date() })
+      .where(eq(issues.id, w.issueId));
+    await loseRun(w, run.id, wake.id);
+    await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
+    const step = await readStep(w.db, w.stepRunId);
+
+    // The official verdict arrives while the grace is still open (structured event,
+    // bound to this step/issue and the lost run that produced the work).
+    await w.db.insert(workflowTransitionEvents).values({
+      companyId: w.f.companyId, workflowRunId: w.runId, workflowStepRunId: w.stepRunId,
+      issueId: w.issueId, heartbeatRunId: run.id, executionGeneration: step.executionGeneration,
+      eventType: "workflow_validation_verdict", layer: "workflow_validation",
+      verdict: "pass", decision: "pass", reason: "workflow_api", reasonCode: "workflow_api",
+      idempotencyKey: `verdict-late:${w.stepRunId}`,
+      payload: { kind: "workflow_validation_verdict", issueId: w.issueId, verdict: "pass" },
+    });
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.status).toBe("completed");
+    expect(after.completedAt).not.toBeNull();
+    expect((after.metadata as Record<string, unknown>).workflowRetry).toBeUndefined();
+    expect(await lostAttemptEvents(w)).toHaveLength(0);
+    expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
+    expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+  });
+
+  // P1 (2): the issue status changes between the settlement's unlocked read and the
+  // locked re-check. The first pass must change nothing (the mark survives); the next
+  // pass settles the attempt through rules 2 and 3 — never a waiting retry with the old
+  // number.
   for (const status of ["done", "blocked", "cancelled", "in_review"] as const) {
-    it(`L: an issue that turns ${status} between the pre-read and the locked revert is never cleared`, async () => {
+    it(`L: an issue that turns ${status} between the read and the lock is settled on the next pass`, async () => {
       const w = await seedImmediateRetry();
       const { run: dispatchedRun, wake } = await dispatchDueRetry(w);
       const run = await ensureRunning(w, dispatchedRun);
       expect((await callTool(w, run.id)).status).toBe(200);
       await loseRun(w, run.id, wake.id);
       await sweepOrphanedLocks(w.db, { now: new Date(), graceMs: 120_000 });
-      // The sweep released the lost run's issue back to todo: the helper reads todo and
-      // skips the settlement sync; the revert below then blocks on the run row lock.
+      // The sweep released the lost run's issue back to todo: the settlement reads todo
+      // and takes the returnable branch; the locked re-check below then blocks on the
+      // run row lock while we flip the issue.
       expect((await readIssue(w.db, w.issueId)).status).toBe("todo");
       const runId = (await readStep(w.db, w.stepRunId)).workflowRunId;
       let pass: Promise<unknown> | null = null;
@@ -639,8 +750,8 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
         await tx.select({ id: workflowRuns.id }).from(workflowRuns)
           .where(eq(workflowRuns.id, runId)).for("update");
         pass = reconcileDueWorkflowStepRetries(w.db, new Date());
-        // Deterministic race: wait until the revert is blocked on our row lock — the
-        // helper's unlocked issue read has then already happened — then flip the issue.
+        // Deterministic race: wait until the settlement is blocked on our row lock —
+        // the unlocked issue read has then already happened — then flip the issue.
         const [self] = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
         await vi.waitFor(async () => {
           const waiting = await tx.execute<{ pid: number }>(sql`select pid from pg_stat_activity
@@ -654,40 +765,69 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
       });
       await pass;
 
+      // First pass: nothing changed, the mark is still there.
       const after = await readStep(w.db, w.stepRunId);
-      // Red at cececce38: running with the mark cleared. The mark must survive.
-      expect(after.status).toBe("pending");
-      expect(after.startedAt).toBeNull();
-      expect(retryOf(after)).toMatchObject({ retryNumber: 1, maxRetries: 2 });
-      // The revert itself went running -> pending + waiting, and never cleared.
-      const reverted = await orphanRevertEvents(w);
-      expect(reverted).toHaveLength(1);
-      expect(reverted[0]!.fromStatus).toBe("running");
-      expect(reverted[0]!.toStatus).toBe("pending");
+      expect(after.status).toBe("running");
+      expect(retryOf(after)).toMatchObject({ state: "dispatching", retryNumber: 1, maxRetries: 2 });
+      expect((after.metadata as Record<string, unknown>).workflowRetryDispatchingAt).toBeTruthy();
+      expect(await orphanRevertEvents(w)).toHaveLength(0);
       expect(await orphanClearedEvents(w)).toHaveLength(0);
+      expect(await lostAttemptEvents(w)).toHaveLength(0);
 
-      if (status === "cancelled" || status === "in_review") {
-        // Acceptance B/C: the step ends the pass waiting and keeps waiting for an issue
-        // state that can still change; no wake and no agent start while it does.
-        expect(retryOf(after)!.state).toBe("waiting");
-        expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
-        await reconcileDueWorkflowStepRetries(w.db);
-        const still = await readStep(w.db, w.stepRunId);
-        expect(still.status).toBe("pending");
-        expect(retryOf(still)!.state).toBe("waiting");
-        expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
+      // Next pass: rules 2 and 3 settle the attempt; no waiting retry with the old
+      // number is left behind.
+      await reconcileDueWorkflowStepRetries(w.db);
+      const settled = await readStep(w.db, w.stepRunId);
+      if (status === "done") {
+        // A plain agent step with a done issue has its evidence: the sync completes it.
+        expect(settled.status).toBe("completed");
+        expect((settled.metadata as Record<string, unknown>).workflowRetry).toBeUndefined();
+        expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+        return;
+      }
+      // blocked / cancelled / in_review: the sync fails the step and the ordinary
+      // retry pass counts exactly one failure.
+      expect(settled.retryCount).toBe(2);
+      expect(retryOf(settled)!.retryNumber).toBe(2);
+      expect(await orphanRevertEvents(w)).toHaveLength(0);
+      if (status === "blocked") {
+        expect(settled.status).toBe("pending");
+        expect(retryOf(settled)!.state).toBe("dispatching");
+        expect(await wakesWithRetryNumber(w, 2)).toHaveLength(1);
       } else {
-        // done/blocked: the revert went back to waiting and the same pass re-dispatched
-        // the preserved retry exactly once (the existing bounded retry wake path, the
-        // same designed behavior as H blocked); the next pass adds no further wake.
-        expect(retryOf(after)!.state).toBe("dispatching");
-        const wakes = await wakesWithRetryNumber(w, 1);
-        expect(wakes).toHaveLength(2);
-        expect(await runsForWake(w, wakes.find((row) => row.id !== wake.id)!.id)).toHaveLength(1);
-        await reconcileDueWorkflowStepRetries(w.db);
-        expect(await wakesWithRetryNumber(w, 1)).toHaveLength(2);
-        expect(retryOf(await readStep(w.db, w.stepRunId))!.state).toBe("dispatching");
+        // cancelled / in_review: the waiting retry is not started, as on main.
+        expect(settled.status).toBe("pending");
+        expect(retryOf(settled)!.state).toBe("waiting");
+        expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
       }
     });
   }
+
+  it("H: stale lock fields on the issue do not stop the next number from starting and using the tool", async () => {
+    const w = await seedImmediateRetry();
+    const { run: dispatchedRun, wake } = await dispatchDueRetry(w);
+    const run = await ensureRunning(w, dispatchedRun);
+    expect((await callTool(w, run.id)).status).toBe(200);
+    await loseThreeTimes(w);
+
+    // The issue is left with lock fields naming the run that was just lost.
+    await w.db.update(issues).set({
+      status: "in_progress", checkoutRunId: run.id, executionRunId: run.id,
+      executionLockedAt: new Date(),
+    }).where(eq(issues.id, w.issueId));
+
+    await reconcileDueWorkflowStepRetries(w.db);
+
+    // END cleared the lock fields of the ended run and counted the failure; the next
+    // number starts and the run can use the artifact tool.
+    const after = await readStep(w.db, w.stepRunId);
+    expect(after.retryCount).toBe(2);
+    expect(await lostAttemptEvents(w)).toHaveLength(1);
+    const [nextWake] = await wakesWithRetryNumber(w, 2);
+    expect(nextWake).toBeTruthy();
+    const nextRun = await ensureRunning(w, (await runsForWake(w, nextWake!.id))[0]!);
+    const response = await callTool(w, nextRun.id);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect((await readIssue(w.db, w.issueId)).executionRunId).toBe(nextRun.id);
+  });
 });
