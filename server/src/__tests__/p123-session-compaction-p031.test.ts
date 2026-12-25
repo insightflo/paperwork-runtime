@@ -38,7 +38,7 @@ async function seedPiAgent(db: Db, runtimeConfig: Record<string, unknown> = {}) 
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "P1-23", issuePrefix: `P123${companyId.slice(0, 3)}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(companies).values({ id: companyId, name: "P1-23", issuePrefix: `P123${companyId.slice(0, 8)}`, requireBoardApprovalForNewAgents: false });
   const [agent] = await db.insert(agents).values({
     id: agentId, companyId, name: "Pi Agent", role: "engineer", status: "active",
     adapterType: "pi_local", adapterConfig: {}, permissions: {}, runtimeConfig,

@@ -29,7 +29,7 @@ async function seedParentRun(db: Db, sessionFile: string) {
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "Replay Co", issuePrefix: `RP${companyId.slice(0, 3)}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(companies).values({ id: companyId, name: "Replay Co", issuePrefix: `RP${companyId.slice(0, 8)}`, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({
     id: agentId, companyId, name: "Replay Agent", role: "engineer", status: "active",
     adapterType: "pi_local", adapterConfig: {}, runtimeConfig: {}, permissions: {},

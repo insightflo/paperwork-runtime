@@ -37,7 +37,7 @@ async function seed(db: Db, maxSessionMessages: number | null) {
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "Turn Budget", issuePrefix: `TB${companyId.slice(0, 3)}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(companies).values({ id: companyId, name: "Turn Budget", issuePrefix: `TB${companyId.slice(0, 8)}`, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({
     id: agentId, companyId, name: "Turn Budget Agent", role: "engineer", status: "active",
     adapterType: "pi_local", adapterConfig: {}, permissions: {},
