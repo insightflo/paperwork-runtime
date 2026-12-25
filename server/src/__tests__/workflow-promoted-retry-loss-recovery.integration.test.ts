@@ -131,7 +131,8 @@ describeEP("a lost promoted retry is recovered by only the periodic jobs", () =>
    * 3. the busy run ends and the real queue promotion turns the wake into a run,
    *    starts the issue (in_progress, checkoutRunId = run) and moves the step to running.
    */
-  async function seedPromotedRetry() {
+  async function seedPromotedRetry(opts: { maxRetries?: number } = {}) {
+    const maxRetries = opts.maxRetries ?? 2;
     const agentId = randomUUID();
     const missionId = randomUUID();
     const workflowId = randomUUID();
@@ -145,7 +146,7 @@ describeEP("a lost promoted retry is recovered by only the periodic jobs", () =>
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "loss mission", status: "active" });
     await db.insert(workflowDefinitions).values({
       id: workflowId, companyId, name: `WF-${stepId}`,
-      stepsJson: [{ id: stepId, name: "Worker", agentId, onFailure: "retry", maxRetries: 2, graphRetryDelaySeconds: 1 }],
+      stepsJson: [{ id: stepId, name: "Worker", agentId, onFailure: "retry", maxRetries, graphRetryDelaySeconds: 1 }],
     });
     await db.insert(workflowRuns).values({
       id: runId, companyId, workflowId, missionId, status: "running", triggeredBy: "test",
@@ -159,7 +160,7 @@ describeEP("a lost promoted retry is recovered by only the periodic jobs", () =>
       workflowRunId: runId, stepId, issueId, status: "pending", retryCount: 1, executionGeneration: 3,
       metadata: {
         workflowRetry: {
-          state: "waiting", retryNumber: 1, maxRetries: 2,
+          state: "waiting", retryNumber: 1, maxRetries,
           nextEligibleAt: new Date(Date.now() - 60_000).toISOString(),
           sourceRequestId: null, sourceCompletedAt: null, lastErrorSummary: "boom",
         },
@@ -472,5 +473,106 @@ describeEP("a lost promoted retry is recovered by only the periodic jobs", () =>
         .set({ experimental: { enableHeartbeatFinalizationV1: false } })
         .where(eq(instanceSettings.singletonKey, "default"));
     }
+  });
+
+  // ── S1-18 + S1-25 round 3: a lost retry comes back at most three times ──
+  // [seed contract] identical to the promoted world above (real dispatch, real queue
+  //   promotion, real periodic jobs); only the loss count differs.
+
+  async function lostAttemptEvents(stepRunId: string) {
+    return db.select().from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, companyId),
+      eq(workflowTransitionEvents.workflowStepRunId, stepRunId),
+      eq(workflowTransitionEvents.eventType, "workflow_retry_lost_attempt_failed"),
+    ));
+  }
+
+  /** Loses the newest live attempt of one retry number and sweeps its issue free. */
+  async function loseLatestAttempt(w: Awaited<ReturnType<typeof seedPromotedRetry>>, retryNumber: number) {
+    const runs = await runsForIssue(w.issueId);
+    const run = runs.find((row) => row.status === "queued" || row.status === "running") ?? runs.at(-1)!;
+    const wakes = await wakesWithKey(w.stepRunId, retryNumber);
+    const wake = wakes.find((row) => row.runId === run.id)
+      ?? wakes.filter((row) => !["failed", "completed"].includes(row.status)).at(-1)
+      ?? wakes.at(-1)!;
+    const dispatchingAt = await loseAttempt({ stepRunId: w.stepRunId, heartbeatRunId: run.id, wakeId: wake.id });
+    await sweepOrphanedLocks(db, { now: new Date(), graceMs: SWEEP_GRACE_MS });
+    return dispatchingAt;
+  }
+
+  it("A: three losses return, the fourth ends the attempt as one counted failure, and the new number counts from zero up to exhaustion", async () => {
+    const w = await seedPromotedRetry();
+
+    // Three losses of retry number 1: each returns to waiting (a revert event) and
+    // the same number is started once more by the ordinary dispatch path.
+    for (let loss = 0; loss < 3; loss++) {
+      await loseLatestAttempt(w, 1);
+      await reconcileWorkflow(db, { timeoutMinutes: 60 });
+    }
+    expect(await revertEvents(w.stepRunId)).toHaveLength(3);
+    expect((await readStep(w.stepRunId)).retryCount).toBe(1);
+    expect(await wakesWithKey(w.stepRunId, 1)).toHaveLength(4);
+
+    // The fourth loss: the limit of three returns is reached, so END turns the
+    // attempt into one counted failure and the retry pass schedules number 2.
+    await loseLatestAttempt(w, 1);
+    await reconcileWorkflow(db, { timeoutMinutes: 60 });
+    const ended = await readStep(w.stepRunId);
+    expect(ended.status).toBe("pending");
+    expect(ended.retryCount).toBe(2);
+    expect(retryOf(ended)).toMatchObject({ retryNumber: 2, maxRetries: 2 });
+    expect(await lostAttemptEvents(w.stepRunId)).toHaveLength(1);
+    expect((await readIssue(w.issueId)).status).toBe("blocked");
+    // The next number's delay (1s) makes it due on the following pass.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    await reconcileWorkflow(db, { timeoutMinutes: 60 });
+    expect(await wakesWithKey(w.stepRunId, 2)).toHaveLength(1);
+    expect(retryOf(await readStep(w.stepRunId))?.state).toBe("dispatching");
+
+    // The new number counts from zero: three more returns of number 2.
+    for (let loss = 0; loss < 3; loss++) {
+      await loseLatestAttempt(w, 2);
+      await reconcileWorkflow(db, { timeoutMinutes: 60 });
+    }
+    const numberTwoReturns = (await revertEvents(w.stepRunId))
+      .filter((event) => (event.payload as Record<string, unknown>).retryNumber === 2);
+    expect(numberTwoReturns).toHaveLength(3);
+    expect(await wakesWithKey(w.stepRunId, 2)).toHaveLength(4);
+
+    // The fourth loss of number 2: no number is left, the step ends failed with the
+    // exhaustion record. The bound holds: four starts per number, two counted ends.
+    await loseLatestAttempt(w, 2);
+    await reconcileWorkflow(db, { timeoutMinutes: 60 });
+    const final = await readStep(w.stepRunId);
+    expect(final.status).toBe("failed");
+    expect(final.retryCount).toBe(2);
+    expect((final.metadata as Record<string, unknown>).workflowRetryExhaustion)
+      .toEqual({ attempts: 3, maxRetries: 2 });
+    expect(await lostAttemptEvents(w.stepRunId)).toHaveLength(2);
+    expect(await wakesWithKey(w.stepRunId, 1)).toHaveLength(4);
+    expect(await wakesWithKey(w.stepRunId, 2)).toHaveLength(4);
+    expect(await wakesWithKey(w.stepRunId, 3)).toHaveLength(0);
+  });
+
+  it("A: with no retry left the fourth loss ends the attempt with the exhaustion record", async () => {
+    const w = await seedPromotedRetry({ maxRetries: 1 });
+
+    for (let loss = 0; loss < 3; loss++) {
+      await loseLatestAttempt(w, 1);
+      await reconcileWorkflow(db, { timeoutMinutes: 60 });
+    }
+    expect(await revertEvents(w.stepRunId)).toHaveLength(3);
+    expect(await wakesWithKey(w.stepRunId, 1)).toHaveLength(4);
+
+    await loseLatestAttempt(w, 1);
+    await reconcileWorkflow(db, { timeoutMinutes: 60 });
+
+    const final = await readStep(w.stepRunId);
+    expect(final.status).toBe("failed");
+    expect(final.retryCount).toBe(1);
+    expect((final.metadata as Record<string, unknown>).workflowRetryExhaustion)
+      .toEqual({ attempts: 2, maxRetries: 1 });
+    expect(await lostAttemptEvents(w.stepRunId)).toHaveLength(1);
+    expect(await wakesWithKey(w.stepRunId, 2)).toHaveLength(0);
   });
 });
