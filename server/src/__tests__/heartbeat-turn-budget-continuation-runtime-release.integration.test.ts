@@ -30,7 +30,7 @@ async function seed(db: Db) {
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "Runtime Release", issuePrefix: `RR${companyId.slice(0, 3)}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(companies).values({ id: companyId, name: "Runtime Release", issuePrefix: `RR${companyId.slice(0, 8)}`, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({
     id: agentId, companyId, name: "Runtime Release Agent", role: "engineer", status: "active",
     adapterType: "pi_local", adapterConfig: {}, permissions: {}, runtimeConfig: {},
@@ -38,7 +38,7 @@ async function seed(db: Db) {
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "Runtime release mission", status: "active" });
   await db.insert(issues).values({
     id: issueId, companyId, missionId, title: "Runtime release issue", status: "todo",
-    assigneeAgentId: agentId, identifier: `RR-${companyId.slice(0, 3)}`,
+    assigneeAgentId: agentId, identifier: `RR-${companyId.slice(0, 8)}`,
   });
   return { companyId, agentId, missionId, issueId };
 }
