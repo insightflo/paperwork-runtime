@@ -105,7 +105,13 @@ export function evaluateMissionOversightCadence(s: CadenceSnapshot, now: Date): 
   }
   if (live.length || runningSteps.length) {
     const stale = live.filter((hb) => !(hb.allowedIntervalMs > 0) || now.getTime() - hb.observedAt.getTime() >= hb.allowedIntervalMs);
-    const orphaned = runningSteps.filter((step) => !live.some((hb) => hb.stepId === step.id));
+    // [S1-42] A running step without a live heartbeat counts as orphaned only once it has
+    // been running for at least WINDOW_MS since startedAt. A tool step without a progress
+    // policy never gets a heartbeat row, so a step that just started (age < WINDOW_MS) is
+    // not a ghost yet; a step without startedAt keeps the immediate verdict, and stale
+    // heartbeats keep their own rule below.
+    const orphaned = runningSteps.filter((step) => !live.some((hb) => hb.stepId === step.id)
+      && (step.startedAt === null || now.getTime() - step.startedAt.getTime() >= WINDOW_MS));
     if (!stale.length && !orphaned.length) return verdict("RUNNING", "none", "running_with_fresh_heartbeat");
     const ghostEntities: NonNullable<CadenceVerdict["ghostEntities"]> = [
       ...stale.map((hb) => ({ kind: "heartbeat" as const, id: hb.id })), ...orphaned.map((step) => ({ kind: "step" as const, id: step.id }))];
