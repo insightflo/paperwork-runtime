@@ -68,8 +68,8 @@ export async function seedEvaluationFixture(db: Db, options?: { effectKind?: "ho
   const companyId = randomUUID();
   const otherCompanyId = randomUUID();
   await db.insert(companies).values([
-    { id: companyId, name: "Quality Evaluation Co", issuePrefix: `QE${companyId.slice(0, 4)}` },
-    { id: otherCompanyId, name: "Quality Evaluation Other", issuePrefix: `QX${companyId.slice(0, 4)}` },
+    { id: companyId, name: "Quality Evaluation Co", issuePrefix: `QE${companyId.slice(0, 8)}` },
+    { id: otherCompanyId, name: "Quality Evaluation Other", issuePrefix: `QX${companyId.slice(0, 8)}` },
   ]);
   const authorAgentId = randomUUID();
   const verifierAgentId = randomUUID();

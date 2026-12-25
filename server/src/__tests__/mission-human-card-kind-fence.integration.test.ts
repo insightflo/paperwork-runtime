@@ -56,7 +56,7 @@ describeDb("mission human card kind/target fence", () => {
     const agentId = randomUUID();
     const missionId = randomUUID();
     const issueId = randomUUID();
-    await db.insert(companies).values({ id: companyId, name: `Fence ${prefix}`, issuePrefix: `F${prefix}${companyId.slice(0, 3)}` });
+    await db.insert(companies).values({ id: companyId, name: `Fence ${prefix}`, issuePrefix: `F${prefix}${companyId.slice(0, 8)}` });
     await db.insert(agents).values({ id: agentId, companyId, name: `Agent ${prefix}` });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: `Mission ${prefix}`, status: "active" });
     await db.insert(issues).values({ id: issueId, companyId, missionId, title: `Target ${prefix}`, assigneeAgentId: agentId, status: "blocked" });
