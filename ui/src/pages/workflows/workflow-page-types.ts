@@ -50,6 +50,11 @@ export type WorkflowOverviewData = {
     dynamicPlanBootstrapOnly?: boolean;
     runInputs?: WorkflowRunInputOption[];
     legacyMetadata?: Record<string, unknown>;
+    /** [S7-1b B→C] 개요 답의 각 워크플로가 실어 오는 최신 개정 id(리비전이 하나도 없는 정의는
+     *   null — stage B 가 싣는다). 필드가 없는 마운트(테스트 하네스 등)는 undefined 이고
+     *   편집기는 이 경우 저장에 기대 리비전 id 를 아예 실어 보내지 않는다(계획 11번: 필드 없는
+     *   호출자는 기존 마지막-쓰기-이김 동작을 유지한다). */
+    latestRevisionId?: string | null;
     steps: Array<{
       id: string;
       title: string;

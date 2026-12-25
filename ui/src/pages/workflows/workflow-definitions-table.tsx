@@ -1,5 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type JSX } from "react";
 import { Workflow } from "lucide-react";
+import { ApiError } from "../../api/client.js";
 import { EmptyState } from "../../components/EmptyState";
 import { EMPTY_STATE_PRESETS } from "../../components/onboarding/empty-state-presets";
 import { buildManualRunFeedback, findNewRunId, manualRunUnavailableMessage } from "./run-feedback.js";
@@ -118,6 +119,43 @@ function noticeClass(tone: "error" | "info" | "success"): string {
   return "rounded-md border border-cyan-600/25 bg-cyan-500/10 px-2.5 py-1.5 text-xs text-cyan-700 dark:border-cyan-400/25 dark:bg-cyan-400/10 dark:text-cyan-300";
 }
 
+/** [S7-1b A→C] 서버가 오래된 뷰 거부에 쓰는 details.code — 문구가 아닌 이 코드로만 거부를 판별한다. */
+const WORKFLOW_DEFINITION_UPDATE_OUTDATED_VIEW_CODE = "workflow_definition_update_outdated_view";
+
+/** [S7-1b C10] 오래된 뷰 거부 안내 문구. 원인은 "다른 곳"이다 — 같은 사람의 다른 탭이나 서버의
+ *   설정 변경(qa-cap 승인 등)일 수 있으므로 "다른 사람"이라 단정하지 않는다(계획 검토 확정 문구). */
+const OUTDATED_SAVE_VIEW_MESSAGE = "그동안 이 워크플로가 다른 곳에서(같은 사람의 다른 탭이나 서버의 설정 변경) 변경되어 이 저장은 거부되었습니다. 지금 화면의 편집 내용은 저장되지 않았습니다. 필요한 내용을 복사해 둔 뒤 이력에서 변경된 부분을 확인하고, 현재 버전을 다시 열어 편집하세요.";
+
+/** [S7-1b C10] "현재 버전 열기" 확인 문구 — 저장하지 않은 변경 내용이 버려짐을 먼저 알린다. */
+const OUTDATED_SAVE_VIEW_OPEN_CONFIRM = "저장하지 않은 변경 내용은 버려집니다. 현재 버전을 열까요?";
+
+/** [S7-1b C10] 오래된 뷰 거부인가 — 서버가 409 와 함께 실어 오는 details.code 로만 판별한다(문구로 하지 않는다). */
+function isOutdatedViewSaveRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  const body = error.body as { details?: unknown } | null | undefined;
+  const details = body?.details;
+  return typeof details === "object" && details !== null
+    && (details as Record<string, unknown>).code === WORKFLOW_DEFINITION_UPDATE_OUTDATED_VIEW_CODE;
+}
+
+/** [S7-1b C8·C9] 쓰기 답에서 최신 개정 id 를 읽는다 — 계약값은 string(그 개정 위에서) 또는
+ *   null(리비전이 하나도 없는 정의)이고, 답이 id 를 실어 오지 않으면 undefined(= 다음 저장에
+ *   필드를 실지 않는다)다. */
+function readLatestRevisionIdFromAnswer(answer: unknown): string | null | undefined {
+  if (answer === null || answer === undefined || typeof answer !== "object") return undefined;
+  const value = (answer as Record<string, unknown>).latestRevisionId;
+  if (typeof value === "string") return value;
+  if (value === null) return null;
+  return undefined;
+}
+
+/** [S7-1b C9] 쓰기 답의 previousLatestRevisionId 가 초안이 기억한 id 와 같은가(엄격 비교:
+ *   null===null, undefined===undefined) — 일시정지 답이 내 저장 기반 위에서 일어났는지를 가린다. */
+function answerPreviousMatchesSaveBase(answer: unknown, saveBaseRevisionId: string | null | undefined): boolean {
+  if (answer === null || answer === undefined || typeof answer !== "object") return false;
+  return (answer as Record<string, unknown>).previousLatestRevisionId === saveBaseRevisionId;
+}
+
 export function DefinitionsTable({
   workflows,
   companyId,
@@ -186,6 +224,14 @@ export function DefinitionsTable({
   const [runTarget, setRunTarget] = useState<WorkflowOverviewData["workflows"][number] | null>(null);
   const [tableError, setTableError] = useState<string>("");
   const [tableNotice, setTableNotice] = useState<{ tone: "info" | "success"; message: string } | null>(null);
+  // [S7-1b C7] 편집 초안의 저장 기반 — 초안을 채운 행의 최신 개정 id. 페이지 갱신(workflows prop
+  //   변화)은 이 값을 절대 바꾸지 않는다: 갱신된 행에서 id 를 다시 취하면 내 저장과 남의 저장 사이의
+  //   변경을 내 것으로 오인해 다음 저장이 그 위에 조용히 덮어쓴다. 저장 성공 답(8번)과 내 기반
+  //   위에서 일어난 일시정지 답(9번)만 이 값을 바꾼다.
+  const [editingSaveBaseRevisionId, setEditingSaveBaseRevisionId] = useState<string | null | undefined>(undefined);
+  // [S7-1b C10] 오래된 뷰 거부 안내 — 거부된 저장의 대상 워크플로. 초안은 그대로 두고 안내만 띤다.
+  //   "현재 버전 열기"가 엄격 갱신 뒤 초안을 다시 채우면 지워진다.
+  const [outdatedSaveView, setOutdatedSaveView] = useState<{ workflowId: string } | null>(null);
   // [S7-1 R2] 이력 복원 실행 중 — 하나의 모달 동작이다(패널의 확인 대화상자가 페이지를 막는다).
   //   복원된 행이 초안에 들어오거나 요청이 거절되기 전까지 유지되고, 그동안 저장 함수는 곧바로
   //   돌아간다. 커밓 B 의 레코드·요청 번호·pending 마커·대기 효과는 모두 없다.
@@ -208,6 +254,7 @@ export function DefinitionsTable({
   function clearTableFeedback(): void {
     setTableError("");
     setTableNotice(null);
+    setOutdatedSaveView(null);
   }
 
   function applyEditDraft(draft: WorkflowDefinitionEditDraft): void {
@@ -230,6 +277,7 @@ export function DefinitionsTable({
     setEditingFlowInputsText(draft.flowInputsText);
     setEditingFlowEnvVariablesText(draft.flowEnvVariablesText);
     setEditingTestInputPresetsText(draft.testInputPresetsText);
+    setEditingSaveBaseRevisionId(draft.saveBaseRevisionId);
   }
 
   function beginEdit(workflow: WorkflowOverviewData["workflows"][number], options?: { preserveFeedback?: boolean }): void {
@@ -362,6 +410,8 @@ export function DefinitionsTable({
       setGraphShellDismissed(false);
       setEditingWorkflowId(null);
       setPendingWorkflowId(null);
+      // [S7-1b C10] 행이 목록에서 사라졌다(보관 등) — 거부 안내는 그 행의 안내이므로 함께 지운다.
+      setOutdatedSaveView(null);
       onEditingWorkflowChange?.(null);
     }
   }, [editingWorkflowId, onEditingWorkflowChange, workflows]);
@@ -427,23 +477,81 @@ export function DefinitionsTable({
         return;
       }
       const { patch } = patchResult;
-      await updateWorkflow({
+      // [S7-1b C7·C11] 초안이 기억한 기대 리비전 id 를 패치에 실어 보낸다. undefined 면 실지
+      //   않는다 — id 를 실어 오지 않는 마운트의 저장은 기존 동작(검사 없음)을 유지한다. 이 값은
+      //   정의 필드가 아니라 저장 전제 검사여서 서버(stage A)가 패치에서 분리해 준다.
+      const patchWithSaveBase = editingSaveBaseRevisionId === undefined
+        ? patch
+        : { ...patch, expectedLatestRevisionId: editingSaveBaseRevisionId };
+      const answer = await updateWorkflow({
         companyId,
         workflowId,
         id: workflowId,
-        patch,
-        ...patch,
-      });
+        patch: patchWithSaveBase,
+        ...patchWithSaveBase,
+      }) as Record<string, unknown> | null | undefined;
+      // [S7-1b C8] 답의 최신 개정 id 를 곧바로 초안에 반영한다 — 갱신 성공 여부와 무관하게 PATCH
+      //   답에서만 취한다. 갱신된 행에서 취하면 내 저장 뒤에 끼어든 남의 변경을 제 것으로 오인해
+      //   다음 저장이 그 위에 덮어쓴다.
+      setEditingSaveBaseRevisionId(readLatestRevisionIdFromAnswer(answer));
+      setOutdatedSaveView(null);
       await refreshOverview();
       setTableNotice({ tone: "success", message: "저장되었습니다." });
       // [S7-1 U3] 정상 저장 후 열려 있는 이력 목록은 다시 로드된다(토큰 상승).
       setHistoryReloadToken((token) => token + 1);
     } catch (error) {
+      if (isOutdatedViewSaveRefusal(error)) {
+        // [S7-1b C10] 오래된 뷰 거부 — 초안은 그대로 둔다(아무 편집 상태도 되돌리지 않는다)고
+        //   안내만 바꾼다. 서버가 아무 것도 쓰지 않았으므로 화면을 다시 읽지도 않는다.
+        setOutdatedSaveView({ workflowId });
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       setTableError(`수정 실패: ${message}`);
     } finally {
       setPendingWorkflowId(null);
     }
+  }
+
+  /** [S7-1b C10] 거부 안내의 "현재 버전 열기" — 확인을 받고(저장하지 않은 변경은 버려진다) 엄격
+   *   갱신을 기다려 그 답의 행으로 초안을 다시 채운다(finishHistoryRestore 와 같은 방식). 화면의
+   *   오래된 workflows 행으로 채우면 옛 id·옛 내용을 다시 여는 것이므로 답의 행만 쓴다. */
+  async function openCurrentVersionAfterOutdatedSave(): Promise<void> {
+    const target = outdatedSaveView;
+    if (!target) return;
+    const accepted = typeof window !== "undefined"
+      ? window.confirm(OUTDATED_SAVE_VIEW_OPEN_CONFIRM)
+      : true;
+    if (!accepted) return;
+    const strictRefresh = refreshOverviewStrict ?? (async (): Promise<WorkflowOverviewData | null | undefined> => {
+      await refreshOverview();
+      return undefined; // 데이터를 돌려주지 않는 마운트 — 초안을 다시 채울 수 없어 동작을 폐기한다.
+    });
+    let data: WorkflowOverviewData | null | undefined;
+    try {
+      data = await strictRefresh();
+    } catch (error) {
+      // 갱신만 실패했다 — 거부 안내는 남고 실패가 드러난다. 다시 누르면 갱신부터 다시 한다.
+      const message = error instanceof Error ? error.message : String(error);
+      setTableError(`현재 버전을 불러오지 못했습니다: ${message}`);
+      return;
+    }
+    if (data === undefined || data === null) {
+      // 회사가 바뀌는 등 답이 폐기됐다 — 아무 것도 하지 않는다.
+      return;
+    }
+    // [게이트 2] 갱신 뒤에도 표가 마운트돼 있는지 다시 확인한다 — 언마운트된 표의 동작은 아무
+    //   상태도 바꾸지 않는다.
+    if (!aliveRef.current) return;
+    const row = data.workflows.find((workflow) => workflow.id === target.workflowId) ?? null;
+    if (!row) {
+      // 행이 이 목록에서 사라졌다(보관 등) — 안내만 지운다. 편집기는 workflows prop 갱신 뒤
+      //   기존 효과(행이 없으면 닫기)가 닫는다.
+      setOutdatedSaveView(null);
+      return;
+    }
+    // 답의 행으로 초안을 다시 채운다 — beginEdit 이 피드백(거부 안내 포함)을 지운다.
+    beginEdit(row);
   }
 
   async function onCreateLabelForEditForm(): Promise<void> {
@@ -514,13 +622,24 @@ export function DefinitionsTable({
     setPendingWorkflowId(workflow.id);
     setTableError("");
     try {
-      await updateWorkflow({
+      // [S7-1b C9] 일시정지·재개는 기대 리비전 id 를 실어 보내지 않는다 — 워크플로 정지는 결코
+      //   거부돼서는 안 된다. 답은 잠긴 트랜잭션 안에서 읽은 개정 id 두 개를 실어 온다(stage B).
+      const answer = await updateWorkflow({
         companyId,
         workflowId: workflow.id,
         id: workflow.id,
         patch: { status: nextStatus },
         status: nextStatus,
-      });
+      }) as Record<string, unknown> | null | undefined;
+      // [S7-1b C9] 그 행이 편집기에 열려 있고 답의 previousLatestRevisionId 가 초안이 기억한 id
+      //   와 같을 때(= 이 일시정지가 내 저장 기반 위에서 일어났을 때)만 초안이 새 상태와 새 id 를
+      //   받는다. 다르면(그 사이 다른 곳에서 바뀌었으면) 초안은 그대로 — 다음 저장은 서버가
+      //   거부하고 거부 안내가 길을 안내한다. 초안의 status 는 저장 패치에 실리므로 이 반영이
+      //   "일시정지 뒤 저장"이 일시정지를 되살리는 일을 막는다.
+      if (editingWorkflowId === workflow.id && answerPreviousMatchesSaveBase(answer, editingSaveBaseRevisionId)) {
+        setEditingStatus(typeof answer?.status === "string" ? answer.status : nextStatus);
+        setEditingSaveBaseRevisionId(readLatestRevisionIdFromAnswer(answer));
+      }
       await refreshOverview();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -657,6 +776,23 @@ export function DefinitionsTable({
         <style data-workflow-definitions-cockpit="true">{WORKFLOW_DEFINITIONS_COCKPIT_CSS}</style>
         {tableError ? <p key="table-error" className={noticeClass("error")}>{tableError}</p> : null}
         {tableNotice ? <p key="table-notice" className={noticeClass(tableNotice.tone)}>{tableNotice.message}</p> : null}
+        {/* [S7-1b C10] 오래된 뷰 거부 안내 — 초안은 그대로 살아 있고, 안내는 이력 확인·복사·현재
+            버전 재열기를 안내한다. 버튼은 확인을 받은 뒤 엄격 갱신 답의 행으로 초안을 다시 채운다. */}
+        {outdatedSaveView ? (
+          <div key="outdated-save-view" role="status" className={`${noticeClass("error")} space-y-1`}>
+            <p key="outdated-save-view-message">{OUTDATED_SAVE_VIEW_MESSAGE}</p>
+            <div key="outdated-save-view-actions">
+              <button
+                key="outdated-save-view-open-current"
+                type="button"
+                className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                onClick={() => { void openCurrentVersionAfterOutdatedSave(); }}
+              >
+                현재 버전 열기
+              </button>
+            </div>
+          </div>
+        ) : null}
         {runTarget ? <WorkflowRunDialog key={runTarget.id} workflow={runTarget}
           onCancel={() => setRunTarget(null)} onSubmit={submitRun} /> : null}
             {restoreTarget ? (
