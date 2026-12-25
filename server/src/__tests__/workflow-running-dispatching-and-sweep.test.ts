@@ -1,7 +1,9 @@
 // [purpose] CP2 Stage 3 + S1-17 (Bug C1 + C2) embedded-PG regression tests:
-//   C1: a running stepRun with an orphaned workflowRetry.state='dispatching' whose issue is
-//       todo/in_progress is reverted to pending+waiting (re-dispatchable, CAS-fenced);
-//       every other running step (done/cancelled/blocked/in_review/no issue) keeps `cleared`.
+//   C1: a running stepRun with an orphaned workflowRetry.state='dispatching' is reverted
+//       to pending+waiting (re-dispatchable, CAS-fenced) whenever its issue still exists:
+//       todo/in_progress directly, and done/cancelled/blocked/in_review after the run sync
+//       settles them first (a step the sync cannot move is reverted too — fk_e729c12a28a4).
+//       Only a running step without an issue keeps `cleared`.
 //   C2: dead_card_sweep requires post-card execution progress on active (running/pending) runs.
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -65,7 +67,8 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
     return world;
   }
 
-  // [S1-17 spec 3] issue states that keep the legacy `cleared` outcome on a running step.
+  // [S1-17 spec 3, fk_e729c12a28a4] issue states settled through the run sync before the
+  // revert; only a missing issue ("none") keeps the legacy `cleared` outcome on a running step.
   async function seedRunningDispatchingStepWithIssue(dispatchingAt: Date, issueStatus: "done" | "cancelled" | "blocked" | "in_review" | "none") {
     const world = issueStatus === "none"
       ? await seedBoundaryWorld(db, { runStatus: "running" })
@@ -165,7 +168,7 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
       const after = await readStep(world.stepRunId);
       const meta = after.metadata as Record<string, unknown>;
       // Rule 1: the issue can no longer be woken, so the orphan pass settles the run
-      // through syncWorkflowRunState before the retry record is ever cleared. The step
+      // through syncWorkflowRunState before the retry record is ever touched. The step
       // ends in the sync's own terminal state instead of staying running without a retry.
       expect(after.status).toBe(issueStatus === "done" ? "completed" : "failed");
       expect(after.startedAt).not.toBeNull();

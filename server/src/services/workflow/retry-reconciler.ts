@@ -118,17 +118,18 @@ function clearOrphanedDispatchingRetryMetadata(metadata: unknown): Record<string
   return next;
 }
 
-/** [S1-17] Issue states in which a running step's lost dispatching retry is still
- *  directly recoverable: the issue can be re-woken (workflow-step-wake admits todo, and
- *  the promoted execution leaves in_progress), so the retry goes back to waiting instead
- *  of being cleared, exactly like a pending step's orphaned dispatching retry.
+/** [S1-17] Issue states in which a running step's lost dispatching retry can be
+ *  re-woken directly by the next due-retry pass: workflow-step-wake admits todo, and
+ *  the promoted execution leaves in_progress. These states skip the settlement sync
+ *  below entirely — the retry simply goes back to waiting and is re-dispatched.
  *  [S1-18 rework] Every other issue state (done, blocked, cancelled, in_review) is first
  *  settled through syncWorkflowRunState in settleOrphanedRunningStepThroughRunSync, so
  *  the sync's own issue-state rules complete or fail the step (and run the counted
- *  retry/exhaustion path) instead of leaving it running without a retry record. Only a
- *  step that is still running with the same dispatching retry after that sync keeps the
- *  legacy `cleared` outcome, as does a running step without an issue, which no issue
- *  state can settle. */
+ *  retry/exhaustion path) where they can. [fk_e729c12a28a4] A running step that is
+ *  still running after that sync is now reverted to waiting as well: a step that has
+ *  an issue must never lose its retry mark, whatever the issue state is. Only a
+ *  running step without an issue keeps the legacy `cleared` outcome, because no issue
+ *  state can ever settle it. */
 const RUNNING_STEP_RETRY_RECOVERY_ISSUE_STATUSES = ["todo", "in_progress"] as const;
 
 /** Durable dispatch token for the revert event key. Read from the LOCKED step row so two
@@ -153,15 +154,14 @@ async function readIssueStatusWithoutLock(db: Db, companyId: string, issueId: st
 
 /**
  * [S1-18 rework] A running step whose lost dispatching retry can no longer be woken by its
- * issue (done, blocked, cancelled, in_review) must not be left running after the retry
- * record is cleared: due retries and runnable wakeups only look at pending steps, so
- * nothing would ever settle it. Settle the workflow run through the normal sync FIRST,
+ * issue (done, blocked, cancelled, in_review) is settled through the normal sync FIRST,
  * outside the row transaction — the sync's issue-state rules complete the step for a done
  * issue, fail it for blocked/cancelled/in_review, and run the counted retry or the
- * exhaustion path. revertOneOrphanedDispatchingRetry then re-reads the row under lock: a
- * step that has moved on is left alone; only a step still running with the same
- * dispatching retry is cleared as before. A pending step, a step without an issue, a
- * live heartbeat/wake, and todo/in_progress issues never reach the sync.
+ * exhaustion path. A sync that resolves without moving the step (a QA issue done without
+ * an official verdict, a required work product that was never registered) is also fine:
+ * revertOneOrphanedDispatchingRetry then reverts that still-running step to waiting under
+ * lock, so the retry mark survives. A pending step, a step without an issue, a live
+ * heartbeat/wake, and todo/in_progress issues never reach the sync.
  *
  * A thrown sync propagates to the caller's per-row catch, which reports the run `failed`
  * and leaves the retry record untouched, so the next pass tries again.
@@ -202,14 +202,16 @@ async function revertOneOrphanedDispatchingRetry(
       companyId: candidate.companyId, stepRunId: stepRun.id, issueId: stepRun.issueId, now,
     })) return null;
     const isRunning = stepRun.status === "running";
-    // [S1-17] A running step whose issue can still be woken (todo / in_progress) reverts
-    // to pending + waiting like a pending step, so the lost retry is re-dispatched by the
-    // normal due-retry pass instead of leaving the step running for ever without a run.
+    // [S1-17 / fk_e729c12a28a4] A running step that has an issue goes back to pending +
+    // waiting like a pending step, whatever the issue state is: the issue can be settled
+    // or re-woken by a later pass, so the lost retry is re-dispatched instead of the step
+    // staying running for ever without a run. Only a running step whose issue row is
+    // gone (issueStatus null, including no issue at all) keeps the legacy `cleared`
+    // outcome — no issue state can ever settle it.
     const issueStatus = isRunning && stepRun.issueId
       ? await readIssueStatusWithoutLock(tx, candidate.companyId, stepRun.issueId)
       : null;
-    const revertToWaiting = !isRunning
-      || (issueStatus !== null && (RUNNING_STEP_RETRY_RECOVERY_ISSUE_STATUSES as readonly string[]).includes(issueStatus));
+    const revertToWaiting = !isRunning || issueStatus !== null;
     const nextMetadata = revertToWaiting
       ? revertDispatchingRetryToWaiting(stepRun.metadata, now)
       : clearOrphanedDispatchingRetryMetadata(stepRun.metadata);
