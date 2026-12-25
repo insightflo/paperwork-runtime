@@ -26,6 +26,12 @@ export type WorkflowDefinitionEditDraft = {
   flowInputsText: string;
   flowEnvVariablesText: string;
   testInputPresetsText: string;
+  /** [S7-1b C7] 이 초안을 채운 행의 최신 개정 id — 저장이 이 값을 expectedLatestRevisionId 로
+   *   실어 보낸다(페이지 갱신으로 절대 바뀌지 않는다). string 은 그 개정 위에서, null 은
+   *   "리비전이 하나도 없는 정의"에서 편집했음을 뜻하고, undefined 는 행에 id 를 실어 오지 않는
+   *   마운트(테스트 등)를 뜻해 저장에 필드를 실지 않는다(계획 11번). 저장 성공 답·기반과 일치하는
+   *   일시정지 답의 id 로 갱신된다(8·9번). */
+  saveBaseRevisionId: string | null | undefined;
 };
 
 export function buildWorkflowDefinitionEditDraft(workflow: WorkflowDefinition): WorkflowDefinitionEditDraft {
@@ -35,6 +41,7 @@ export function buildWorkflowDefinitionEditDraft(workflow: WorkflowDefinition): 
   const rawTimezone = rawWorkflow.timezone;
   const rawMaxDailyRuns = rawWorkflow.maxDailyRuns;
   const rawCreateParentIssuePolicy = rawWorkflow.createParentIssuePolicy;
+  const rawLatestRevisionId = rawWorkflow.latestRevisionId;
 
   return {
     name: workflow.name,
@@ -58,6 +65,11 @@ export function buildWorkflowDefinitionEditDraft(workflow: WorkflowDefinition): 
     flowInputsText: formatJsonArrayForForm(workflow.legacyMetadata?.graphFlowInputs),
     flowEnvVariablesText: formatFlowEnvVariablesText(readWorkflowGraphFlowEnvVariablesRaw(rawWorkflow)),
     testInputPresetsText: formatJsonArrayForForm(workflow.legacyMetadata?.graphTestInputPresets),
+    // [S7-1b C7] 초안은 채워진 행의 최신 개정 id 를 기억한다 — string·null·undefined 세 값이
+    //   구분된다(undefined 는 "id 를 모르는 마운트" = 저장에 필드를 실지 않는다, 11번).
+    saveBaseRevisionId: typeof rawLatestRevisionId === "string" ? rawLatestRevisionId
+      : rawLatestRevisionId === null ? null
+        : undefined,
   };
 }
 
@@ -111,5 +123,6 @@ export function emptyWorkflowDefinitionEditDraft(): WorkflowDefinitionEditDraft 
     flowInputsText: "[]",
     flowEnvVariablesText: "[]",
     testInputPresetsText: "[]",
+    saveBaseRevisionId: undefined,
   };
 }

@@ -197,6 +197,8 @@ describe("workflow routes", () => {
   it("resolves agentId-only workflow steps to agent names in the overview", async () => {
     const agentId = "77777777-7777-4777-8777-777777777777";
     const dbResponses: unknown[][] = [
+      // [S7-1b] overview: 정의별 최신 개정 id 맵 — 정의 목록보다 먼저 실행되는 select 다.
+      [],
       [],
       [],
       [{ id: agentId, name: "Technology Research Agent" }],

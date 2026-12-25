@@ -52,6 +52,20 @@ export interface WorkflowDefinition {
 }
 
 /**
+ * [S7-1b] updateWorkflowDefinition 성공 결과 — 정의에 개정 id 두 개를 실어 올린다. 두 id 모두
+ * 정의 행을 잠근 같은 트랜잭션 안, 커밋 전에 읽는다: latestRevisionId 는 쓰기 뒤의 최고 number
+ * 개정 id(무변경 저장이면 그대로), previousLatestRevisionId 는 쓰기 전의 값(리비전이 없으면 null).
+ * 커밋 뒤에 다시 읽으면 안 된다 — 남의 쓰기를 제 것으로 오인할 수 있다(계획 4번). create 는
+ * 이 필드를 만들지 않는다(WorkflowDefinition 그대로).
+ */
+export interface WorkflowDefinitionUpdateResult extends WorkflowDefinition {
+  /** 쓰기 뒤의 최신 개정 id — 개정 행이 없는 정의(paqo·quality)는 null. */
+  latestRevisionId: string | null;
+  /** 쓰기 직전의 최신 개정 id — 리비전이 하나도 없었으면 null. */
+  previousLatestRevisionId: string | null;
+}
+
+/**
  * Input to create a new workflow definition.
  */
 export interface CreateWorkflowDefinitionInput {

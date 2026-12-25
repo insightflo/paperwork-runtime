@@ -35,10 +35,20 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
   const [loading, setLoading] = useState(true);
   const latestRequestKeyRef = useRef(requestKey);
   latestRequestKeyRef.current = requestKey;
+  // [S7-1b D] 요청 번호 — 각 refresh 호출은 첫 await 전에 동기적으로 번호를 받는다. 같은 신원으로
+  //   돌아온 왕복(회사 A→B→A)에서는 신원 가드만으로 옛 요청과 새 요청이 구분되지 않으므로, 마지막으로
+  //   적용된(답 또는 오류) 요청보다 오래된 번호의 결과는 상태를 바꾸지 않는다.
+  const requestSeqRef = useRef(0);
+  const lastAppliedSeqRef = useRef(0);
 
   const refresh = useCallback(async (): Promise<T | null | undefined> => {
     // 이 클로저의 요청 신원 — 렌더 시점의 paramsKey 와 함께 고정된다.
     const refreshKey = `${key}\u0000${paramsKey}`;
+    // [S7-1b D] 이미 떠난 신원의 갱신(예: 회사 전환 뒤에 끝난 저장이 부르는 옛 표의 갱신)은 시작하지
+    //   않는다 — 번호를 받고 loading 을 켜면 끝낼 요청이 없어, 지금 회사의 오류가 로딩에 가려진다.
+    if (latestRequestKeyRef.current !== refreshKey) return undefined;
+    // [S7-1b D] 첫 await 전에 동기적으로 번호를 매긴다.
+    const sequence = ++requestSeqRef.current;
     const parsedParams = JSON.parse(paramsKey) as Record<string, unknown>;
     setLoading(true);
     try {
@@ -61,11 +71,18 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
         throw new Error(`Unsupported workflow data key: ${key}`);
       }
       if (latestRequestKeyRef.current !== refreshKey) return undefined; // 늦은 옛 답 — 폐기한다.
+      // [S7-1b D] 더 새 요청이 이미 적용된 뒤라면 이 답도 폐기한다 — 번호로 폐기된 답은 undefined 로 끝난다.
+      if (sequence < lastAppliedSeqRef.current) return undefined;
+      lastAppliedSeqRef.current = sequence;
       setLoaded({ requestKey: refreshKey, data: nextData, error: null });
       return nextData;
     } catch (nextError) {
       const error = nextError instanceof Error ? nextError : new Error(String(nextError));
-      if (latestRequestKeyRef.current === refreshKey) {
+      // [S7-1b D] 신원이 같고 마지막으로 적용된 요청보다 새 요청의 실패만 상태를 기록한다 — 더 새
+      //   요청이 이미 적용된 뒤에 도착한 옛 요청의 오류는 아무 것도 바꾸지 않는다(호출자에게는
+      //   오늘과 같이 거절이 전달된다).
+      if (latestRequestKeyRef.current === refreshKey && sequence >= lastAppliedSeqRef.current) {
+        lastAppliedSeqRef.current = sequence;
         // [S7-1 U2] 같은 요청(같은 회사/런)의 실패한 갱신은 이미 불러온 데이터를 유지한다.
         setLoaded((previous) => (previous && previous.requestKey === refreshKey
           ? { requestKey: refreshKey, data: previous.data, error }
@@ -75,7 +92,9 @@ export function usePluginData<T>(key: string, params: Record<string, unknown>): 
       //   기록했으므로 여기서 삼키지 않는다.
       throw error;
     } finally {
-      if (latestRequestKeyRef.current === refreshKey) {
+      // [S7-1b D] loading 은 가장 새 요청과 함께 끝난다 — 오래된 번호의 요청이 끝나도 loading 은
+      //   유지되고, 신원이 바뀐 직후의 옛 요청도 loading 을 끝내지 않는다(새 요청이 이어서 시작한다).
+      if (latestRequestKeyRef.current === refreshKey && sequence === requestSeqRef.current) {
         setLoading(false);
       }
     }

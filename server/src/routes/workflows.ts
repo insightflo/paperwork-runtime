@@ -33,6 +33,7 @@ import {
 } from "../services/workflow/workflow-core-client-s8c.js";
 import { lintWorkflowDefinitionSelectors } from "../services/workflow/workflow-definition-selector-lint.js";
 import { enableQaCapAcceptanceForCompany } from "../services/workflow/qa-cap-acceptance-rollout.js";
+import { mapLatestRevisionIdsForCompany } from "../services/workflow/definition-revisions.js";
 import { parseWorkflowRunListQuery } from "../services/workflow/workflow-run-list-pagination.js";
 import { workflowService } from "../services/workflow/engine.js";
 import { rerunCheckpointStep } from "../services/workflow/checkpoint-coarse-recovery.js";
@@ -202,6 +203,10 @@ export function workflowRoutes(db: Db) {
 
     const runCompany = eq(workflowRuns.companyId, companyId);
     const canUseBoundedRunQueries = typeof (db as { execute?: unknown }).execute === "function";
+    // [S7-1b] 정의별 최신 개정 id 를 회사 스코프 한 쿼리로, 정의 목록보다 **먼저** await 한다 —
+    //   Promise.all 에 나눠 넣으면 순서가 보장되지 않는다(검토 지적). 두 읽기 사이에 쓰기가
+    //   끼어들면 개요 id 가 오래져 그 뒤의 저장은 409 로 거부될 뿐, 조용한 덮어쓰기는 생기지 않는다.
+    const latestRevisionIdByDefinition = await mapLatestRevisionIdsForCompany(db, companyId);
     const runsPromise = canUseBoundedRunQueries
       ? Promise.all([
         db.select().from(workflowRuns).where(and(runCompany, notInArray(workflowRuns.status, INACTIVE_WORKFLOW_RUN_STATUSES))).orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(200),
@@ -235,7 +240,12 @@ export function workflowRoutes(db: Db) {
     res.json({
       projects: projectRows,
       labels: labelRows,
-      workflows: definitions.map((definition) => workflowDefinitionForUi(definition, agentNameById)),
+      workflows: definitions.map((definition) => ({
+        ...workflowDefinitionForUi(definition, agentNameById),
+        // [S7-1b] 개요의 각 워크플로가 최신 개정 id 를 싣는다(리비전 없으면 null) — additive.
+        //   편집기는 이 id 를 기대 리비전으로 실어 저장을 보내 덮어쓰기를 막는다(stage C).
+        latestRevisionId: latestRevisionIdByDefinition.get(definition.id) ?? null,
+      })),
       activeRuns: runSummaries.filter((run) => isActiveWorkflowRunStatus(String(run.status ?? ""))),
       recentRuns: runSummaries.filter((run) => !isActiveWorkflowRunStatus(String(run.status ?? ""))).slice(0, 25),
     });
@@ -409,11 +419,16 @@ export function workflowRoutes(db: Db) {
       entityType: "workflow",
       entityId: workflowId,
       details: {
-        changedFields: Object.keys(req.body),
+        // [S7-1b] expectedLatestRevisionId 는 문서화된 정의 필드가 아니라 저장 전제 검사이므로
+        //   changedFields 에 나열하지 않는다(활동 로그는 실제 정의 변경만 기록한다).
+        changedFields: Object.keys(req.body).filter((key) => key !== "expectedLatestRevisionId"),
         ...(warnings?.length ? { definitionWarnings: await summarizeDefinitionStepWarningsWithNodeFallback(warnings) } : {}),
       },
     });
     const selectorLintWarnings = warnings !== undefined ? lintWorkflowDefinitionSelectors(definition.steps) : [];
+    // [S7-1b] 성공 답은 잠긴 트랜잭션 안에서 읽은 개정 id 두 개(latestRevisionId·previousLatestRevisionId,
+    //   store 갱신 결과에 실려 있다)를 serializeDefinition 이 그대로 실어 올린다 — additive.
+    //   편집기 초안은 이 id 로 다음 저장의 기대값을 갱신한다(stage C 8·9번).
     res.json(warnings === undefined ? serializeDefinition(definition) : {
       ...serializeDefinition(definition),
       warnings,

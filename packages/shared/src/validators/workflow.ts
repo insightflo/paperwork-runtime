@@ -356,6 +356,14 @@ export type CreateWorkflowDefinition = z.infer<typeof createWorkflowDefinitionSc
 
 export const updateWorkflowDefinitionSchema = createWorkflowDefinitionSchema.partial().extend({
   legacyMetadata: metadataSchema.optional(),
+  /**
+   * [S7-1b] 저장이 시작된 뷰의 최신 개정 id(선택). uuid 또는 null(null 은 "리비전이 하나도 없는
+   * 정의에서 시작했다"). 생략하면 기존 동작 그대로 검사 없이 저장한다(에이전트·스크립트 호출자
+   * 호환). 이 값은 정의 패치의 일부가 아니라 쓰기 옵션으로만 흐르며, 잠금 안 최고 number 개정과
+   * 다르면 409 details.code "workflow_definition_update_outdated_view" 로 거부된다.
+   * create 스키마에는 절대 넣지 않는다(생성에는 기대 리비전이 없다).
+   */
+  expectedLatestRevisionId: z.string().uuid().nullable().optional(),
 }).strict();
 
 export type UpdateWorkflowDefinition = z.infer<typeof updateWorkflowDefinitionSchema>;

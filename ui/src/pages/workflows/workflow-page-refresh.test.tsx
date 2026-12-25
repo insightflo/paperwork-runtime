@@ -162,19 +162,23 @@ function routedFetch() {
     new Promise<Response>((resolve, reject) => { calls.push({ url: String(url), init, resolve, reject, settled: false }); }));
   vi.stubGlobal("fetch", fetchMock);
   const pendingFor = (needle: string) => calls.filter((call) => !call.settled && call.url.includes(needle));
+  const settleFor = async (needle: string, which: number, body: unknown, status = 200) => {
+    const call = pendingFor(needle)[which];
+    if (!call) throw new Error(`no pending fetch call for ${needle}`);
+    call.settled = true;
+    await act(async () => {
+      call.resolve(jsonResponse(body, status));
+      // fetch → json → 상태 갱신으로 이어지는 마이크로태스크 사슬이 모두 흐르게 한 틱을 둔다.
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    });
+  };
   return {
     calls,
     pendingFor,
-    respondFor: async (needle: string, body: unknown, status = 200) => {
-      const call = pendingFor(needle)[0];
-      if (!call) throw new Error(`no pending fetch call for ${needle}`);
-      call.settled = true;
-      await act(async () => {
-        call.resolve(jsonResponse(body, status));
-        // fetch → json → 상태 갱신으로 이어지는 마이크로태스크 사슬이 모두 흐르게 한 틱을 둔다.
-        await new Promise((resolve) => { setTimeout(resolve, 0); });
-      });
-    },
+    respondFor: (needle: string, body: unknown, status = 200) => settleFor(needle, 0, body, status),
+    // [S7-1b D] 같은 URL 의 대기 중인 호출 여러 개 중 지정한 순서(응답이 끝난 호출은 목록에서 빠진다)의
+    //   것에 응답한다 — 늦은 옛 답과 새 답의 도착 순서를 테스트가 직접 정할 수 있게 한다.
+    respondForAt: (needle: string, which: number, body: unknown, status = 200) => settleFor(needle, which, body, status),
   };
 }
 
@@ -597,6 +601,158 @@ describe("usePluginData — the refresh resolves with the data it loaded (R2 A2)
     await io.respondFor("companies/company-2/workflows/overview", { workflows: [{ id: "wf-2" }] });
     expect(mounted.text()).toContain("wf-2");
     expect(mounted.text()).not.toContain("wf-1-late");
+    await mounted.unmount();
+  });
+});
+
+describe("usePluginData — request numbering (S7-1b stage D, point 12)", () => {
+  it("D1 — company A, B, A with a late first answer: the newer one stays", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    // 첫 A 요청은 대기 중이다.
+    const mounted = await mountHarness(<harness.Harness companyId="company-1" />);
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(1);
+
+    await mounted.rerender(<harness.Harness companyId="company-2" />);
+    expect(io.pendingFor("companies/company-2/workflows/overview")).toHaveLength(1);
+
+    // 다시 A — 같은 신원의 새 요청이 시작된다(신원 가드만으로는 첫 요청과 구분되지 않는다).
+    await mounted.rerender(<harness.Harness companyId="company-1" />);
+    const pendingA = io.pendingFor("companies/company-1/workflows/overview");
+    expect(pendingA).toHaveLength(2);
+
+    // 새 요청이 먼저 답한다 — 이 답이 적용된다.
+    await io.respondForAt("companies/company-1/workflows/overview", 1, { workflows: [{ id: "wf-new" }] });
+    expect(mounted.text()).toContain("wf-new");
+
+    // 이제야 도착한 첫 요청의 늦은 답 — 아무 것도 바꾸지 않는다. 신원이 같아졌기 때문에 번호가
+    //   첫 요청과 새 요청을 구분한다(번호로 폐기된 답은 undefined 로 끝나고 효과는 관찰되지 않는다).
+    await io.respondForAt("companies/company-1/workflows/overview", 0, { workflows: [{ id: "wf-old-late" }] });
+    await act(async () => {});
+    expect(mounted.text()).toContain("wf-new");
+    expect(mounted.text()).not.toContain("wf-old-late");
+    expect(mounted.text()).toContain("ready");
+    expect(harness.api.latest!.data).toEqual({ workflows: [{ id: "wf-new" }] });
+    await mounted.unmount();
+  });
+
+  it("an answer discarded by its number changes no state and resolves undefined", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+    expect(mounted.text()).toContain("wf-1");
+
+    // 같은 신원의 갱신 둘을 겹쳐 시작한다 — 번호가 매겨진다.
+    let second: unknown = "unset";
+    let secondOutcome: Promise<string> | undefined;
+    let thirdOutcome: Promise<string> | undefined;
+    await act(async () => {
+      secondOutcome = harness.api.latest!.refresh().then(
+        (data) => { second = data; return "resolved"; },
+        (error: Error) => `rejected:${error.message}`,
+      );
+      thirdOutcome = harness.api.latest!.refresh().then(
+        () => "resolved",
+        (error: Error) => `rejected:${error.message}`,
+      );
+    });
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(2);
+
+    // 새 요청(셋째)의 답이 먼저 적용된다.
+    await io.respondForAt("companies/company-1/workflows/overview", 1, { workflows: [{ id: "wf-3" }] });
+    expect(mounted.text()).toContain("wf-3");
+
+    // 이제 도착한 둘째 요청의 늦은 답 — 상태를 바꾸지 않고 undefined 로 끝난다.
+    await io.respondForAt("companies/company-1/workflows/overview", 0, { workflows: [{ id: "wf-2-late" }] });
+    await act(async () => {});
+    expect(await secondOutcome).toBe("resolved");
+    expect(second).toBeUndefined();
+    expect(await thirdOutcome).toBe("resolved");
+    expect(mounted.text()).toContain("wf-3");
+    expect(mounted.text()).not.toContain("wf-2-late");
+    await mounted.unmount();
+  });
+
+  it("loading ends with the newest request — an older overlapping answer does not end it", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+    expect(mounted.text()).toContain("ready");
+
+    // 같은 신원의 갱신 둘을 겹쳐 시작한다.
+    await act(async () => {
+      void harness.api.latest!.refresh().catch(() => undefined);
+      void harness.api.latest!.refresh().catch(() => undefined);
+    });
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(2);
+
+    // 오래된 번호의 갱신(대기 목록의 첫 번째)이 먼저 답한다 — loading 은 가장 새 요청과 함께 끝난다.
+    await io.respondForAt("companies/company-1/workflows/overview", 0, { workflows: [{ id: "wf-2" }] });
+    expect(mounted.text()).toContain("loading");
+    // 대기 중인 호출은 이제 가장 새 요청 하나뿐이다.
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-3" }] });
+    expect(mounted.text()).toContain("ready");
+    expect(mounted.text()).toContain("wf-3");
+    await mounted.unmount();
+  });
+
+  it("a late error of a request older than the last applied one changes no state (its caller still sees the rejection)", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+    expect(mounted.text()).toContain("wf-1");
+
+    // 같은 신원의 갱신 둘을 겹쳐 시작한다.
+    let secondOutcome: Promise<string> | undefined;
+    await act(async () => {
+      secondOutcome = harness.api.latest!.refresh().then(
+        () => "resolved",
+        (error: Error) => `rejected:${error.message}`,
+      );
+      void harness.api.latest!.refresh().catch(() => undefined);
+    });
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(2);
+
+    // 새 요청(셋째)의 답이 먼저 적용된다.
+    await io.respondForAt("companies/company-1/workflows/overview", 1, { workflows: [{ id: "wf-3" }] });
+    expect(mounted.text()).toContain("wf-3");
+
+    // 오래된 둘째 요청이 이제 실패해 도착한다 — 오류 상태도 바꾸지 않는다(호출자에는 거절이 전달된다).
+    await io.respondForAt("companies/company-1/workflows/overview", 0, { error: "late-old-error" }, 500);
+    await act(async () => {});
+    expect(await secondOutcome).toBe("rejected:late-old-error");
+    expect(mounted.text()).toContain("ready");
+    expect(mounted.text()).toContain("wf-3");
+    expect(mounted.text()).not.toContain("error:");
+    await mounted.unmount();
+  });
+
+  it("a refresh of a company that was left does nothing: it neither hides the error of the present company nor keeps its loading on", async () => {
+    const io = routedFetch();
+    const harness = usePluginDataHarness();
+    const mounted = await mountHarness(<harness.Harness companyId="company-1" />);
+    await io.respondFor("companies/company-1/workflows/overview", { workflows: [{ id: "wf-1" }] });
+    // 회사 A 에서 시작한 저장이 끝나면 언마운트된 표가 이 옛 갱신을 부른다.
+    const refreshOfA = harness.api.latest!.refresh;
+    await mounted.rerender(<harness.Harness companyId="company-2" />);
+
+    // B 의 첫 요청이 도는 중에 불려도 그 요청의 끝이 loading 을 끝내고 오류를 보인다.
+    let outcome: unknown = "unset";
+    await act(async () => { void refreshOfA().then((data) => { outcome = data; }); });
+    await io.respondFor("companies/company-2/workflows/overview", { error: "b-failed" }, 500);
+    expect(mounted.text()).toContain("error:b-failed");
+    expect(mounted.text()).not.toContain("loading");
+
+    expect(outcome).toBeUndefined();
+    expect(io.pendingFor("companies/company-1/workflows/overview")).toHaveLength(0);
+
+    // 오류가 보인 뒤에 불려도 그대로다.
+    await act(async () => { void refreshOfA(); });
+    expect(mounted.text()).toContain("error:b-failed");
+    expect(mounted.text()).not.toContain("loading");
     await mounted.unmount();
   });
 });
