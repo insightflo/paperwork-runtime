@@ -17,7 +17,7 @@ async function seedRun(db: Db) {
   await db.insert(companies).values({
     id: companyId,
     name: "Ledger Atomicity",
-    issuePrefix: `LA${companyId.replace(/-/g, "").slice(0, 3).toUpperCase()}`,
+    issuePrefix: `LA${companyId.replace(/-/g, "").slice(0, 8).toUpperCase()}`,
     requireBoardApprovalForNewAgents: false,
   });
   await db.insert(agents).values({

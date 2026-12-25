@@ -102,7 +102,7 @@ async function seed(db: Db, agent: "devin" | "pi", originKind?: string) {
   const agentId = randomUUID();
   const missionId = randomUUID();
   const issueId = randomUUID();
-  const prefix = `TBF${companyId.replace(/-/g, "").slice(0, 3).toUpperCase()}`;
+  const prefix = `TBF${companyId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
   await db.insert(companies).values({ id: companyId, name: "TBF Co", issuePrefix: prefix, requireBoardApprovalForNewAgents: false });
   await db.insert(agents).values({
     id: agentId, companyId, name: "TBF Agent", role: "engineer", status: "active",
