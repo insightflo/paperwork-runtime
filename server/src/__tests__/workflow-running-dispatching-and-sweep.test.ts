@@ -454,6 +454,21 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
     ));
   }
 
+  // [S1-35 rule 1] The cancelled-issue outcome of an ended attempt: the retry pass
+  // refuses a cancelled issue (no new number; the mark is removed as a terminal attempt).
+  async function expectCancelledAttemptEnded(world: BoundedWorld, expectedLostEvents: number) {
+    const step = await readStep(world.stepRunId);
+    expect(step.status).toBe("failed");
+    expect(step.retryCount).toBe(1);
+    expect((step.metadata as Record<string, unknown>).workflowRetry).toBeUndefined();
+    expect(step.metadata as Record<string, unknown>).toHaveProperty("workflowRetryAttempts");
+    expect(await lostEvents(world)).toHaveLength(expectedLostEvents);
+    expect(await revertedEvents(world)).toHaveLength(0);
+    expect(await nextNumberWakes(world)).toHaveLength(0);
+    const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, world.runId));
+    expect(run!.status).toBe("failed");
+  }
+
   // [rule 1] below the limit every returnable issue state goes back to waiting, also for
   // a running step with a backlog issue (nothing is started from backlog, so it cannot
   // be lost again either).
@@ -596,7 +611,7 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
   // [rule 2] at the limit with done, blocked, cancelled or in_review the sync runs
   // first: it completes the done step with evidence and fails the others, which the
   // ordinary retry pass then counts.
-  for (const issueStatus of ["blocked", "cancelled", "in_review"] as const) {
+  for (const issueStatus of ["blocked", "in_review", "cancelled"] as const) {
     for (const stepStatus of ["pending", "running"] as const) {
       it(`round 3 rule 2: at the limit a ${stepStatus} step with a ${issueStatus} issue is failed and counted by the sync`, async () => {
         const world = await seedBoundedRetryWorld({ issueStatus, stepStatus, returns: 3 });
@@ -604,6 +619,12 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
         await reconcileDueWorkflowStepRetries(db, new Date());
 
         const step = await readStep(world.stepRunId);
+        if (issueStatus === "cancelled") {
+          // [S1-35 rule 1] The retry pass refuses a cancelled issue: the attempt ends
+          // without a new number instead of re-entering the END → schedule → END loop.
+          await expectCancelledAttemptEnded(world, 0);
+          return;
+        }
         expect(step.status).toBe("pending");
         expect(step.retryCount).toBe(2);
         expect(readWorkflowRetryMetadata((step.metadata as Record<string, unknown>).workflowRetry))
@@ -613,7 +634,7 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
         if (issueStatus === "blocked") {
           expect(await nextNumberWakes(world)).toHaveLength(1);
         } else {
-          // cancelled / in_review: the waiting retry is not started, as on main.
+          // in_review: the waiting retry is not started, as on main.
           expect(await nextNumberWakes(world)).toHaveLength(0);
         }
       });
@@ -848,6 +869,11 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
           expect(await lostEvents(world)).toHaveLength(0);
           expect(await revertedEvents(world)).toHaveLength(0);
           expect(await nextNumberWakes(world)).toHaveLength(0);
+        } else if (racedStatus === "cancelled") {
+          // [S1-35 rule 1] The attempt ends without a new number and the run converges
+          // through the ordinary finalizer instead of counting a number that can never
+          // start.
+          await expectCancelledAttemptEnded(world, 0);
         } else {
           // The sync fails the step and the ordinary retry pass counts it exactly once.
           const settled = await readStep(world.stepRunId);
@@ -923,14 +949,20 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
   // rework step awaiting its issue (dag-rework-observation), so END ends and counts it
   // itself; a running rework step is settled by the sync exactly like iteration 0, and a
   // done issue completes it. END turns in_review into blocked before the counting, so
-  // its next number is dispatched; cancelled is never started, as on main.
-  for (const issueStatus of ["blocked", "cancelled", "in_review"] as const) {
+  // its next number is dispatched; cancelled is ended without a new number (S1-35).
+  for (const issueStatus of ["blocked", "in_review", "cancelled"] as const) {
     for (const stepStatus of ["pending", "running"] as const) {
       it(`round 3 G: at the limit an iteration-1 ${stepStatus} step with a ${issueStatus} issue is counted exactly once`, async () => {
         const world = await seedBoundedRetryWorld({ issueStatus, stepStatus, returns: 3, iterationIndex: 1 });
 
         await reconcileDueWorkflowStepRetries(db, new Date());
 
+        if (issueStatus === "cancelled") {
+          // [S1-35 rule 1] The pending rework step was still ended by END itself; the
+          // counting sync's retry pass then removes the mark instead of scheduling.
+          await expectCancelledAttemptEnded(world, stepStatus === "pending" ? 1 : 0);
+          return;
+        }
         const step = await readStep(world.stepRunId);
         expect(step.status).toBe("pending");
         expect(step.retryCount).toBe(2);
@@ -943,7 +975,7 @@ describeEP("Bug C: running orphan dispatching cleanup and dead_card_sweep post-c
         // The counted failure releases the next number: END leaves a blocked issue
         // blocked and turns in_review into blocked before the counting, so those pending
         // cases dispatch it; the sync's own settlement of a running step keeps the issue
-        // state it found, so in_review and cancelled are never started, as on main.
+        // state it found, so in_review is never started, as on main.
         const expectNextNumberWake = issueStatus === "blocked"
           || (stepStatus === "pending" && issueStatus === "in_review");
         expect(await nextNumberWakes(world)).toHaveLength(expectNextNumberWake ? 1 : 0);

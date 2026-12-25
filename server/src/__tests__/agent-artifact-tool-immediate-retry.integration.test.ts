@@ -480,15 +480,15 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
     expect(await runsForWake(w, wakes[0]!.id)).toHaveLength(1);
   });
 
-  it("H: a lost run whose issue is cancelled counts one more attempt and leaves the retry waiting", async () => {
+  it("H: a lost run whose issue is cancelled ends the attempt without a new number (S1-35)", async () => {
     const w = await loseRunAfterStoredToolResult({ issueStatus: "cancelled" });
 
     await reconcileDueWorkflowStepRetries(w.db);
 
     const after = await readStep(w.db, w.stepRunId);
-    expect(after.status).toBe("pending");
-    expect(after.retryCount).toBe(2);
-    expect(retryOf(after)).toMatchObject({ state: "waiting", retryNumber: 2, maxRetries: 2 });
+    expect(after.status).toBe("failed");
+    expect(after.retryCount).toBe(1);
+    expect(after.metadata.workflowRetry).toBeUndefined();
     expect(await wakesWithRetryNumber(w, 1)).toHaveLength(1);
     expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
   });
@@ -787,15 +787,27 @@ describe("S1-18 immediate retry artifact tool binding (real DB, real dispatch)",
       }
       // blocked / cancelled / in_review: the sync fails the step and the ordinary
       // retry pass counts exactly one failure.
+      expect(await orphanRevertEvents(w)).toHaveLength(0);
+      if (status === "cancelled") {
+        // [S1-35 rule 1] The sync fails the step and the ordinary retry pass refuses a
+        // cancelled issue: the attempt ends without a new number instead of counting one
+        // that can never start, and the run converges through the ordinary finalizer.
+        expect(settled.status).toBe("failed");
+        expect(settled.retryCount).toBe(1);
+        expect(settled.metadata.workflowRetry).toBeUndefined();
+        expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
+        return;
+      }
+      // blocked / in_review: the sync fails the step and the ordinary retry pass counts
+      // exactly one failure.
       expect(settled.retryCount).toBe(2);
       expect(retryOf(settled)!.retryNumber).toBe(2);
-      expect(await orphanRevertEvents(w)).toHaveLength(0);
       if (status === "blocked") {
         expect(settled.status).toBe("pending");
         expect(retryOf(settled)!.state).toBe("dispatching");
         expect(await wakesWithRetryNumber(w, 2)).toHaveLength(1);
       } else {
-        // cancelled / in_review: the waiting retry is not started, as on main.
+        // in_review: the waiting retry is not started, as on main.
         expect(settled.status).toBe("pending");
         expect(retryOf(settled)!.state).toBe("waiting");
         expect(await wakesWithRetryNumber(w, 2)).toHaveLength(0);
