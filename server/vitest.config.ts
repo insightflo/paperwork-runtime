@@ -29,7 +29,15 @@ export default defineConfig({
     //   배정해 다른 로컬 프로그램이 응답할 수 있다(실측 9/1000). 제품 코드는
     //   listen(port, host, cb)을 쓰므로 영향이 없다.
     //   상세: src/__tests__/helpers/loopback-listen-setup.ts
-    setupFiles: ["./src/__tests__/helpers/loopback-listen-setup.ts"],
+    // [home S1-45] test-home-per-file-setup는 각 테스트 파일 import 전에 실행되어
+    //   PAPERCLIP_HOME을 실행당 1회 만든 임시 루트(test-home-root-global-setup,
+    //   PAPERWORK_TEST_HOME_ROOT) 아래 파일별 폴더로 지정한다. 호출자가
+    //   PAPERWORK_HOME/PAPERCLIP_HOME을 명시하면 건드리지 않고, 두 변수를 스스로
+    //   바꾸는 기존 테스트도 그대로 동작한다. 상세: helpers/test-home-per-file-setup.ts
+    setupFiles: [
+      "./src/__tests__/helpers/test-home-per-file-setup.ts",
+      "./src/__tests__/helpers/loopback-listen-setup.ts",
+    ],
     // [목적] 파일별 child process 분리 → process.env / globalThis 변이가 다른
     //   테스트 파일로 누출되지 않게 한다. 여러 server 테스트가 process.env
     //   (HOME, PAPERCLIP_HOME, CODEX_HOME, ... )를 바꾸는데, 기본 threads 풀에선
@@ -43,7 +51,15 @@ export default defineConfig({
     //   10s 기본 hook 예산을 넘는다(run 43170498991 plugin-runtime-drain "Hook timed out
     //   in 10000ms"). 테스트 본문 예산은 10s로 유지하고 정리 훅만 60s 헤드룸을 준다.
     hookTimeout: 60_000,
-    globalSetup: ["./src/__tests__/helpers/embedded-postgres-global-setup.ts"],
+    // [home S1-45] 실행당 임시 루트를 mkdtempSync(os.tmpdir()/paperwork-tests-*)로
+    //   만들고 teardown에서 그 경로만 제거한다. process.prependListener("exit")
+    //   동기 정리(vitest 자체 exit 핸들러보다 먼저)로 Ctrl-C도 청소한다.
+    //   첫 번째 등록 → teardown 역순으로 PG 종료 뒤에 루트가 삭제된다.
+    //   상세: helpers/test-home-root-global-setup.ts
+    globalSetup: [
+      "./src/__tests__/helpers/test-home-root-global-setup.ts",
+      "./src/__tests__/helpers/embedded-postgres-global-setup.ts",
+    ],
     exclude: [...configDefaults.exclude, ...serialOnlySuites],
   },
 });
