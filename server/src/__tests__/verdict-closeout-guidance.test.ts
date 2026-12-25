@@ -37,6 +37,7 @@ vi.mock("../adapters/index.js", () => ({
 
 import { resolveWorkflowStepToolContext } from "../services/heartbeat-workflow-tool-context.js";
 import { submitWorkflowVerdict } from "../services/workflow/agent-api.js";
+import { buildWorkflowApiCloseoutLines } from "../services/workflow/dag-contract-description.js";
 import { upsertWorkflowIssueExecutionCard } from "../services/issue-execution-cards/workflow-upsert.js";
 import { wakeIssueBackedRetryAndMarkDispatching } from "../services/workflow/retry-launch-dispatch.js";
 import { buildWorkflowRetryMetadata } from "../services/workflow/retry-metadata.js";
@@ -291,6 +292,83 @@ describe("verdict closeout guidance (S6-2a rework)", () => {
     });
     expect(withToolsBrief).toContain(BASE_CLOSEOUT_LINE);
     expect(withToolsBrief).not.toContain("Official verdict first");
+  });
+});
+
+// [S1-35 verdict address wording] 이슈 지침의 판정 줄(dag-contract-description)과 QA cap 섹션이
+//   /api/issues/... 상대 주소만 줄 때, $PAPERCLIP_API_BASE_URL (항상 /api 로 끝남)과 붙이면
+//   /api/api/... 이 되어 404 로 판정이 누락했다. 두 텍스트가 전체 주소와 결합 규칙을 함께
+//   알려주는지, 모든 PAPERCLIP_API_URL 형태에서 /api 가 정확히 하나 나오는지, 판정 미필요
+//   closeout 은 base 그대로인지 검증한다. a43e487ce 초안의 해당 테스트를 현재 파일에 맞췄다.
+describe("verdict address wording (S1-35)", () => {
+  it("keeps the verdict POST token, names the full address, and keeps the no-verdict closeout byte for byte", () => {
+    const verdictCloseout = buildWorkflowApiCloseoutLines({ requiresWorkProduct: false, requiresVerdict: true }).join("\n");
+    // A: 상대 주소 토큰은 그대로 유지된다.
+    expect(verdictCloseout).toContain("POST /api/issues/{issueId}/workflow/verdict");
+    // A: 전체 주소 + base 안내 — base 의 주소 형태로 조합하면 /api 가 정확히 하나다.
+    expect(verdictCloseout).toContain("$PAPERCLIP_API_BASE_URL/issues/{issueId}/workflow/verdict");
+    expect(verdictCloseout).toContain("the base already ends in `/api`");
+    // A: 판정이 필수가 아니면 closeout 은 base(origin/main) 바이트 그대로다.
+    expect(buildWorkflowApiCloseoutLines({ requiresWorkProduct: false, requiresVerdict: false }).join("\n")).toBe([
+      "Workflow API closeout:",
+      "- Use `paperclip` skill for API examples/env vars.",
+      "- `POST /api/issues/{issueId}/workflow/complete` after required records exist.",
+      "- Normal status/comment updates only if Workflow API unavailable or issue blocked.",
+    ].join("\n"));
+    expect(buildWorkflowApiCloseoutLines({ requiresWorkProduct: true, requiresVerdict: false }).join("\n")).toBe([
+      "Workflow API closeout:",
+      "- Use `paperclip` skill for API examples/env vars.",
+      "- Register artifacts via the WorkProduct registration contract below.",
+      "- `POST /api/issues/{issueId}/workflow/complete` after required records exist.",
+      "- Normal status/comment updates only if Workflow API unavailable or issue blocked.",
+    ].join("\n"));
+  });
+
+  it("joins the dag full address with exactly one /api for every PAPERCLIP_API_URL form", () => {
+    const dagLines = buildWorkflowApiCloseoutLines({ requiresWorkProduct: false, requiresVerdict: true });
+    const dagLine = dagLines.find((line) => line.includes("$PAPERCLIP_API_BASE_URL"));
+    expect(dagLine).toBeDefined();
+    const dagPath = dagLine?.match(/\$PAPERCLIP_API_BASE_URL(\/issues\/[^\s`)]+)/)?.[1];
+    expect(dagPath).toBe("/issues/{issueId}/workflow/verdict");
+
+    for (const apiUrl of API_URL_FORMS) {
+      const env = buildPaperclipEnv({ id: "agent-1", companyId: "company-1" }, { apiUrl });
+      // C: 모든 PAPERCLIP_API_URL 형태에서 buildPaperclipEnv 의 BASE_URL 로 조합하면 /api 는 정확히 하나.
+      expect(env.PAPERCLIP_API_URL).toBe(apiUrl);
+      expect(countApiSegments(env.PAPERCLIP_API_BASE_URL)).toBe(1);
+      const dagJoined = env.PAPERCLIP_API_BASE_URL + dagPath!.replace("{issueId}", "issue-qa-1");
+      expect(countApiSegments(dagJoined)).toBe(1);
+      expect(dagJoined).toBe(`${env.PAPERCLIP_API_BASE_URL}/issues/issue-qa-1/workflow/verdict`);
+    }
+  });
+
+  it("keeps the qa-cap verdict endpoint value and states the server-root joining rule", () => {
+    const endpoint = "/api/issues/qa-issue-1/workflow/verdict";
+    const brief = buildPaperclipRuntimeBrief({
+      issueId: "qa-issue-1",
+      paperclipQaCapAcceptanceContract: {
+        kind: "workflow_qa_cap_acceptance",
+        qaStepId: "inspection",
+        producerStepId: "materialize-html-report",
+        currentIteration: 2,
+        maxIterations: 2,
+        verdictEndpoint: endpoint,
+      },
+    });
+
+    // B: 값 유지 + 서버 루트 상대 규칙 + BASE_URL 결합 규칙.
+    expect(brief).toContain(`- Official verdict endpoint: ${endpoint}`);
+    expect(brief).toContain("relative to the server root");
+    expect(brief).toContain("$PAPERCLIP_API_BASE_URL");
+    expect(brief).toContain("drop the leading /api");
+
+    for (const apiUrl of API_URL_FORMS) {
+      const env = buildPaperclipEnv({ id: "agent-1", companyId: "company-1" }, { apiUrl });
+      // B/C: 규칙대로 앞의 /api 만 떼고 BASE_URL 로 조합하면 /api 는 정확히 하나.
+      const joined = env.PAPERCLIP_API_BASE_URL + endpoint.replace(/^\/api/, "");
+      expect(countApiSegments(joined)).toBe(1);
+      expect(joined).toBe(`${env.PAPERCLIP_API_BASE_URL}/issues/qa-issue-1/workflow/verdict`);
+    }
   });
 });
 
