@@ -77,12 +77,24 @@ async function bindAttempt(input: CoreInput) {
     // [S1-18] An immediately started retry dispatches its run while the step is still
     // pending. Only the exact run that owns this issue's execution may adopt that step,
     // and only while its retry metadata is valid and dispatching.
+    // [S1-39] A rework (iterationIndex > 0) has no retry mark at all: its directly started
+    // run — the direct enqueue branch leaves the step pending for the whole run — may adopt
+    // the pending step too. A present but malformed or waiting mark is still refused: the
+    // raw metadata value is checked because readWorkflowRetryMetadata also returns null
+    // for a malformed mark (review 2 note 5).
     const pendingRetry = stepRun.status === 'pending';
     if (pendingRetry) {
       if (heartbeat.workflowStepRunId !== stepRun.id) throw bindingRequired();
       if (issue.executionRunId !== heartbeat.id) throw bindingRequired();
-      const retry = readWorkflowRetryMetadata(readObject(stepRun.metadata).workflowRetry);
-      if (!retry || retry.state !== 'dispatching') throw bindingRequired();
+      const rawWorkflowRetry = readObject(stepRun.metadata).workflowRetry;
+      const retry = readWorkflowRetryMetadata(rawWorkflowRetry);
+      const reworkWithoutRetryMark = (rawWorkflowRetry === undefined || rawWorkflowRetry === null)
+        && (stepRun.iterationIndex ?? 0) > 0;
+      if (retry) {
+        if (retry.state !== 'dispatching') throw bindingRequired();
+      } else if (!reworkWithoutRetryMark) {
+        throw bindingRequired();
+      }
     } else if (stepRun.status !== 'running') throw bindingRequired();
     if (!pendingRetry && issue.executionRunId && issue.executionRunId !== heartbeat.id) throw bindingRequired();
     // Original server wake proves retry + iteration too; a late heartbeat cannot adopt a reworked row.

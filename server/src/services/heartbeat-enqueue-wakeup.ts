@@ -19,6 +19,7 @@ import { assertHeartbeatRecoveryAdmission } from "./heartbeat-recovery-guard.js"
 import { deriveTaskKey, isSameTaskScope, normalizeAgentNameKey, readNonEmptyString, runTaskKey } from "./heartbeat-run-context.js";
 import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot, mergeCoalescedPayloadSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
+import { findPlainDeferredResumeRows, mergeSettledResumeWakeContext, settleDeferredResumeRows } from "./heartbeat-rework-wake-settlement.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { lockExecutableWakeMission, lockExecutableWakeMissionThenIssue } from "./missions/wake-mission-scope.js";
 import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
@@ -329,6 +330,14 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
       payload,
       contextSnapshot: enrichedContextSnapshot,
     });
+    // [S1-38 rule 1] a resume wake with a known typed generation G (and its step run) —
+    //   never merged into an active run of the same step whose typed generation is LOWER.
+    //   Equal, higher or unknown run generation, other step, other wake kinds: as today.
+    const resumeWakeGeneration = isWorkflowStepResume
+      && typeof workflowExecutionGeneration === "number"
+      && workflowStepRunIdForWake !== null
+      ? workflowExecutionGeneration
+      : null;
 
     const outcome = await withTxTimeout(db, async (tx) => {
       await lockExecutableWakeMissionThenIssue(tx as unknown as Db, wakeDefaults, issueId);
@@ -488,10 +497,18 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
           Boolean(wakeCommentId) &&
           activeExecutionRun.status === "running" &&
           isSameExecutionAgent;
+        // [S1-38 rule 1] the active run names the same step run and its typed generation is
+        //   a known integer LOWER than G: the wake takes the deferred path instead of being
+        //   merged into a run that will finish without reading it (the lost wake of S1-38).
+        const deferResumeWakeForNewerGeneration = resumeWakeGeneration !== null
+          && activeExecutionRun.workflowStepRunId === workflowStepRunIdForWake
+          && typeof activeExecutionRun.workflowExecutionGeneration === "number"
+          && activeExecutionRun.workflowExecutionGeneration < resumeWakeGeneration;
 
         // [T4 quality] quality wake 는 다른 실행(동일 이름의 다른 agent 포함)에 절대
         // 병합·coalesce 되지 않는다 — 아래 deferred 경로로 별도 대기시킨다.
-        if (isSameExecutionAgent && !shouldQueueFollowupForCommentWake && !isBoundedExecutionWakeKey(opts.idempotencyKey)
+        if (isSameExecutionAgent && !shouldQueueFollowupForCommentWake && !deferResumeWakeForNewerGeneration
+          && !isBoundedExecutionWakeKey(opts.idempotencyKey)
           && !correctionRef && !await isCorrectionRun(tx as unknown as Db, activeExecutionRun)) {
           const mergedContextSnapshot = mergeCoalescedContextSnapshot(
             activeExecutionRun.contextSnapshot,
@@ -534,6 +551,32 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
           [deferredWakeContextKey]: enrichedContextSnapshot,
         };
 
+        // [S1-38 rule 1 / review 2 note 4] first settle the plain deferred rows of the same
+        //   step whose typed generation is LOWER than G (typed columns; idempotencyKey IS NULL
+        //   so bounded-key rows are never touched here): absorbing would leave the stored
+        //   row's old typed generation in place of the newer wake. A row with an equal or
+        //   higher generation absorbs as today.
+        if (resumeWakeGeneration !== null) {
+          const plainDeferredRows = await findPlainDeferredResumeRows(tx as unknown as Db, {
+            companyId: agent.companyId,
+            agentId,
+            workflowStepRunId: workflowStepRunIdForWake!,
+          });
+          const supersededRows = plainDeferredRows.filter(
+            (row) => row.workflowExecutionGeneration! < resumeWakeGeneration,
+          );
+          if (supersededRows.length > 0) {
+            await settleDeferredResumeRows(tx as unknown as Db, supersededRows, {
+              status: "completed", finishedAt: new Date(),
+            });
+          }
+        }
+        // main's original lookup, unchanged, for every wake: mergeableWakeupKeyCondition keeps
+        //   a bounded execution key (quality, QA correction, PLAN-QA resubmission, operator
+        //   decision, QA remediation refire) from being absorbed into any stored row, and lets
+        //   a waiting workflow-step-retry row absorb an unkeyed wake. A resume wake of
+        //   generation G adds one condition: the stored typed generation is null or >= G, so
+        //   no waiting row of an older generation swallows the newer wake.
         const existingDeferred = await tx
           .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
           .from(agentWakeupRequests)
@@ -544,6 +587,9 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
               eq(agentWakeupRequests.status, "deferred_issue_execution"),
               sql`${agentWakeupRequests.payload} ->> 'issueId' = ${issue.id}`,
               mergeableWakeupKeyCondition(opts.idempotencyKey),
+              resumeWakeGeneration !== null
+                ? sql`(${agentWakeupRequests.workflowExecutionGeneration} is null or ${agentWakeupRequests.workflowExecutionGeneration} >= ${resumeWakeGeneration})`
+                : undefined,
             ),
           )
           .orderBy(asc(agentWakeupRequests.requestedAt))
@@ -607,11 +653,6 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
           )
           .limit(1);
         if (existingMissionRun.length > 0) {
-          const queuedPayload = {
-            ...(payload ?? {}),
-            issueId,
-            [deferredWakeContextKey]: enrichedContextSnapshot,
-          };
           const existingQueuedWake = await tx
             .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
             .from(agentWakeupRequests)
@@ -658,6 +699,40 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             return { kind: "deferred" as const };
           }
 
+          // [S1-38 rule 2, mission queue branch] a queued wake is being created for a resume
+          //   wake of generation G: plain deferred rows of the same step with generation <= G
+          //   are settled in the same transaction. Review 2 note 1: status completed + runId
+          //   null (the superseded convention — coalesced with a null runId is read as live
+          //   for ever by terminal-alert-wakeup-liveness). An equal-G resume row's stored
+          //   context is merged below the new wake's context so prior QA findings survive.
+          let queuedContext: Record<string, unknown> = enrichedContextSnapshot;
+          if (resumeWakeGeneration !== null) {
+            const plainDeferredRows = await findPlainDeferredResumeRows(tx as unknown as Db, {
+              companyId: agent.companyId, agentId, workflowStepRunId: workflowStepRunIdForWake!,
+            });
+            const supersededRows = plainDeferredRows.filter(
+              (row) => row.workflowExecutionGeneration! <= resumeWakeGeneration,
+            );
+            if (supersededRows.length > 0) {
+              await settleDeferredResumeRows(tx as unknown as Db, supersededRows, {
+                status: "completed", finishedAt: new Date(),
+              });
+              const equalGenerationRow = plainDeferredRows.find(
+                (row) => row.workflowExecutionGeneration === resumeWakeGeneration,
+              );
+              if (equalGenerationRow) {
+                const merged = mergeSettledResumeWakeContext(
+                  equalGenerationRow, enrichedContextSnapshot, deferredWakeContextKey, resumeWakeGeneration,
+                );
+                if (merged) queuedContext = merged;
+              }
+            }
+          }
+          const queuedPayload = {
+            ...(payload ?? {}),
+            issueId,
+            [deferredWakeContextKey]: queuedContext,
+          };
           await insertWorkflowWakeRequest(tx as unknown as Db, {
             ...wakeDefaults, payload: queuedPayload,
           });
@@ -665,12 +740,55 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
         }
       }
 
+      // [S1-38 rule 2, direct branch] the function goes on to create a run for a resume
+      //   wake of generation G: plain deferred rows of the same step with generation <= G are
+      //   settled after the issue lock and BEFORE insertWorkflowWakeRequest (it locks the
+      //   step; review 2 note 2). Status coalesced; runId is filled in after the run exists,
+      //   in the same transaction. The settled equal-G resume row's stored context is merged
+      //   below the new wake's context so prior QA findings survive; the attempt proof is
+      //   always the new wake's (insertWorkflowWakeRequest mints it on the new row).
+      let runContextSnapshot: Record<string, unknown> = enrichedContextSnapshot;
+      let settledDirectRowIds: string[] = [];
+      if (resumeWakeGeneration !== null) {
+        const plainDeferredRows = await findPlainDeferredResumeRows(tx as unknown as Db, {
+          companyId: agent.companyId, agentId, workflowStepRunId: workflowStepRunIdForWake!,
+        });
+        const supersededRows = plainDeferredRows.filter(
+          (row) => row.workflowExecutionGeneration! <= resumeWakeGeneration,
+        );
+        if (supersededRows.length > 0) {
+          await settleDeferredResumeRows(tx as unknown as Db, supersededRows, {
+            status: "coalesced", finishedAt: new Date(),
+          });
+          settledDirectRowIds = supersededRows.map((row) => row.id);
+          const equalGenerationRow = plainDeferredRows.find(
+            (row) => row.workflowExecutionGeneration === resumeWakeGeneration,
+          );
+          if (equalGenerationRow) {
+            const merged = mergeSettledResumeWakeContext(
+              equalGenerationRow, enrichedContextSnapshot, deferredWakeContextKey, resumeWakeGeneration,
+            );
+            if (merged) runContextSnapshot = merged;
+          }
+        }
+      }
+
       const wakeupRequest = await insertWorkflowWakeRequest(tx as unknown as Db, wakeDefaults).then((rows) => rows[0]);
 
       const newRun = await insertInitialWakeupRun(followupPromotionDeps, tx, {
-        agent, request: wakeupRequest, contextSnapshot: enrichedContextSnapshot, taskKey,
+        agent, request: wakeupRequest, contextSnapshot: runContextSnapshot, taskKey,
         sessionBefore, issue, isWorkflowStepResume,
       });
+
+      // Review 2 note 2: the direct branch fills the settled rows' runId only after the run
+      // exists, in the same transaction (a savepoint or intermediate commit never exposes
+      // coalesced-with-null-runId rows).
+      if (settledDirectRowIds.length > 0) {
+        await tx
+          .update(agentWakeupRequests)
+          .set({ runId: newRun.id, updatedAt: new Date() })
+          .where(inArray(agentWakeupRequests.id, settledDirectRowIds));
+      }
 
       return { kind: "queued" as const, run: newRun };
     });
