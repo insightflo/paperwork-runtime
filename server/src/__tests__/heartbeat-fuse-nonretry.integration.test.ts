@@ -31,7 +31,7 @@ async function seed(db: Db) {
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "Fuse mission", status: "active" });
   await db.insert(issues).values({
     id: issueId, companyId, missionId, title: "Fuse issue", status: "todo",
-    assigneeAgentId: agentId, identifier: `FS-${companyId.slice(0, 3)}`,
+    assigneeAgentId: agentId, identifier: `FS-${companyId.slice(0, 8)}`,
   });
   return { companyId, agentId, missionId, issueId };
 }

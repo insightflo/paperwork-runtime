@@ -46,7 +46,7 @@ async function seed(db: Db, maxSessionMessages: number | null) {
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "Turn budget mission", status: "active" });
   await db.insert(issues).values({
     id: issueId, companyId, missionId, title: "Turn budget issue", status: "todo",
-    assigneeAgentId: agentId, identifier: `TB-${companyId.slice(0, 3)}`,
+    assigneeAgentId: agentId, identifier: `TB-${companyId.slice(0, 8)}`,
   });
   return { companyId, agentId, missionId, issueId };
 }
@@ -167,7 +167,7 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     await db.insert(issues).values({
       id: otherIssueId, companyId: fixture.companyId, missionId: fixture.missionId,
       title: "Other scope issue", status: "todo", assigneeAgentId: fixture.agentId,
-      identifier: `TB-${fixture.companyId.slice(0, 3)}-X`,
+      identifier: `TB-${fixture.companyId.slice(0, 8)}-X`,
     });
     await db.insert(heartbeatRuns).values({
       companyId: fixture.companyId,

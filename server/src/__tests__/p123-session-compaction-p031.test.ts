@@ -46,7 +46,7 @@ async function seedPiAgent(db: Db, runtimeConfig: Record<string, unknown> = {}) 
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "P1-23 mission", status: "active" });
   await db.insert(issues).values({
     id: issueId, companyId, missionId, title: "P1-23 issue", status: "todo",
-    assigneeAgentId: agentId, identifier: `P123-${companyId.slice(0, 3)}`,
+    assigneeAgentId: agentId, identifier: `P123-${companyId.slice(0, 8)}`,
   });
   return { companyId, agentId, missionId, issueId, agent: agent! };
 }

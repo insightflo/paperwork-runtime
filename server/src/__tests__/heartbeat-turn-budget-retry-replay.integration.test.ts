@@ -37,7 +37,7 @@ async function seedParentRun(db: Db, sessionFile: string) {
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "Replay mission", status: "active" });
   await db.insert(issues).values({
     id: issueId, companyId, missionId, title: "Replay issue", status: "todo",
-    assigneeAgentId: agentId, identifier: `RP-${companyId.slice(0, 3)}`,
+    assigneeAgentId: agentId, identifier: `RP-${companyId.slice(0, 8)}`,
   });
   const runId = randomUUID();
   await db.insert(heartbeatRuns).values({
