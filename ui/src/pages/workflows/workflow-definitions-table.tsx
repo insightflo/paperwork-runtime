@@ -126,6 +126,9 @@ const WORKFLOW_DEFINITION_UPDATE_OUTDATED_VIEW_CODE = "workflow_definition_updat
  *   설정 변경(qa-cap 승인 등)일 수 있으므로 "다른 사람"이라 단정하지 않는다(계획 검토 확정 문구). */
 const OUTDATED_SAVE_VIEW_MESSAGE = "그동안 이 워크플로가 다른 곳에서(같은 사람의 다른 탭이나 서버의 설정 변경) 변경되어 이 저장은 거부되었습니다. 지금 화면의 편집 내용은 저장되지 않았습니다. 필요한 내용을 복사해 둔 뒤 이력에서 변경된 부분을 확인하고, 현재 버전을 다시 열어 편집하세요.";
 
+/** [S7-1b C10] 거부된 편집의 워크플로가 표시 중인 목록을 떠나 편집기가 닫힐 때 — 앞에 이름을 붙인다. */
+const OUTDATED_SAVE_VIEW_ROW_GONE_MESSAGE = "워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다. 다른 곳에서 보관하거나 보관을 해제했거나 삭제했을 수 있습니다. 저장되지 않은 편집 내용은 버려졌습니다. 활성 목록과 보관 목록에서 확인하세요.";
+
 /** [S7-1b C10] "현재 버전 열기" 확인 문구 — 저장하지 않은 변경 내용이 버려짐을 먼저 알린다. */
 const OUTDATED_SAVE_VIEW_OPEN_CONFIRM = "저장하지 않은 변경 내용은 버려집니다. 현재 버전을 열까요?";
 
@@ -231,7 +234,7 @@ export function DefinitionsTable({
   const [editingSaveBaseRevisionId, setEditingSaveBaseRevisionId] = useState<string | null | undefined>(undefined);
   // [S7-1b C10] 오래된 뷰 거부 안내 — 거부된 저장의 대상 워크플로. 초안은 그대로 두고 안내만 띤다.
   //   "현재 버전 열기"가 엄격 갱신 뒤 초안을 다시 채우면 지워진다.
-  const [outdatedSaveView, setOutdatedSaveView] = useState<{ workflowId: string } | null>(null);
+  const [outdatedSaveView, setOutdatedSaveView] = useState<{ workflowId: string; name: string } | null>(null);
   // [S7-1b] 초안의 세대 — 초안이 새로 채워질 때마다 오른다. 편집기 왼쪽 목록은 답을 기다리는 동안에도
   //   막히지 않으므로, 늦은 답은 그 요청을 보낸 초안이 아직 열려 있을 때만 초안에 적용한다. 워크플로
   //   id 비교로는 부족하다: A → B → A 로 돌아오면 저장 전 내용의 초안에 새 개정 id 가 붙어, 다음
@@ -318,6 +321,16 @@ export function DefinitionsTable({
     setHistoryRestoreRunning(false);
   }
 
+  /** 갱신 답의 행이 "지금 표시 중인 목록"에 속하는지 — 목록의 상태·스코프 필터는 현재 행들에서
+   *   읽는다(대상은 지금 편집 중이므로 목록은 비어 있지 않다). 목록 밖의 행으로 초안을 채우면 행이
+   *   없을 때 닫는 효과가 곧바로 그 초안을 닫고 첫 행을 연다. */
+  function isRowInShownList(row: WorkflowOverviewData["workflows"][number]): boolean {
+    const shownArchived = workflows.length > 0 && workflows.every((w) => w.status.trim().toLowerCase() === "archived");
+    const shownManual = workflows.length > 0 && workflows.every((w) => isManualMissionPlanWorkflow(w));
+    return (row.status.trim().toLowerCase() === "archived") === shownArchived
+      && isManualMissionPlanWorkflow(row) === shownManual;
+  }
+
   /** 엄격 갱신을 기다리고 그 답의 행으로 초안을 채운 뒤 동작을 끝낸다(또는 갱신 실패를 돌려준다). */
   async function finishHistoryRestore(restored: WorkflowHistoryRestoredDefinition): Promise<WorkflowHistoryRestoreOutcome> {
     const strictRefresh = refreshOverviewStrict ?? (async (): Promise<WorkflowOverviewData | undefined> => {
@@ -345,14 +358,8 @@ export function DefinitionsTable({
       return { kind: "abandoned" };
     }
     const row = data.workflows.find((workflow) => workflow.id === restored.workflowId) ?? null;
-    // 복원된 행이 "지금 표시 중인 목록"에 속하는지 — 목록의 상태·스코프 필터는 현재 행들에서 읽는다
-    // (복원 대상은 지금 편집 중이므로 목록은 비어 있지 않다). 서버 규칙상 복원은 보관 상태를
-    // 만들지 않으므로(거절 코드 _archived_status) 상태 이동은 보관 목록 → 활성 방향뿐이다.
-    const shownArchived = workflows.length > 0 && workflows.every((w) => w.status.trim().toLowerCase() === "archived");
-    const shownManual = workflows.length > 0 && workflows.every((w) => isManualMissionPlanWorkflow(w));
     const rowArchived = (row?.status ?? restored.status).trim().toLowerCase() === "archived";
-    const rowManual = row !== null && isManualMissionPlanWorkflow(row);
-    const rowInShownList = row !== null && rowArchived === shownArchived && rowManual === shownManual;
+    const rowInShownList = row !== null && isRowInShownList(row);
     clearHistoryRestoreRunning();
     if (!rowInShownList) {
       // 복원된 상태가 표시 중인 목록 밖으로 옮긴 경우 — 기존 동작(첫 행으로 이동하거나 닫힘)과
@@ -413,14 +420,18 @@ export function DefinitionsTable({
 
   useEffect(() => {
     if (editingWorkflowId && !workflows.some((w) => w.id === editingWorkflowId)) {
+      // [S7-1b] 이 초안은 닫혔다 — 아직 오지 않은 저장·일시정지 답이 다음에 열리는 초안에 붙지 않게 한다.
+      draftGenerationRef.current += 1;
       setGraphShellDismissed(false);
       setEditingWorkflowId(null);
       setPendingWorkflowId(null);
       // [S7-1b C10] 행이 목록에서 사라졌다(보관 등) — 거부 안내는 그 행의 안내이므로 함께 지운다.
+      //   곧 다른 행이 자동으로 열리므로, 거부된 편집이 왜 닫혔는지는 말로 남긴다.
+      if (outdatedSaveView) setTableError(`"${outdatedSaveView.name}" ${OUTDATED_SAVE_VIEW_ROW_GONE_MESSAGE}`);
       setOutdatedSaveView(null);
       onEditingWorkflowChange?.(null);
     }
-  }, [editingWorkflowId, onEditingWorkflowChange, workflows]);
+  }, [editingWorkflowId, onEditingWorkflowChange, outdatedSaveView, workflows]);
 
   function switchEditingStepMode(nextMode: StepEditorMode): void {
     if (nextMode === editStepMode) return;
@@ -513,7 +524,7 @@ export function DefinitionsTable({
         // [S7-1b C10] 오래된 뷰 거부 — 초안은 그대로 둔다(아무 편집 상태도 되돌리지 않는다)고
         //   안내만 바꾼다. 서버가 아무 것도 쓰지 않았으므로 화면을 다시 읽지도 않는다.
         if (draftGenerationRef.current === draftGeneration) {
-          setOutdatedSaveView({ workflowId });
+          setOutdatedSaveView({ workflowId, name: workflows.find((workflow) => workflow.id === workflowId)?.name ?? nextName });
         } else {
           // 그 초안은 이미 닫혔다 — 열린 편집기의 안내로 오인되지 않게 이름을 붙여 알리기만 한다.
           setTableError(`${nextName}: ${OUTDATED_SAVE_VIEW_MESSAGE}`);
@@ -561,12 +572,9 @@ export function DefinitionsTable({
     // 기다리는 동안 다른 초안을 열었다 — 그 편집을 이 답으로 바꾸지 않는다.
     if (draftGenerationRef.current !== draftGeneration) return;
     const row = data.workflows.find((workflow) => workflow.id === target.workflowId) ?? null;
-    if (!row) {
-      // 행이 이 목록에서 사라졌다(보관 등) — 안내만 지운다. 편집기는 workflows prop 갱신 뒤
-      //   기존 효과(행이 없으면 닫기)가 닫는다.
-      setOutdatedSaveView(null);
-      return;
-    }
+    // 행이 표시 중인 목록을 떠났다(보관·보관 해제·삭제) — 열지 않는다. workflows prop 갱신 뒤 행이
+    //   없으면 닫는 효과가 편집기를 닫고 이유를 알린다.
+    if (!row || !isRowInShownList(row)) return;
     // 답의 행으로 초안을 다시 채운다 — beginEdit 이 피드백(거부 안내 포함)을 지운다.
     beginEdit(row);
   }

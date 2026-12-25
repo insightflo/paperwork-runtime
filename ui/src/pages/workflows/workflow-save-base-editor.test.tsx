@@ -104,9 +104,10 @@ type RefreshCall = { resolve: (rows: WorkflowRow[]) => void; reject: (error: Err
 /**
  * 표를 직접 마운트하는 하네스 — 페이지가 건네는 두 갱신을 흉내낸다: refreshOverview(거절 안 함,
  * 갱신 답은 prop 도 갱신)과 refreshOverviewStrict(불러온 데이터를 돌려주고 실패는 거절).
- * 두 갱신의 답은 모두 테스트가 제어한다(workflow-history-panel 테스트와 같은 방식).
+ * 두 갱신의 답은 모두 테스트가 제어한다(workflow-history-panel 테스트와 같은 방식). 페이지처럼
+ * 활성/보관 중 한 목록의 행만 표에 건넨다 — 갱신 답에는 두 목록의 행이 모두 있다.
  */
-function createTableHarness(initialWorkflows: WorkflowRow[]) {
+function createTableHarness(initialWorkflows: WorkflowRow[], shownArchived = false) {
   const refreshCalls: RefreshCall[] = [];
   const strictCalls: RefreshCall[] = [];
   let setWorkflowsExternal: ((rows: WorkflowRow[]) => void) | null = null;
@@ -130,7 +131,7 @@ function createTableHarness(initialWorkflows: WorkflowRow[]) {
       <CompanyContext.Provider value={companyValue(companyId)}>
         <DefinitionsTable
           key={companyId}
-          workflows={workflows}
+          workflows={workflows.filter((row) => shownArchived === (row.status === "archived"))}
           companyId={companyId}
           refreshOverview={refreshOverview}
           refreshOverviewStrict={refreshOverviewStrict}
@@ -500,6 +501,51 @@ describe("DefinitionsTable — the editor save base (S7-1b stage C)", () => {
     await act(async () => { harness.strictCalls[0]!.resolve(rows); });
     await act(async () => {});
     expect(editorNameValue(mounted.container)).toBe("둘째 편집 중");
+    await mounted.unmount();
+  });
+
+  it.each([
+    { title: "archived elsewhere", shownArchived: false, gone: "archived", other: true },
+    { title: "archived elsewhere, the list is empty then", shownArchived: false, gone: "archived", other: false },
+    { title: "taken out of the archive elsewhere", shownArchived: true, gone: "active", other: true },
+    { title: "deleted elsewhere", shownArchived: false, gone: null, other: true },
+  ])("open the present version, but it left the shown list ($title): no other list's row is opened and the person is told", async ({ shownArchived, gone, other }) => {
+    const io = stubFetch();
+    const shown = shownArchived ? "archived" : "active";
+    const second = workflowRow({ id: "wf-2", name: "둘째", status: shown, latestRevisionId: "b-1" });
+    const others = other ? [second] : [];
+    const harness = createTableHarness([workflowRow({ status: shown, latestRevisionId: "rev-1" }), ...others], shownArchived);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await setEditorName(mounted.container, "내 편집");
+    await save(mounted.container);
+    const refusal = outdatedViewRefusal();
+    await respondPatch(io, 0, refusal.body, refusal.status);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await click(mounted.container, "현재 버전 열기", true);
+    const now = gone ? [workflowRow({ name: "현재 이름", status: gone, latestRevisionId: "rev-9" })] : [];
+    await act(async () => { harness.strictCalls[0]!.resolve([...now, ...others]); });
+    await act(async () => {});
+    expect(mounted.text()).toContain('"첫 이름" 워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다');
+    expect(mounted.text()).not.toContain("현재 버전 열기");
+    if (other) expect(editorNameValue(mounted.container)).toBe("둘째");
+    await mounted.unmount();
+  });
+
+  it("a refused draft whose workflow leaves the list through an ordinary refresh is not closed silently", async () => {
+    const io = stubFetch();
+    const second = workflowRow({ id: "wf-2", name: "둘째", latestRevisionId: "b-1" });
+    const harness = createTableHarness([workflowRow({ latestRevisionId: "rev-1" }), second]);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await save(mounted.container);
+    const refusal = outdatedViewRefusal();
+    await respondPatch(io, 0, refusal.body, refusal.status);
+    await pause(mounted.container);
+    await respondPatch(io, 1, savedDefinitionAnswer({ status: "archived", latestRevisionId: "rev-9", previousLatestRevisionId: "rev-8" }));
+    await act(async () => { harness.refreshCalls[0]!.resolve([workflowRow({ status: "archived" }), second]); });
+    await act(async () => {});
+    expect(mounted.text()).toContain('"첫 이름" 워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다');
     await mounted.unmount();
   });
 
