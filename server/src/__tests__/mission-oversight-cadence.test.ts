@@ -144,6 +144,67 @@ describe("mission oversight shadow policy", () => {
     expect(evaluateMissionOversightCadence(s, at(26))).toMatchObject({ state: "RUNNING", triggerKind: "liveness_ghost" });
   });
 
+  // S1-42: a tool step that has just started has no heartbeat yet by construction
+  // (tool heartbeats exist only for tools with a progress policy), so an orphaned
+  // step is one that has been running without a live heartbeat for WINDOW_MS.
+  const youngOrphanWorld = (startedAgoMs: number | null): CadenceSnapshot => {
+    const s = snapshot();
+    const now = at(10);
+    s.runs.push({ id: "run", status: "running", version: 1, createdAt: at(0), startedAt: at(0), completedAt: null, current: true });
+    s.steps.push({ id: "step", status: "running", version: 1, generation: 2, retryCount: 0, iterationIndex: 0,
+      startedAt: startedAgoMs === null ? null : new Date(now.getTime() - startedAgoMs), completedAt: null,
+      readySince: null, current: true });
+    return s;
+  };
+
+  it("S1-42: a young running step without a heartbeat is not a ghost before the 5-minute orphan window", () => {
+    const now = at(10);
+    for (const startedAgoMs of [4_000, 5 * 60_000 - 1_000]) {
+      expect(evaluateMissionOversightCadence(youngOrphanWorld(startedAgoMs), now))
+        .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none" });
+    }
+    // The young step is not a ghost entity while the grace window applies.
+    expect(evaluateMissionOversightCadence(youngOrphanWorld(4_000), now)).not.toHaveProperty("ghostEntities");
+  });
+
+  it("S1-42: the orphan grace ends exactly at the 5-minute window", () => {
+    const now = at(10);
+    const verdict = evaluateMissionOversightCadence(youngOrphanWorld(5 * 60_000), now);
+    expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+      reasonCode: "heartbeat_stale_while_running" });
+    expect(verdict.ghostEntities).toEqual([{ kind: "step", id: "step" }]);
+  });
+
+  it("S1-42: a running step without startedAt keeps the immediate ghost verdict (no grace)", () => {
+    expect(evaluateMissionOversightCadence(youngOrphanWorld(null), at(1))).toMatchObject({ state: "RUNNING",
+      wouldTrigger: true, triggerKind: "liveness_ghost" });
+  });
+
+  it("S1-42: a stale heartbeat next to a young step ghosts only the heartbeat", () => {
+    const s = youngOrphanWorld(30_000);
+    s.heartbeats.push({ id: "hb", status: "running", observedAt: at(0), startedAt: at(0), finishedAt: null,
+      allowedIntervalMs: 5 * 60_000, stepId: null, current: true });
+    const verdict = evaluateMissionOversightCadence(s, at(10));
+    expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost" });
+    expect(verdict.ghostEntities).toEqual([{ kind: "heartbeat", id: "hb" }]);
+  });
+
+  it("S1-42: a young step whose only wake is still queued is not a ghost; after 5 minutes it is", () => {
+    // Shadow reader: a queued/deferred wake becomes a synthetic queued heartbeat, which is
+    // never live evidence, so the orphan window applies to the step itself.
+    const world = (startedAgoMs: number): CadenceSnapshot => {
+      const s = youngOrphanWorld(startedAgoMs);
+      s.heartbeats.push({ id: "wake", status: "queued", current: true, observedAt: at(9), startedAt: null,
+        finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: "step" });
+      return s;
+    };
+    expect(evaluateMissionOversightCadence(world(4_000), at(10)))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none" });
+    const verdict = evaluateMissionOversightCadence(world(5 * 60_000), at(10));
+    expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost" });
+    expect(verdict.ghostEntities).toEqual([{ kind: "step", id: "step" }]);
+  });
+
   it("pending human approval has no invented timeout; another runnable unit is not exempted", () => {
     const s = snapshot();
     s.waits.push({ id: "approval", kind: "approval", until: null, satisfiedAt: null });
