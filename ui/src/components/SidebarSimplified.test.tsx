@@ -5,8 +5,10 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Sidebar } from "./Sidebar";
 
+const sidebarContext = vi.hoisted(() => ({ isMobile: false }));
+
 vi.mock("../context/SidebarContext", () => ({
-  useSidebar: () => ({ isMobile: false, setSidebarOpen: vi.fn() }),
+  useSidebar: () => ({ isMobile: sidebarContext.isMobile, setSidebarOpen: vi.fn() }),
 }));
 
 vi.mock("../context/CompanyContext", () => ({
@@ -20,8 +22,12 @@ vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: undefined, isLoading: false, isError: false, isFetching: false, isStale: false }),
 }));
 
-vi.mock("./SidebarAgents", () => ({ SidebarAgents: () => null }));
-vi.mock("./SidebarProjects", () => ({ SidebarProjects: () => null }));
+vi.mock("./SidebarAgents", () => ({
+  SidebarAgents: () => <div data-testid="sidebar-agents" />,
+}));
+vi.mock("./SidebarProjects", () => ({
+  SidebarProjects: () => <div data-testid="sidebar-projects" />,
+}));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -51,7 +57,31 @@ function link(href: string): HTMLAnchorElement | null {
   return host.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
 }
 
+function classes(element: Element | null): Set<string> {
+  return new Set((element?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
+}
+
+function menuBody(): HTMLElement {
+  const body = host.querySelector<HTMLElement>(".cockpit-sidebar-nav");
+  if (!body) throw new Error("sidebar menu body not found");
+  return body;
+}
+
+function agentsRegion(): HTMLElement {
+  const region = host.querySelector<HTMLElement>('[data-testid="sidebar-agents"]')?.parentElement;
+  if (!region) throw new Error("agents region not found");
+  return region;
+}
+
+function toolsContent(): HTMLElement {
+  const contentId = toolsToggle().getAttribute("aria-controls");
+  const content = contentId ? document.getElementById(contentId) : null;
+  if (!content) throw new Error("tools content not found");
+  return content;
+}
+
 beforeEach(() => {
+  sidebarContext.isMobile = false;
   window.localStorage.clear();
   window.history.replaceState({}, "", "/");
   host = document.createElement("div");
@@ -179,5 +209,55 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     expect(link("/RES/dashboard")).not.toBeNull();
     expect(link("/CHANNEL-CONFIG/dashboard")).toBeNull();
     expect(link("/channel-config")).toBeNull();
+  });
+
+  it("makes the mobile menu body the only scroll area with natural-height agents and tools", async () => {
+    sidebarContext.isMobile = true;
+    window.localStorage.setItem(TOOLS_OPEN_STORAGE_KEY, "true");
+    await renderSidebar();
+
+    const body = classes(menuBody());
+    expect(body.has("min-h-0")).toBe(true);
+    expect(body.has("flex-1")).toBe(true);
+    expect(body.has("overflow-y-auto")).toBe(true);
+    expect(body.has("overscroll-contain")).toBe(true);
+
+    const agents = classes(agentsRegion());
+    expect(agents.has("overflow-y-auto")).toBe(false);
+    expect(agents.has("flex-1")).toBe(false);
+    expect(agents.has("shrink-0")).toBe(true);
+
+    const tools = classes(toolsContent());
+    expect(tools.has("max-h-[40vh]")).toBe(false);
+    expect(tools.has("overflow-y-auto")).toBe(false);
+    expect(toolsContent().contains(host.querySelector('[data-testid="sidebar-projects"]'))).toBe(true);
+  });
+
+  it("keeps the desktop agents region scrolling and the tools capped at 40vh", async () => {
+    window.localStorage.setItem(TOOLS_OPEN_STORAGE_KEY, "true");
+    await renderSidebar();
+
+    const agents = classes(agentsRegion());
+    expect(agents.has("min-h-0")).toBe(true);
+    expect(agents.has("flex-1")).toBe(true);
+    expect(agents.has("overflow-y-auto")).toBe(true);
+    expect(agents.has("scrollbar-auto-hide")).toBe(true);
+
+    const tools = classes(toolsContent());
+    expect(tools.has("max-h-[40vh]")).toBe(true);
+    expect(tools.has("overflow-y-auto")).toBe(true);
+    expect(tools.has("scrollbar-auto-hide")).toBe(true);
+  });
+
+  it.each([
+    { label: "mobile", isMobile: true },
+    { label: "desktop", isMobile: false },
+  ])("makes the $label menu body the scrollport with overscroll containment", async ({ isMobile }) => {
+    sidebarContext.isMobile = isMobile;
+    await renderSidebar();
+
+    const body = classes(menuBody());
+    expect(body.has("overflow-y-auto")).toBe(true);
+    expect(body.has("overscroll-contain")).toBe(true);
   });
 });

@@ -206,7 +206,7 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
       {/* Main body: Primary Workspace nav (4) + flex-growing Agents + bottom collapsible ops tools */}
       <div
         className={cn(
-          "cockpit-sidebar-nav flex min-h-0 flex-1 flex-col",
+          "cockpit-sidebar-nav flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
           compact ? "gap-2 px-2 py-2" : "gap-3 px-2.5 py-2",
         )}
       >
@@ -233,8 +233,8 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
           </nav>
         </div>
 
-        {/* Flex-growing scrollable middle region for Live Agents */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-auto-hide pr-0.5">
+        {/* Flex-growing scrollable middle region for Live Agents on desktop; natural height in the scrolling menu body on mobile. */}
+        <div className={cn("flex flex-col pr-0.5", isMobile ? "shrink-0" : "min-h-0 flex-1 overflow-y-auto scrollbar-auto-hide")}>
           <SidebarAgents />
         </div>
         <SidebarUsageQuotaCard companyId={deferredCompanyId} compact={compact} onNavigate={isMobile ? () => setSidebarOpen(false) : undefined} />
@@ -265,7 +265,7 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
                 </span>
               )}
             </CollapsibleTrigger>
-            <CollapsibleContent className="mt-1 max-h-[40vh] overflow-y-auto scrollbar-auto-hide">
+            <CollapsibleContent className={cn("mt-1", !isMobile && "max-h-[40vh] overflow-y-auto scrollbar-auto-hide")}>
               <div className="flex flex-col gap-0.5">
                 <SidebarNavItem to="/dashboard" label="Dashboard" icon={LayoutDashboard} liveCount={liveRunCount} />
                 <SidebarNavItem
