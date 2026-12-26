@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import { activityLog, agentWakeupRequests, approvals, heartbeatRuns, issueApprovals, issues, missions,
+import { activityLog, agentWakeupRequests, agents, approvals, heartbeatRuns, issueApprovals, issues, missions,
   operatorDecisions, toolExecutionHeartbeats, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { toolProgressPolicySchema } from "@paperwork/shared";
 import { evaluateMissionOversightCadence, inDrainInterruptedLookback, type CadenceSnapshot, type CadenceVerdict } from "./mission-oversight-cadence.js";
@@ -10,6 +10,7 @@ import { buildPredFactsMap, buildStepRunMap } from "./workflow/reconciler-edge-h
 import { readWorkflowRetryMetadata } from "./workflow/retry-metadata.js";
 import { readControlNodeGraceWait } from "./workflow/control-flow/gate-work-product-grace.js";
 import { resolveQaStepActiveExecutionTimeoutMs, resolveStepAwareActiveExecutionTimeoutMs } from "./heartbeat-stability.js";
+import { isHeartbeatFinalizationV1Enabled } from "./heartbeat-finalization/flag.js";
 import { loadRevisionBoardWait } from "./missions/revision-board-wait.js";
 import { DECISION_GATE_LAYER } from "./workflow/decision-gate-store.js";
 import { logger } from "../middleware/logger.js";
@@ -18,6 +19,62 @@ export const OVERSIGHT_SHADOW_ACTION = "mission.oversight_cadence_shadow_v1";
 const NOISE_ISSUE_KINDS = new Set(["mission_main_executor_oversight", "mission_main_executor_unblock"]);
 const date = (v: unknown): Date | null => typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v) : null;
 const record = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+
+/** [S1-48 rework 1] 60s clock tolerance for the awaiting-start freshness window: promotion
+ * writes the queued row's createdAt (transaction-start now()) a few ms BEFORE the step's
+ * startedAt (a JS clock read later in the same transaction) — over 7 days on the live server
+ * the normal gap stayed below 1 s and never exceeded 1.3 s, while superseded rows of an
+ * earlier attempt sat hours before the present start. An admission older than the step's
+ * start minus this tolerance therefore does not belong to that start. */
+export const QUEUED_AWAITING_START_CLOCK_TOLERANCE_MS = 60_000;
+/** [S1-48 rework 1] The startability set of startNextQueuedRunForAgent (heartbeat-queue-claim)
+ * and heartbeat-queued-stale-recovery: a paused, terminated or pending_approval agent starts
+ * no queued run and its recovery lane skips it, so such an admission has no 900s bound and
+ * must not hide a liveness ghost. */
+const AGENT_CANNOT_START = new Set(["paused", "terminated", "pending_approval"]);
+
+/** [S1-48 rework 1] A queued admission (heartbeat row, or a queued/deferred wake request
+ * without a row yet) is awaiting the PRESENT start of its step only when every binding fact
+ * holds: heartbeat finalization V1 is enabled for this database (rework 2 — see the
+ * reader); the wake request names a typed step and generation; that step is the current,
+ * running one at exactly that generation and not waiting for a retry; the row's issue (if
+ * any) is that step's issue and neither done nor cancelled; no human wait holds the row; the
+ * agent can still start runs; and the admission was created no earlier than the step's
+ * present start minus the clock tolerance. Everything else — an issue-fallback binding (wake
+ * without a typed step), a superseded same-generation row, a paused agent's row — stays null
+ * so the cadence rule can still ghost the step. This is the only new judgment; step lookup,
+ * `current` and `stepId` below are byte-for-byte the code of main 5ef4b97bd. */
+function awaitingStartStepId(input: {
+  finalizationV1Enabled: boolean;
+  queued: boolean; wakeStepId: string | null; wakeGeneration: number | null; at: Date;
+  issueId: string | null; issueDoneOrCancelled: boolean; waitingForHuman: boolean; agentCanStart: boolean;
+  step: Pick<CadenceSnapshot["steps"][number], "id" | "current" | "status" | "generation" | "retryCount" | "iterationIndex" | "startedAt"> | undefined;
+  stepIssueId: string | null; stepRetryWaiting: boolean;
+}): string | null {
+  // [S1-48 rework 2] With finalization V1 off a legacy rework/retry does not advance
+  // executionGeneration, so the wake generation cannot separate a superseded row from the
+  // present admission, and the 60s clock cannot either (a fast rework restarts within the
+  // window). The proof is then disabled for the whole snapshot: the field stays null for
+  // every row and the verdict is exactly main 5ef4b97bd's — a queued row never hides a
+  // liveness ghost on a configuration where admissions cannot be told apart.
+  if (!input.finalizationV1Enabled) return null;
+  if (!input.queued || input.wakeStepId === null || input.wakeGeneration === null || !input.step) return null;
+  if (!input.step.current || input.step.status !== "running" || input.step.generation !== input.wakeGeneration) return null;
+  // [S1-48 rework 3] The flag is a runtime switch, so "V1 on now" does not prove the
+  // generation was always advanced: a restart that happened while V1 was off leaves the
+  // generation behind the restart counters. Every rework (iterationIndex + 1) and every
+  // retry (retryCount + 1) under V1 also advances the generation by exactly one, so
+  // generation >= iterationIndex + retryCount holds on every step whose restarts all
+  // carried a generation; a lower generation proves at least one restart did not, the
+  // queued row can no longer be told apart from a superseded one (advisor-g3-1713), and
+  // the verdict falls back to main's ghost.
+  if (input.step.generation < input.step.iterationIndex + input.step.retryCount) return null;
+  if (input.stepRetryWaiting || input.step.startedAt === null) return null;
+  if (input.issueId !== null && input.issueId !== input.stepIssueId) return null;
+  if (input.issueDoneOrCancelled || input.waitingForHuman || !input.agentCanStart) return null;
+  if (input.at.getTime() < input.step.startedAt.getTime() - QUEUED_AWAITING_START_CLOCK_TOLERANCE_MS) return null;
+  return input.step.id;
+}
 
 /** SELECT-only, repeatable-read snapshot; no held execution locks, no reconciliation.
  * Only typed table columns and existing machine metadata readers are inspected.
@@ -121,12 +178,27 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
           current, readySince, waiting });
       }
     }
+    // Typed requests prove queue admission before a heartbeat row exists. The
+    // exact machine reason code below is emitted by app.ts, not parsed prose.
+    // [S1-48 rework 1] Read before the heartbeat loop (same repeatable-read transaction, no
+    // semantic change) so one shared agent-status read can gate both loops below.
+    // [S1-48 rework 2] One flag read inside this same repeatable-read snapshot
+    // transaction, immediately before its only consumers below: with finalization V1 off
+    // a legacy rework/retry never advances executionGeneration, so awaitingStartStepId is
+    // null for every row and the verdict is exactly main 5ef4b97bd's.
+    const finalizationV1Enabled = await isHeartbeatFinalizationV1Enabled(tx as unknown as Db);
+    const wakes = await tx.select({ id: agentWakeupRequests.id, issueId: agentWakeupRequests.issueId, reason: agentWakeupRequests.reason,
+      agentId: agentWakeupRequests.agentId, status: agentWakeupRequests.status,
+      stepId: agentWakeupRequests.workflowStepRunId, generation: agentWakeupRequests.workflowExecutionGeneration,
+      requestedAt: agentWakeupRequests.requestedAt }).from(agentWakeupRequests).where(and(eq(agentWakeupRequests.companyId, companyId),
+      eq(agentWakeupRequests.missionId, missionId), inArray(agentWakeupRequests.status, ["queued", "deferred_issue_execution"])));
     // Mission-only wakes (including the monitor's real periodic-review path) and
     // issue-less typed workflow heartbeats must not vanish at an issue-only join.
     const hbs = await tx.select({ id: heartbeatRuns.id, agentId: heartbeatRuns.agentId, issueId: heartbeatRuns.issueId, status: heartbeatRuns.status,
       errorCode: heartbeatRuns.errorCode,
       observedAt: heartbeatRuns.updatedAt, createdAt: heartbeatRuns.createdAt, startedAt: heartbeatRuns.startedAt, finishedAt: heartbeatRuns.finishedAt,
       stepId: heartbeatRuns.workflowStepRunId, generation: heartbeatRuns.workflowExecutionGeneration,
+      wakeStepId: agentWakeupRequests.workflowStepRunId, wakeGeneration: agentWakeupRequests.workflowExecutionGeneration,
       wakeupRequestId: heartbeatRuns.wakeupRequestId, wakeReason: agentWakeupRequests.reason })
       .from(heartbeatRuns).leftJoin(agentWakeupRequests, and(eq(agentWakeupRequests.id, heartbeatRuns.wakeupRequestId), eq(agentWakeupRequests.companyId, companyId)))
       .where(and(eq(heartbeatRuns.companyId, companyId), or(
@@ -134,6 +206,13 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
         ...(allIds.length ? [inArray(heartbeatRuns.issueId, allIds)] : []),
         ...(stepRows.length ? [inArray(heartbeatRuns.workflowStepRunId, stepRows.map((sr) => sr.id))] : []))))
       .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id));
+    // [S1-48 rework 1] One batched agent-status read for every row and wake agent; the
+    // startable set is AGENT_CANNOT_START's complement (same set startNextQueuedRunForAgent
+    // refuses and heartbeat-queued-stale-recovery skips).
+    const agentIds = [...new Set([...hbs.map((hb) => hb.agentId), ...wakes.map((wake) => wake.agentId)])];
+    const agentRows = agentIds.length ? await tx.select({ id: agents.id, status: agents.status }).from(agents)
+      .where(and(eq(agents.companyId, companyId), inArray(agents.id, agentIds))) : [];
+    const agentCanStart = new Set(agentRows.filter((a) => !AGENT_CANNOT_START.has(a.status)).map((a) => a.id));
     const group = (hb: typeof hbs[number]) => hb.stepId ?? hb.issueId ?? hb.agentId;
     const latestHb = new Map(hbs.map((hb) => [group(hb), hb.id]));
     const stepDrain = new Map<string, { interrupted: boolean; finishedAt: Date | null }>();
@@ -154,17 +233,26 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
         && (!step || (currentRuns.has(step.workflowRunId) && (hb.generation === null || hb.generation === 0 || hb.generation === step.executionGeneration)
           && (step.startedAt === null || hb.createdAt >= step.startedAt || (step.executionGeneration === 0 && hb.generation === 0))
           && readWorkflowRetryMetadata(step.metadata.workflowRetry)?.state !== "waiting"));
+      // [S1-48 rework 1] The awaiting-start proof is computed against the WAKE's typed step,
+      // never the issue-fallback step above: a row whose wake names no step (or another
+      // step) is not an admission for this step's start. Freshness uses the row's createdAt
+      // (transaction time) against the step's startedAt (process clock) minus the tolerance.
+      const wakeStep = s.steps.find((sr) => sr.id === hb.wakeStepId);
+      const wakeStepRaw = stepRows.find((sr) => sr.id === hb.wakeStepId);
+      const awaitingStart = awaitingStartStepId({
+        finalizationV1Enabled,
+        queued: hb.status === "queued", wakeStepId: hb.wakeStepId, wakeGeneration: hb.wakeGeneration,
+        at: hb.createdAt, issueId: hb.issueId, issueDoneOrCancelled: ["done", "cancelled"].includes(issue?.status ?? ""),
+        waitingForHuman: hb.issueId !== null && waitingIssueIds.has(hb.issueId), agentCanStart: agentCanStart.has(hb.agentId),
+        step: wakeStep, stepIssueId: wakeStepRaw?.issueId ?? null,
+        stepRetryWaiting: readWorkflowRetryMetadata(wakeStepRaw?.metadata.workflowRetry)?.state === "waiting",
+      });
       s.heartbeats.push({ id: hb.id, status: hb.status, current, stepId: step?.id ?? null,
         observedAt: hb.status === "queued" ? hb.createdAt : hb.observedAt, startedAt: hb.startedAt, finishedAt: hb.finishedAt,
         allowedIntervalMs: timeoutByStep.get(step?.id ?? "") ?? 15 * 60_000, waiting: hb.issueId !== null && waitingIssueIds.has(hb.issueId),
+        awaitingStartStepId: awaitingStart,
         ...(drainInterrupted ? { drainInterrupted: true } : {}) });
     }
-    // Typed requests prove queue admission before a heartbeat row exists. The
-    // exact machine reason code below is emitted by app.ts, not parsed prose.
-    const wakes = await tx.select({ id: agentWakeupRequests.id, issueId: agentWakeupRequests.issueId, reason: agentWakeupRequests.reason,
-      stepId: agentWakeupRequests.workflowStepRunId, generation: agentWakeupRequests.workflowExecutionGeneration,
-      requestedAt: agentWakeupRequests.requestedAt }).from(agentWakeupRequests).where(and(eq(agentWakeupRequests.companyId, companyId),
-      eq(agentWakeupRequests.missionId, missionId), inArray(agentWakeupRequests.status, ["queued", "deferred_issue_execution"])));
     for (const wake of wakes) {
       if (wake.reason === "mission_owner_periodic_review" || (wake.issueId !== null && !workIds.includes(wake.issueId))) {
         observe(`wake-observation:${wake.id}`, wake.requestedAt); continue;
@@ -172,8 +260,22 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       if (hbs.some((hb) => hb.wakeupRequestId === wake.id)) continue;
       const step = s.steps.find((sr) => sr.id === wake.stepId);
       if (wake.stepId && (!step?.current || wake.generation !== step.generation)) continue;
+      // [S1-48 rework 1] Row-less queued/deferred wakes follow the same awaiting-start rule,
+      // with requestedAt as the admission clock and the wake's own agent as the actor.
+      const wakeStepRaw = stepRows.find((sr) => sr.id === wake.stepId);
+      const awaitingStart = awaitingStartStepId({
+        finalizationV1Enabled,
+        queued: wake.status === "queued" || wake.status === "deferred_issue_execution",
+        wakeStepId: wake.stepId, wakeGeneration: wake.generation,
+        at: wake.requestedAt, issueId: wake.issueId,
+        issueDoneOrCancelled: ["done", "cancelled"].includes(workIssues.find((i) => i.id === wake.issueId)?.status ?? ""),
+        waitingForHuman: wake.issueId !== null && waitingIssueIds.has(wake.issueId), agentCanStart: agentCanStart.has(wake.agentId),
+        step, stepIssueId: wakeStepRaw?.issueId ?? null,
+        stepRetryWaiting: readWorkflowRetryMetadata(wakeStepRaw?.metadata.workflowRetry)?.state === "waiting",
+      });
       s.heartbeats.push({ id: wake.id, stepId: wake.stepId, status: "queued", current: true, observedAt: wake.requestedAt,
-        startedAt: null, finishedAt: null, allowedIntervalMs: 15 * 60_000, waiting: wake.issueId !== null && waitingIssueIds.has(wake.issueId) });
+        startedAt: null, finishedAt: null, allowedIntervalMs: 15 * 60_000, waiting: wake.issueId !== null && waitingIssueIds.has(wake.issueId),
+        awaitingStartStepId: awaitingStart });
     }
     for (const issue of workIssues.filter((i) => !stepRows.some((sr) => sr.issueId === i.id))) {
       if (!["todo", "in_progress", "blocked"].includes(issue.status)) continue;
