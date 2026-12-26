@@ -1,5 +1,5 @@
-// S1-48 (rework 1): a step whose run is waiting in the queue is not a ghost — but only an
-// admission that is awaiting THIS step's present start counts.
+// S1-48 (rework 1 + rework 2): a step whose run is waiting in the queue is not a ghost —
+// but only an admission that is awaiting THIS step's present start counts.
 //
 // The green cases (a)/(b) run the REAL promotion path (promoteViaQueue through the queue
 // deps) so the queued heartbeat row has the exact production shape:
@@ -14,12 +14,18 @@
 // the interim wake-binding produced three real-path false negatives — an issue-bound wake
 // without a typed step (P1-1), a superseded same-generation row (P1-2), and a paused agent's
 // row (P1-3) — and the (c) tests below reproduce each of them red-first on ea59e8aa5.
+// Rework 2 (verdict fk_b0fd4d316e62): the 60s freshness rule cannot separate a superseded
+// legacy same-generation row from the present admission when the rework/retry is fast, so
+// awaitingStartStepId is set only while heartbeat finalization V1 is enabled for the
+// database — the only configuration in which a rework/retry advances executionGeneration.
+// With V1 off the field is null for every row and every verdict equals main 5ef4b97bd's;
+// the flag is toggled through the real instanceSettings row, never by mocking the reader.
 // The liveness-lane world() fixture is deliberately not reused: its hand-written rows would
 // prove neither the production clock order nor the wake binding.
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { agentWakeupRequests, agents, heartbeatRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { agentWakeupRequests, agents, heartbeatRuns, instanceSettings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import {
   CANON, database, insertQueuedStepWake, queueDeps, readStep, seedStepWorld, type StepWorld,
 } from "./helpers/promoted-step-fixture.js";
@@ -57,11 +63,22 @@ const snapshotFor = async (w: StepWorld) => {
   const s = await readMissionCadenceSnapshot(database(), w.company.id, w.mission.id);
   return s!;
 };
+
+/** [S1-48 rework 2] Toggle finalization V1 through the real instanceSettings row — the
+ * same row the flag's own read path selects (heartbeat-finalization/flag.ts). The reader
+ * is never mocked: the flag is flipped only through the settings path production uses. */
+const setFinalizationV1 = async (enabled: boolean) => {
+  await database().update(instanceSettings).set({ experimental: { enableHeartbeatFinalizationV1: enabled } });
+};
 const verdictFor = (w: StepWorld, now: Date = new Date()) =>
   evaluateMissionOversightForMission(database(), w.company.id, w.mission.id, now);
 
 describe("S1-48 a queued run of the running step is not a ghost (embedded PostgreSQL)", () => {
   it("a: the real queued run of a running step keeps RUNNING/none after 40 minutes and the lane sends no wake", async () => {
+    // Rework 2: the green cases run with finalization V1 on — the awaiting-start proof
+    // needs the generation to separate admissions, and a legacy rework/retry advances it
+    // only under V1. The V1-off direction of this same scenario is this file's last test.
+    await setFinalizationV1(true);
     const w = await seedStepWorld();
     const wake = await insertQueuedStepWake(w);
     expect(wake).toMatchObject({ status: "queued", runId: null,
@@ -103,6 +120,8 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
   });
 
   it("b: the same holds for a rework generation queued run", async () => {
+    // Rework 2: same V1-on requirement as (a).
+    await setFinalizationV1(true);
     const w = await seedStepWorld({ iterationIndex: 1, stepGeneration: 1 });
     const wake = await insertQueuedStepWake(w);
     const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
@@ -210,6 +229,8 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
   });
 
   it("c: a legacy rework reset (finalization V1 off) leaves the superseded queued row behind — the step is still a ghost (verdict P1-2)", async () => {
+    // Rework 2: set explicitly — neighbouring tests flip the shared fixture row.
+    await setFinalizationV1(false);
     const w = await seedStepWorld();
     const wake = await insertQueuedStepWake(w);
     const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
@@ -246,6 +267,8 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
   });
 
   it("c: a paused agent's queued run is a ghost, and stops being one when the agent resumes (verdict P1-3)", async () => {
+    // Rework 2: V1 on so the resume direction can set awaitingStartStepId at all.
+    await setFinalizationV1(true);
     const w = await seedStepWorld();
     const wake = await insertQueuedStepWake(w);
     const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
@@ -277,6 +300,8 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
   });
 
   it("c: a row-less queued wake exempts the step only while it awaits the present start (rework 1 item 3)", async () => {
+    // Rework 2: V1 on for the fresh-wake direction (awaitingStartStepId set).
+    await setFinalizationV1(true);
     const w = await seedStepWorld();
     // The step re-started 30 minutes ago with no queued row of its own; a legacy rework
     // keeps the generation, so a wake typed for the same generation can predate the new
@@ -304,5 +329,98 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
     expect(await verdictFor(w))
       .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none",
         reasonCode: "running_with_queued_heartbeat" });
+  });
+
+  it("c: a rapid legacy rework (finalization V1 off) with the superseded row inside the 60s window is still a ghost (rework 2, verdict P1)", async () => {
+    // fk_b0fd4d316e62: with finalization V1 off a rework/retry does not advance
+    // executionGeneration, so neither the generation nor the 60s clock can tell the
+    // superseded row from the present admission — the old row created 1 s before the new
+    // start suppressed the ghost on d7f2f6982. With V1 off the awaiting-start proof must
+    // be inert, making the verdict exactly main 5ef4b97bd's.
+    await setFinalizationV1(false);
+    const w = await seedStepWorld();
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    expect(promoted).toMatchObject({ status: "queued", workflowStepRunId: null, workflowExecutionGeneration: null });
+    // Real legacy rework (V1 off): iterationIndex advances, generation and startedAt reset.
+    await resetStepRunForRework({ db: database(), companyId: w.company.id, stepRun: await readStep(w.stepRun.id) });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "pending",
+      executionGeneration: w.stepRun.executionGeneration, iterationIndex: 1, startedAt: null });
+    // The new attempt starts through the same single step writer the promotion uses.
+    await markPromotedWorkflowStepRunning(database(), { companyId: w.company.id, issueId: w.issue.id,
+      runId: w.run.id, stepRunId: w.stepRun.id,
+      workflowExecutionGeneration: w.stepRun.executionGeneration, now: new Date() });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "running", executionGeneration: w.stepRun.executionGeneration });
+    // Rapid rework: the superseded row was created 1 s before the present start — inside
+    // the 60s tolerance, so only the V1 gate can reject it. The step has run 30 minutes.
+    await database().update(workflowStepRuns).set({ startedAt: RUNNING_30MIN }).where(eq(workflowStepRuns.id, w.stepRun.id));
+    await database().update(heartbeatRuns).set({ createdAt: new Date(RUNNING_30MIN.getTime() - 1_000) })
+      .where(eq(heartbeatRuns.id, promoted!.id));
+
+    const snapshot = await snapshotFor(w);
+    // current false is main's value (createdAt < the new startedAt); with V1 off
+    // awaitingStartStepId is null for every row, so the verdict is exactly main's.
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
+  });
+
+  it("c: the same rapid rework with finalization V1 on advances the generation — the superseded row is a ghost (rework 2)", async () => {
+    // With V1 on the rework reset advances executionGeneration (3→4 here), so the old
+    // row's wake generation no longer matches the step: rework 1's generation check
+    // rejects the superseded row even inside the 60s window. On the live server all 59
+    // reworked/retried steps of the last 7 days have an advanced generation.
+    await setFinalizationV1(true);
+    const w = await seedStepWorld();
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    expect(promoted).toMatchObject({ status: "queued", workflowStepRunId: null, workflowExecutionGeneration: null });
+    // Real V1 rework: generation CAS advances, delegations supersede, authority transition
+    // appends, and startedAt clears.
+    await resetStepRunForRework({ db: database(), companyId: w.company.id, stepRun: await readStep(w.stepRun.id) });
+    const reworked = await readStep(w.stepRun.id);
+    expect(reworked).toMatchObject({ status: "pending", executionGeneration: w.stepRun.executionGeneration + 1,
+      iterationIndex: 1, startedAt: null });
+    await markPromotedWorkflowStepRunning(database(), { companyId: w.company.id, issueId: w.issue.id,
+      runId: w.run.id, stepRunId: w.stepRun.id,
+      workflowExecutionGeneration: reworked.executionGeneration, now: new Date() });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "running", executionGeneration: reworked.executionGeneration });
+    // Same rapid timing as the V1-off probe: old row 1 s before the new start, step
+    // running 30 minutes. Only the advanced generation rejects the row now.
+    await database().update(workflowStepRuns).set({ startedAt: RUNNING_30MIN }).where(eq(workflowStepRuns.id, w.stepRun.id));
+    await database().update(heartbeatRuns).set({ createdAt: new Date(RUNNING_30MIN.getTime() - 1_000) })
+      .where(eq(heartbeatRuns.id, promoted!.id));
+
+    const snapshot = await snapshotFor(w);
+    // The old row's wake generation (w.stepRun.executionGeneration) mismatches the step's
+    // advanced generation: awaitingStartStepId is null and the step is a ghost.
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
+  });
+
+  it("c: with finalization V1 off the real queued run of (a) is a ghost exactly as on main (rework 2)", async () => {
+    // The awaiting-start proof needs the generation to separate admissions, which a legacy
+    // rework/retry advances only under finalization V1. With V1 off the field is null for
+    // every row, so the (a) scenario returns main 5ef4b97bd's verdict: a liveness ghost
+    // after the orphan window. The V1-on direction of this scenario is the `a:` test above.
+    await setFinalizationV1(false);
+    const w = await seedStepWorld();
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    const promotedStep = await readStep(w.stepRun.id);
+    expect(promoted!.createdAt.getTime()).toBeLessThan(promotedStep.startedAt!.getTime());
+    await ageFortyMinutes(promoted!.id, w.stepRun.id);
+
+    const snapshot = await snapshotFor(w);
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
   });
 });
