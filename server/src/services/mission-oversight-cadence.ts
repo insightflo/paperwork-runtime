@@ -110,9 +110,20 @@ export function evaluateMissionOversightCadence(s: CadenceSnapshot, now: Date): 
     // policy never gets a heartbeat row, so a step that just started (age < WINDOW_MS) is
     // not a ghost yet; a step without startedAt keeps the immediate verdict, and stale
     // heartbeats keep their own rule below.
-    const orphaned = runningSteps.filter((step) => !live.some((hb) => hb.stepId === step.id)
+    const orphanable = runningSteps.filter((step) => !live.some((hb) => hb.stepId === step.id)
       && (step.startedAt === null || now.getTime() - step.startedAt.getTime() >= WINDOW_MS));
-    if (!stale.length && !orphaned.length) return verdict("RUNNING", "none", "running_with_fresh_heartbeat");
+    // [S1-48] A current queued heartbeat bound to the same step is that step's own run
+    // waiting in the queue (the agent is at its concurrency limit). The wait is legitimate:
+    // heartbeat-queued-stale-recovery fails it after 900s once capacity frees, so no cadence
+    // upper bound is invented here. Steps still orphaned keep the ghost verdict below.
+    const queuedForStep = new Set(s.heartbeats.filter((hb) => hb.current && hb.status === "queued"
+      && !hb.waiting && hb.stepId !== null).map((hb) => hb.stepId));
+    const orphaned = orphanable.filter((step) => !queuedForStep.has(step.id));
+    if (!stale.length && !orphaned.length) {
+      // The queued run of this step is the only reason it is not a ghost.
+      if (orphanable.length) return verdict("RUNNING", "none", "running_with_queued_heartbeat");
+      return verdict("RUNNING", "none", "running_with_fresh_heartbeat");
+    }
     const ghostEntities: NonNullable<CadenceVerdict["ghostEntities"]> = [
       ...stale.map((hb) => ({ kind: "heartbeat" as const, id: hb.id })), ...orphaned.map((step) => ({ kind: "step" as const, id: step.id }))];
     ghostEntities.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));

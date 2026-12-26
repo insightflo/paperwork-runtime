@@ -189,9 +189,13 @@ describe("mission oversight shadow policy", () => {
     expect(verdict.ghostEntities).toEqual([{ kind: "heartbeat", id: "hb" }]);
   });
 
-  it("S1-42: a young step whose only wake is still queued is not a ghost; after 5 minutes it is", () => {
-    // Shadow reader: a queued/deferred wake becomes a synthetic queued heartbeat, which is
-    // never live evidence, so the orphan window applies to the step itself.
+  it("S1-48: a step whose only wake is still queued stays RUNNING/none at 4s and after 5 minutes", () => {
+    // Reversal of the S1-42 expectation (plan S1-48 (e)): a queued run of the same step is
+    // that step's own work waiting in the queue (agent at its concurrency limit), not a
+    // missing heartbeat. heartbeat-queued-stale-recovery (900s once capacity frees) stays
+    // the bound, so no cadence upper bound is invented. At 4s the step is inside the orphan
+    // grace; at 5min the queued wake itself is the exemption — both stay wouldTrigger:false,
+    // and the distinct reason code proves which rule holds at each point.
     const world = (startedAgoMs: number): CadenceSnapshot => {
       const s = youngOrphanWorld(startedAgoMs);
       s.heartbeats.push({ id: "wake", status: "queued", current: true, observedAt: at(9), startedAt: null,
@@ -199,10 +203,40 @@ describe("mission oversight shadow policy", () => {
       return s;
     };
     expect(evaluateMissionOversightCadence(world(4_000), at(10)))
-      .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none" });
-    const verdict = evaluateMissionOversightCadence(world(5 * 60_000), at(10));
-    expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost" });
+      .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none", reasonCode: "running_with_fresh_heartbeat" });
+    expect(evaluateMissionOversightCadence(world(5 * 60_000), at(10)))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none", reasonCode: "running_with_queued_heartbeat" });
+  });
+
+  it("S1-48: a queued heartbeat of another step, or a mission-level wake, does not exempt the running step", () => {
+    const otherStep = youngOrphanWorld(5 * 60_000);
+    otherStep.heartbeats.push({ id: "hb-other", status: "queued", current: true, observedAt: at(9), startedAt: null,
+      finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: "other-step" });
+    const verdict = evaluateMissionOversightCadence(otherStep, at(10));
+    expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+      reasonCode: "heartbeat_stale_while_running" });
     expect(verdict.ghostEntities).toEqual([{ kind: "step", id: "step" }]);
+    // A mission-level wake (no step binding, e.g. the liveness wake itself) exempts no step.
+    const missionWake = youngOrphanWorld(5 * 60_000);
+    missionWake.heartbeats.push({ id: "hb-mission", status: "queued", current: true, observedAt: at(9), startedAt: null,
+      finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: null });
+    expect(evaluateMissionOversightCadence(missionWake, at(10)))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost" });
+  });
+
+  it("S1-48: without a queued run the 5-minute orphan rule and a stale live heartbeat of another step still ghost", () => {
+    const none = youngOrphanWorld(5 * 60_000);
+    const verdict = evaluateMissionOversightCadence(none, at(10));
+    expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+      reasonCode: "heartbeat_stale_while_running" });
+    expect(verdict.ghostEntities).toEqual([{ kind: "step", id: "step" }]);
+    const staleOther = youngOrphanWorld(5 * 60_000);
+    staleOther.heartbeats.push({ id: "hb-stale", status: "running", observedAt: at(0), startedAt: at(0), finishedAt: null,
+      allowedIntervalMs: 5 * 60_000, stepId: "other-step", current: true });
+    const staleVerdict = evaluateMissionOversightCadence(staleOther, at(10));
+    expect(staleVerdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+      reasonCode: "heartbeat_stale_while_running" });
+    expect(staleVerdict.ghostEntities).toEqual([{ kind: "heartbeat", id: "hb-stale" }, { kind: "step", id: "step" }]);
   });
 
   it("pending human approval has no invented timeout; another runnable unit is not exempted", () => {

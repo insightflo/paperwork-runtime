@@ -127,6 +127,7 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       errorCode: heartbeatRuns.errorCode,
       observedAt: heartbeatRuns.updatedAt, createdAt: heartbeatRuns.createdAt, startedAt: heartbeatRuns.startedAt, finishedAt: heartbeatRuns.finishedAt,
       stepId: heartbeatRuns.workflowStepRunId, generation: heartbeatRuns.workflowExecutionGeneration,
+      wakeStepId: agentWakeupRequests.workflowStepRunId, wakeGeneration: agentWakeupRequests.workflowExecutionGeneration,
       wakeupRequestId: heartbeatRuns.wakeupRequestId, wakeReason: agentWakeupRequests.reason })
       .from(heartbeatRuns).leftJoin(agentWakeupRequests, and(eq(agentWakeupRequests.id, heartbeatRuns.wakeupRequestId), eq(agentWakeupRequests.companyId, companyId)))
       .where(and(eq(heartbeatRuns.companyId, companyId), or(
@@ -142,17 +143,31 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       if (hb.wakeReason === "mission_owner_periodic_review" || issueRows.some((i) => i.id === hb.issueId && NOISE_ISSUE_KINDS.has(i.originKind))) {
         observe(`heartbeat-observation:${hb.id}`, hb.observedAt); continue;
       }
-      const step = stepRows.find((sr) => sr.id === hb.stepId || (!hb.stepId && hb.issueId !== null && sr.issueId === hb.issueId && currentRuns.has(sr.workflowRunId)));
+      // [S1-48] Production queued rows are written without their own typed step columns; the
+      // wake request that created them carries them (insertQueuedHeartbeat fills neither, and
+      // the values only appear when the run is claimed). Bind step and generation from that
+      // wake for such rows only — rows that are not queued and rows with own values keep the
+      // present path byte for byte. group/latestHb stay keyed on the row's own columns, so
+      // failed/done latest-selection and the failure lane are untouched.
+      const wakeBinding = hb.status === "queued" && hb.stepId === null && hb.generation === null;
+      const boundStepId = wakeBinding ? hb.wakeStepId : hb.stepId;
+      const boundGeneration = wakeBinding ? hb.wakeGeneration : hb.generation;
+      const step = stepRows.find((sr) => sr.id === boundStepId || (!hb.stepId && hb.issueId !== null && sr.issueId === hb.issueId && currentRuns.has(sr.workflowRunId)));
       const drainInterrupted = hb.status === "failed" && hb.errorCode === "shutdown_interrupted"
         && inDrainInterruptedLookback(hb.finishedAt, referenceAt);
       if (step) stepDrain.set(step.id, { interrupted: drainInterrupted, finishedAt: hb.finishedAt });
       const issue = workIssues.find((i) => i.id === hb.issueId);
       // Assignment-path heartbeats retain pre-start generation 0; only non-zero mismatches prove supersession.
       // Initial-generation assignment wakes can precede step start; resets still require creation at or after start.
-      const current = (!hb.stepId || Boolean(step)) && (["queued", "running"].includes(hb.status) || latestHb.get(group(hb)) === hb.id)
+      // A bound queued row whose wake generation equals the step generation is current: gen 0=0
+      // goes through the existing exception, and a rework generation N is created inside the
+      // promotion transaction a few ms before its own startedAt, so the clock rule must not
+      // reject it either. Old-generation wakes (≠ step generation) still fall through.
+      const current = (!boundStepId || Boolean(step)) && (["queued", "running"].includes(hb.status) || latestHb.get(group(hb)) === hb.id)
         && !["done", "cancelled"].includes(issue?.status ?? "")
-        && (!step || (currentRuns.has(step.workflowRunId) && (hb.generation === null || hb.generation === 0 || hb.generation === step.executionGeneration)
-          && (step.startedAt === null || hb.createdAt >= step.startedAt || (step.executionGeneration === 0 && hb.generation === 0))
+        && (!step || (currentRuns.has(step.workflowRunId) && (boundGeneration === null || boundGeneration === 0 || boundGeneration === step.executionGeneration)
+          && (step.startedAt === null || hb.createdAt >= step.startedAt || (step.executionGeneration === 0 && boundGeneration === 0)
+            || (wakeBinding && boundGeneration !== null && boundGeneration === step.executionGeneration))
           && readWorkflowRetryMetadata(step.metadata.workflowRetry)?.state !== "waiting"));
       s.heartbeats.push({ id: hb.id, status: hb.status, current, stepId: step?.id ?? null,
         observedAt: hb.status === "queued" ? hb.createdAt : hb.observedAt, startedAt: hb.startedAt, finishedAt: hb.finishedAt,
