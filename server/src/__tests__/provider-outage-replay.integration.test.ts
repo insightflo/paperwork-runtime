@@ -16,12 +16,14 @@
 //   실측대로 단언한다(300분·600분 pending, S2-4 한도 ≤1 유지).
 import fs from "node:fs";
 import path from "node:path";
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createDb,
   heartbeatRuns,
   instanceSettings,
+  issues,
+  workflowTransitionEvents,
   type Db,
 } from "@paperwork/db";
 import {
@@ -55,6 +57,7 @@ import {
   type LiveDriver,
   type OutagePair,
 } from "./helpers/provider-outage-replay-driver.js";
+import { alignNewFailedRunTimestamps } from "./helpers/owner-retry-transient-outage-live-helpers.js";
 import {
   startTempDatabase,
   type EmbeddedPostgresInstance,
@@ -125,6 +128,28 @@ async function recoverWithLiveTicks(
     if ((await assertStepCompleted(db, pair.a)) && (await assertStepCompleted(db, pair.b))) return true;
   }
   return (await assertStepCompleted(db, pair.a)) && (await assertStepCompleted(db, pair.b));
+}
+
+/** [s2-5 baseKey 실체 조회] unblock owner action issue id 는 감독이 mint 한 것이라 미리 알 수 없다. */
+async function missionUnblockBaseKeys(db: Db, companyId: string, missionId: string): Promise<Map<string, string>> {
+  const rows = await db.select({ id: issues.id, originId: issues.originId }).from(issues).where(and(
+    eq(issues.companyId, companyId),
+    eq(issues.missionId, missionId),
+    eq(issues.originKind, "mission_main_executor_unblock"),
+  ));
+  return new Map(rows.map((row) => [
+    row.id,
+    `mission-owner-decision-wakeup:${missionId}:${row.id}:${row.originId ?? "none"}:retry_source_issue`,
+  ]));
+}
+
+async function generationMarkerRows(db: Db, companyId: string, baseKey: string) {
+  return db.select({
+    idempotencyKey: workflowTransitionEvents.idempotencyKey, toStatus: workflowTransitionEvents.toStatus,
+  }).from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, companyId),
+    sql`${workflowTransitionEvents.idempotencyKey} like ${`${baseKey}:gen%`}`,
+  ));
 }
 
 function queuedRetryIds(runs: HeartbeatRunRow[]): string[] {
@@ -464,195 +489,85 @@ describe("provider outage replay: cards per mission and self-resume (embedded Po
     assertNoResolvedCards(cardsFinal);
   }, 150_000);
 
-  // D2: 셋업은 beforeAll 에서 한 번 끝낸다. it.fails 본문에는 setup 을 두지 않는다 — setup 이 던지면
-  //   suite 자체가 실패하고, state 가 없으면 it.fails 는 평범한 통과가 되어(early return) 기대 실패를
-  //   충족하지 못한다. 즉 setup 실패가 it.fails 를 만족시킬 수 없다.
-  describe("D2: a five-hour plain 429 with the live recovery lanes", () => {
-    interface D2State {
-      pair: OutagePair;
-      dispatchA: number;
-      dispatchB: number;
-      failedA: number;
-      failedB: number;
-      queuedAt200A: number;
-      queuedAt200B: number;
-      queuedAt300A: number;
-      queuedAt300B: number;
-      queuedAt600A: number;
-      queuedAt600B: number;
-      cardsAt200: number;
-      cardsAt600: number;
-      cardsAt300A: number;
-      cardsAt300B: number;
-      cardsAt600A: number;
-      cardsAt600B: number;
-      cardStatusesAt300: string[];
-      cardStatusesAt600: string[];
-      cardsDetailAt300: unknown;
-      cardsDetailAt600: unknown;
-      workflowAt600A: string;
-      workflowAt600B: string;
-      sawDecisionAlreadyApplied: boolean;
-      stepA: string;
-      issueA: string;
-      workflowA: string;
-      stepB: string;
-      issueB: string;
-      workflowB: string;
-      completedBy10hA: boolean;
-      completedBy10hB: boolean;
+
+  // D2: [s2-5 이후 평범 테스트] 5시간 무-reset 429 는 grace auto retry 1회를 소진시키지만, 이제
+  //   bounded transient-outage 세대가 장애을 다리로 건너며 다음 세대의 첫 시도가 리셋 뒤 성공한다.
+  //   두 step 모두 사람 없이 완료되고, 세대가 도는 동안 카드는 만들어지지 않는다. 실패 run 의
+  //   DB-clock createdAt 을 fake 축에 정렬해야 모듈의 증거 창이 드라이버 도메인에서도 작동한다.
+  it("D2: a five-hour plain 429 outlasts the single automatic retry, and the bounded transient-outage generations bridge the rest so both steps finish without a person and with no card", async () => {
+    const t0 = beginScenario();
+    const outageEnd = t0 + 300 * 60_000; // 5시간
+    installOutageAdapter(executeSpy, db, { plainEndMs: outageEnd });
+    const pair = await seedPair(db, NO_FALLBACK_CONFIG, "ResetD2", t0);
+    beginOutageClock(t0);
+    const driver = createLiveDriver(db);
+    const alignedFailedRunIds = new Set<string>();
+    let sawGraceDefault = false;
+    let sawGenerationDispatch = false;
+    let sawDecisionAlreadyApplied = false;
+
+    const tickAt = async (minute: number) => {
+      const summary = await tick(driver, pair, minute, t0);
+      await alignNewFailedRunTimestamps(db, pair.company, alignedFailedRunIds);
+      const joined = [...summary.findings, ...summary.appliedActions].join("\n");
+      if (joined.includes("owner_action_grace_default_retry")) sawGraceDefault = true;
+      if (joined.includes("owner_transient_outage_generation_dispatched")) sawGenerationDispatch = true;
+      if (joined.includes("decision_already_applied")) sawDecisionAlreadyApplied = true;
+      return summary;
+    };
+
+    // 백오프 스케줄(2m/5m/10m/20m/20m/20m)이 도래하는 5분 tick 들 — 6회 예산 소진.
+    for (const minute of [5, 10, 20, 40, 60, 80]) await tickAt(minute);
+    for (const mission of [pair.a, pair.b]) {
+      await alignMissionUnblockIssues(db, pair.company, mission.missionId, new Date(nowMs));
     }
-    let state: D2State | undefined;
+    at(t0 + 85 * 60_000);
+    for (const mission of [pair.a, pair.b]) {
+      expect((await readStep(db, mission.stepRunId)).status).toBe("failed");
+      expect((await readIssue(db, mission.issueId)).status).toBe("blocked");
+    }
 
-    beforeAll(async () => {
-      const t0 = beginScenario();
-      const outageEnd = t0 + 300 * 60_000; // 5시간
-      installOutageAdapter(executeSpy, db, { plainEndMs: outageEnd });
-      const pair = await seedPair(db, NO_FALLBACK_CONFIG, "ResetD2", t0);
-      beginOutageClock(t0);
-      const driver = createLiveDriver(db);
-      let sawDecisionAlreadyApplied = false;
-
-      const drive = async (minute: number) => {
-        const summary = await tick(driver, pair, minute, t0);
-        if ([...summary.findings, ...summary.appliedActions].join("\n").includes("decision_already_applied")) {
-          sawDecisionAlreadyApplied = true;
-        }
-      };
-
-      await tickMinutes(driver, pair, t0, [5, 10, 20, 40, 60, 80]);
-      for (const mission of [pair.a, pair.b]) {
-        await alignMissionUnblockIssues(db, pair.company, mission.missionId, new Date(nowMs));
+    // grace retry 가 장애 중 dispatch 되고 그 체인이 실패한 뒤, 세대가 20분 게이트마다 재발사된다.
+    //   5분 tick 으로 340분까지 — 장애 종료(300분) 뒤의 세대 첫 시도가 성공해 미션이 완결된다.
+    let completedMinute = 0;
+    let cardsMid = 0;
+    for (let minute = 85; minute <= 340 && completedMinute === 0; minute += 5) {
+      await tickAt(minute);
+      if (minute === 200 || minute === 300) {
+        cardsMid = (await companyCards(db, pair.company)).length;
+        expect(cardsMid).toBe(0); // 세대가 도는 동안 카드 없음(카드 전 단언).
       }
-      // grace retry 가 100분에 dispatch 된 뒤, 그 native-resume chain 이 장애 중 재시도 예산을 태운다.
-      for (let minute = 85; minute <= 200; minute += 5) await drive(minute);
-      const aAt200 = await runsForAgent(db, pair.a.workerAgentId);
-      const bAt200 = await runsForAgent(db, pair.b.workerAgentId);
-      const cardsAt200 = (await companyCards(db, pair.company)).length;
-      const stepA = (await readStep(db, pair.a.stepRunId)).status;
-      const issueA = (await readIssue(db, pair.a.issueId)).status;
-      const workflowA = (await readWorkflowRun(db, pair.a.workflowRunId)).status;
-      const stepB = (await readStep(db, pair.b.stepRunId)).status;
-      const issueB = (await readIssue(db, pair.b.issueId)).status;
-      const workflowB = (await readWorkflowRun(db, pair.b.workflowRunId)).status;
-
-      await tickMinutes(driver, pair, t0, [210, 220, 240, 260, 280, 300]);
-      const aAt300 = await runsForAgent(db, pair.a.workerAgentId);
-      const bAt300 = await runsForAgent(db, pair.b.workerAgentId);
-      const cardsAt300Rows = await companyCards(db, pair.company);
-      const cardsAt300 = cardsAt300Rows.length;
-      const cardsDetailAt300 = cardsAt300Rows.map((card) => ({
-        sourceType: card.sourceType, status: card.status, requestKey: card.requestKey,
-        sourceContext: card.sourceContext, resolvedAt: card.resolvedAt,
-      }));
-      // 장애 종료(300분) 뒤에도 10시간까지 라이브 tick 을 계속한다 — 남은 queued 가 있으면 여기서 돈다.
-      await tickMinutes(driver, pair, t0, [320, 360, 420, 480, 540, 600]);
-      const aAt600 = await runsForAgent(db, pair.a.workerAgentId);
-      const bAt600 = await runsForAgent(db, pair.b.workerAgentId);
-      const cardsAt600Rows = await companyCards(db, pair.company);
-      const cardsAt600 = cardsAt600Rows.length;
-      const cardsDetailAt600 = cardsAt600Rows.map((card) => ({
-        sourceType: card.sourceType, status: card.status, requestKey: card.requestKey,
-        sourceContext: card.sourceContext, resolvedAt: card.resolvedAt,
-      }));
-      const cardsAt300A = missionScopedCards(cardsAt300Rows, pair.a.missionId).length;
-      const cardsAt300B = missionScopedCards(cardsAt300Rows, pair.b.missionId).length;
-      const cardsAt600A = missionScopedCards(cardsAt600Rows, pair.a.missionId).length;
-      const cardsAt600B = missionScopedCards(cardsAt600Rows, pair.b.missionId).length;
-      const cardStatusesAt300 = cardsAt300Rows.map((card) => card.status).sort();
-      const cardStatusesAt600 = cardsAt600Rows.map((card) => card.status).sort();
-      const workflowAt600A = (await readWorkflowRun(db, pair.a.workflowRunId)).status;
-      const workflowAt600B = (await readWorkflowRun(db, pair.b.workflowRunId)).status;
-
-      state = {
-        pair,
-        dispatchA: driver.retryDispatchCount(pair.a.missionId),
-        dispatchB: driver.retryDispatchCount(pair.b.missionId),
-        failedA: failedWith(aAt200, plain429).length,
-        failedB: failedWith(bAt200, plain429).length,
-        queuedAt200A: aAt200.filter((run) => run.status === "queued").length,
-        queuedAt200B: bAt200.filter((run) => run.status === "queued").length,
-        queuedAt300A: aAt300.filter((run) => run.status === "queued").length,
-        queuedAt300B: bAt300.filter((run) => run.status === "queued").length,
-        queuedAt600A: aAt600.filter((run) => run.status === "queued").length,
-        queuedAt600B: bAt600.filter((run) => run.status === "queued").length,
-        cardsAt200,
-        cardsAt600,
-        cardsAt300A,
-        cardsAt300B,
-        cardsAt600A,
-        cardsAt600B,
-        cardStatusesAt300,
-        cardStatusesAt600,
-        cardsDetailAt300,
-        cardsDetailAt600,
-        workflowAt600A,
-        workflowAt600B,
-        sawDecisionAlreadyApplied,
-        stepA,
-        issueA,
-        workflowA,
-        stepB,
-        issueB,
-        workflowB,
-        completedBy10hA: await assertStepCompleted(db, pair.a),
-        completedBy10hB: await assertStepCompleted(db, pair.b),
-      };
-    }, 240_000);
-
-    it("D2 live facts: one grace retry is dispatched during the outage, its run chain fails, nothing stays queued and at most one card per mission appears", () => {
-      expect(state).toBeDefined();
-      const s = state!;
-      // [라이브 사실] grace retry 는 미션당 정확히 1회 dispatch 된다(100분).
-      expect(s.dispatchA).toBe(1);
-      expect(s.dispatchB).toBe(1);
-      // 그 native-resume run 과 그 후계들이 장애 중 429 로 실패한다(200분 시점 미션당 14 failed).
-      expect(s.failedA).toBe(14);
-      expect(s.failedB).toBe(14);
-      expect(s.queuedAt200A).toBe(0);
-      expect(s.queuedAt200B).toBe(0);
-      expect(s.stepA).toBe("failed");
-      expect(s.issueA).toBe("blocked");
-      expect(s.stepB).toBe("failed");
-      expect(s.issueB).toBe("blocked");
-      // [플래그 실측] 라이브 8개 플래그가 모두 켜진 상태에서는 workflow run 이 completed 로
-      //   닫히지 않고 running 으로 남는다(200분·600분). 이전 단일 플래그 실험의 failed 와 다른 값이다.
-      expect(s.workflowA).toBe("running");
-      expect(s.workflowB).toBe("running");
-      expect(s.workflowAt600A).toBe("running");
-      expect(s.workflowAt600B).toBe("running");
-      // 이후 감시 tick 은 같은 결정을 다시 적용하지 못한다(decision_already_applied).
-      expect(s.sawDecisionAlreadyApplied).toBe(true);
-      expect(s.queuedAt300A).toBe(0);
-      expect(s.queuedAt300B).toBe(0);
-      expect(s.queuedAt600A).toBe(0);
-      expect(s.queuedAt600B).toBe(0);
-      expect(s.cardsAt200).toBe(0);
-      // [플래그 실측] 장애 종료 뒤 stale-run backstop 이 미션당 mission_owner_human_input 카드 1장을
-      //   만든다. 카드와 source 이벤트의 DB 시계를 fake 시계에 맞추면 300분·600분 모두 pending 이다 —
-      //   sweep 은 카드보다 뒤의 run progress 가 있을 때만 취소하는데, 실패한 chain 은 카드보다 앞이다.
-      //   S2-4 한도(미션당 ≤1)는 지켜지고 resolved 는 없다.
-      expect(s.cardsAt300A).toBe(1);
-      expect(s.cardsAt300B).toBe(1);
-      expect(s.cardStatusesAt300).toEqual(["pending", "pending"]);
-      expect(s.cardsAt600A).toBe(1);
-      expect(s.cardsAt600B).toBe(1);
-      expect(s.cardStatusesAt600).toEqual(["pending", "pending"]);
-      for (const card of s.cardsDetailAt300 as Array<{ sourceType: string; resolvedAt: unknown }>) {
-        expect(card.sourceType).toBe("mission_owner_human_input");
-        expect(card.resolvedAt).toBeNull();
+      if ((await assertStepCompleted(db, pair.a)) && (await assertStepCompleted(db, pair.b))) {
+        completedMinute = minute;
       }
-      for (const card of s.cardsDetailAt600 as Array<{ resolvedAt: unknown }>) {
-        expect(card.resolvedAt).toBeNull();
-      }
-    }, 30_000);
+    }
+    expect(completedMinute).toBeGreaterThan(0);
+    expect(completedMinute).toBeLessThanOrEqual(340); // 장애 종료 뒤 한 세대 안에 완결.
+    expect(sawGraceDefault).toBe(true);
+    expect(sawGenerationDispatch).toBe(true);
+    expect(sawDecisionAlreadyApplied).toBe(true); // 세대 사이의 20분 게이트 틱은 이미 기록된 결정을 다시 적용하지 않는다.
 
-    it.fails("D2: a five-hour plain 429 uses up the single automatic retry while the provider is still down, so the step does not resume without a person by 10 hours [known failure: only the self-resume criterion remains; the live facts above — one grace dispatch, its failed chain, zero queued, one pending card per mission — hold]", () => {
-      // state 가 없으면 평범한 통과로 it.fails 를 실패시켜 setup 실패가 기대 실패로 둔갑하지 않게 한다.
-      // 남은 실패는 오직 "사람 없이 step 이 재개되지 않는다" 하나다.
-      if (!state) return;
-      expect(state.completedBy10hA).toBe(true);
-      expect(state.completedBy10hB).toBe(true);
-    }, 30_000);
-  });
+    const aRuns = await runsForAgent(db, pair.a.workerAgentId);
+    const bRuns = await runsForAgent(db, pair.b.workerAgentId);
+    for (const runs of [aRuns, bRuns]) {
+      expect(failedWith(runs, plain429).length).toBeGreaterThanOrEqual(1);
+      expect(maxAttemptUsed(runs)).toBeGreaterThanOrEqual(PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS);
+    }
+
+    // 세대는 bound 안에서만 발사된다(그레이스 1회 + 세대 ≤ 4). 완결 이후 추가 발사는 없다.
+    for (const [mission, runs] of [[pair.a, aRuns], [pair.b, bRuns]] as const) {
+      const baseKeys = await missionUnblockBaseKeys(db, pair.company, mission.missionId);
+      expect(baseKeys.size).toBe(1);
+      const genCount = (await generationMarkerRows(db, pair.company, [...baseKeys.values()][0]!)).length;
+      expect(genCount).toBeGreaterThanOrEqual(1);
+      expect(genCount).toBeLessThanOrEqual(4);
+      expect(driver.retryDispatchCount(mission.missionId)).toBe(1 + genCount);
+      expect(await assertStepCompleted(db, mission)).toBe(true);
+    }
+
+    const cardsFinal = await companyCards(db, pair.company);
+    expect(cardsFinal).toHaveLength(0);
+    assertCardLimits(cardsFinal, [pair.a, pair.b], 1);
+    assertNoResolvedCards(cardsFinal);
+  }, 300_000);
 });
