@@ -4,13 +4,42 @@ import { parseObject } from "../adapters/utils.js";
 import { assertHeartbeatRecoveryAdmission } from "./heartbeat-recovery-guard.js";
 import { OPERATOR_DECISION_WAKE_PREFIX } from "./operator-decision-continuation-store.js";
 import { promoteDeferredWakeupRequest, type HeartbeatFollowupPromotionDeps } from "./heartbeat-followup-promotion.js";
+import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
+import { readNonEmptyString } from "./heartbeat-run-context.js";
 import { isQaCorrectionWakeKey } from "./quality/native-wake.js";
+
+// heartbeat.ts DEFERRED_WAKE_CONTEXT_KEY 와 동일한 프로토콜 상수다. heartbeat.ts 를 import 하면
+// 순환(hb → 본 모듈)이 생기므로, qa-correction-delivery-receipt.ts 와 같이 로컬로 정의한다.
+const DEFERRED_WAKE_CONTEXT_KEY = "_paperclipWakeContext";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Wake = typeof agentWakeupRequests.$inferSelect;
 
 function pending(error: unknown) {
   return error instanceof Error && error.message === "operator_decision_delivery_pending_acceptance";
+}
+
+/** [S1-51] Shared terminal-issue guard for deferred-wake promotion. Returns the rejection
+ *  message when the issue is already terminal and the wake is not an allowed done-exception
+ *  (workflow step resume, or mission-owner plan rework), and `null` when promotion may proceed.
+ *  Callers own the durable fail write; the reason text is the stable contract the tests pin. */
+export function deferredWakeTerminalIssueRejectionError(input: {
+  request: Pick<Wake, "payload" | "reason" | "requestKind">;
+  issue: Pick<typeof issues.$inferSelect, "status" | "originKind">;
+  issueRunStartStatuses: readonly string[];
+}): string | null {
+  const { request, issue, issueRunStartStatuses } = input;
+  const payload = parseObject(request.payload);
+  const ctx = parseObject(payload[DEFERRED_WAKE_CONTEXT_KEY]);
+  // deferred rows carry reason "issue_execution_deferred"; the true wake reason lives in ctx.
+  const wakeReason = readNonEmptyString(ctx.wakeReason) ?? readNonEmptyString(request.reason);
+  const allowDone = isWorkflowStepResumeWake({ requestKind: request.requestKind, reason: request.reason,
+    payload, contextSnapshot: ctx })
+    || (wakeReason === "mission_owner_plan_rework_requested" && issue.originKind === "mission_main_executor_plan");
+  if (!issueRunStartStatuses.includes(issue.status) && !(allowDone && issue.status === "done")) {
+    return `Deferred wake rejected: issue terminal (status=${issue.status})`;
+  }
+  return null;
 }
 
 /** Preserve authority/continuation -> wake lock order, then revalidate the locked stored row. */
@@ -85,13 +114,11 @@ export async function promoteStoredDeferredWakes(db: Db, deps: HeartbeatFollowup
         eq(issues.companyId, wake.companyId))).for("update").then(rows => rows[0] ?? null) : lockedIssue;
       if (issue?.id !== wake.issueId) return null;
       if (!issue || issue.executionRunId || issue.checkoutRunId) return null;
-      const payload = parseObject(wake.payload), contextSnapshot = parseObject(payload[contextKey]);
-      const allowDone = isWorkflowStepResumeWake({ requestKind: wake.requestKind, reason: wake.reason,
-        payload, contextSnapshot }) || (wake.reason === "mission_owner_plan_rework_requested"
-        && issue.originKind === "mission_main_executor_plan");
-      if (!deps.issueRunStartStatuses.includes(issue.status) && !(allowDone && issue.status === "done")) {
+      const rejection = deferredWakeTerminalIssueRejectionError({ request: wake, issue,
+        issueRunStartStatuses: deps.issueRunStartStatuses });
+      if (rejection) {
         await tx.update(agentWakeupRequests).set({ status: "failed", finishedAt: new Date(),
-          error: `Deferred wake rejected: issue terminal (status=${issue.status})`, updatedAt: new Date(),
+          error: rejection, updatedAt: new Date(),
         }).where(eq(agentWakeupRequests.id, wake.id));
         return null;
       }
