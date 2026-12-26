@@ -1,24 +1,17 @@
 // server/src/__tests__/owner-retry-transient-outage.integration.test.ts
 //
-// [S2-5 bounded transient-outage retry] 5시간+ 무-reset 429 장애에서 grace auto retry 1회가
-//   실패한 뒤 감독이 `owner_action_decision_already_applied` 만 반복하며 침묵하던 상태의 회귀 테스트.
-//   계약(brief s2-5-outage-retry-bound):
-//   1) already-applied 분기에서 최근 실패가 transient provider 오류고 20분이 지났으면 같은 native
-//      resume 을 새 generation 키로 재발사한다(claim-then-dispatch, 최대 4 generation).
-//   2) bound 소진 + 마지막 실패도 transient 면 미션당 정확히 1장의 사람 카드(episode 마커 claim)를
-//      기존 dead-target 에스컬레이션으로 올린다. escalation 이 카드를 못 만들면 claim 을 푼다.
-//   3) claimed-but-not-dispatched generation 은 다음 틱에 같은 키로 재발사한다(세대 소모 없음).
-//   4) 비-transient 실패·producer rework·명시적 owner 결정은 기존 동작 유지.
-//   두 파트: (A) 모듈 레벨 — phase 함수를 임베디드 PG 상태 시드로 직접 호출(빠른 회귀),
-//   (B) heartbeat 엔진 + 감독 전체를 리플레이 픽스처로 구동하는 통합(장애 ≥ bound).
-//   [시계] 시드/실행은 실제 시계, 장애 tick 축은 fake Date(performance.now 폴링) — provider-outage-replay
-//   픽스처 규약과 동일. 성공 run 은 run 자신의 신원으로 workflow API 를 통해 결과를 제출한다.
+// [S2-5 bounded transient-outage retry] 무-reset 429 장애에서 grace auto retry 소진 뒤 감독이
+//   `owner_action_decision_already_applied` 만 반복하며 침묵하던 회귀 테스트(brief s2-5 참조).
+//   (A) 모듈 레벨: phase 함수를 임베디드 PG 시드로 직접 호출. (B) heartbeat 엔진 + 감독 전체
+//   리플레이 통합(장애 ≥ bound). 시드는 실제 시계, 장애 tick 축은 fake Date — 성공 run 은 run
+//   자신의 신원으로 workflow API 를 통해 결과를 제출한다(live agent 동등 규약).
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  agentWakeupRequests,
   agents,
   companies,
   createDb,
@@ -46,6 +39,16 @@ import { completeWorkflowIssue } from "../services/workflow/agent-api.js";
 import { syncWorkflowCompletionAfterFinalization } from "../services/workflow/completion-finalization-sync.js";
 import { workflowService } from "../services/workflow/engine.js";
 import { startTempDatabase, type EmbeddedPostgresInstance } from "./helpers/heartbeat-budget-database-fixture.js";
+import {
+  phaseInput,
+  seedFailedRun,
+  seedFailedWorkflowRun,
+  seedGenerationMarker,
+  seedNonFailedRun,
+  seedPhaseWorld,
+  type ModuleWorld,
+  type TransientOutagePhaseModule,
+} from "./helpers/owner-retry-transient-outage-phase-fixtures.js";
 
 const executeSpy = vi.fn();
 const originalPaperclipHome = process.env.PAPERCLIP_HOME;
@@ -148,7 +151,8 @@ interface MissionFixture {
   companyId: string;
   missionId: string;
   ownerAgentId: string;
-  workerAgentId: string;
+  /** step 하나당 worker 하나 — 두 blocked step 은 서로 독립 실행이다(엔진 큐 경합 없음). */
+  workerAgentIds: string[];
   issueIds: string[];
   stepRunIds: string[];
   workflowRunId: string;
@@ -157,7 +161,7 @@ interface MissionFixture {
 async function seedOutageMission(db: Db, label: string, stepCount: number, adapterConfig: Record<string, unknown>): Promise<MissionFixture> {
   const companyId = randomUUID();
   const ownerAgentId = randomUUID();
-  const workerAgentId = randomUUID();
+  const workerAgentIds = Array.from({ length: stepCount }, () => randomUUID());
   const missionId = randomUUID();
   const workflowId = randomUUID();
   const workflowRunId = randomUUID();
@@ -171,10 +175,13 @@ async function seedOutageMission(db: Db, label: string, stepCount: number, adapt
   });
   await db.insert(agents).values([
     { id: ownerAgentId, companyId, name: `${label} owner`, role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} },
-    { id: workerAgentId, companyId, name: `${label} worker`, role: "engineer", status: "active", adapterType: "codex_local", adapterConfig, runtimeConfig: {}, permissions: {} },
+    ...workerAgentIds.map((workerAgentId, index) => ({
+      id: workerAgentId, companyId, name: `${label} worker ${index}`, role: "engineer", status: "active",
+      adapterType: "codex_local", adapterConfig, runtimeConfig: {}, permissions: {},
+    })),
   ]);
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: `${label} mission`, status: "active" });
-  const steps = Array.from({ length: stepCount }, (_, index) => ({
+  const steps = workerAgentIds.map((workerAgentId, index) => ({
     id: `execute-${index}`, name: `Execute ${index}`, type: "agent", agentId: workerAgentId, dependencies: [],
   }));
   await db.insert(workflowDefinitions).values({
@@ -190,22 +197,37 @@ async function seedOutageMission(db: Db, label: string, stepCount: number, adapt
     stepRunIds.push(stepRunId);
     await db.insert(issues).values({
       id: issueId, companyId, missionId, identifier: `${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}-${index}`,
-      title: `${label} outage step ${index}`, status: "in_progress", assigneeAgentId: workerAgentId,
+      title: `${label} outage step ${index}`, status: "todo", assigneeAgentId: workerAgentIds[index]!,
       originKind: "workflow_execution", originRunId: workflowRunId,
-      startedAt: now, createdAt: now, updatedAt: now,
+      createdAt: now, updatedAt: now,
     });
     await db.insert(workflowStepRuns).values({
-      id: stepRunId, workflowRunId, stepId: `execute-${index}`, issueId, status: "running", iterationIndex: 0, startedAt: now,
+      id: stepRunId, workflowRunId, stepId: `execute-${index}`, issueId, status: "pending", iterationIndex: 0,
     });
   }
-  return { companyId, missionId, ownerAgentId, workerAgentId, issueIds, stepRunIds, workflowRunId };
+  return { companyId, missionId, ownerAgentId, workerAgentIds, issueIds, stepRunIds, workflowRunId };
 }
 
-/** [수동 run 금지] 초기 진입도 엔진 자체 invoke(enqueueWakeup → claim) 경로로만 만든다. */
+/** [step 시작 지연] 시작 전 step 은 todo/pending 으로 두고 invoke 시점에 checkout 상태로 만든다 —
+ *  시작도 안 한 step 이 in_progress+running 으로 보이면 감독이 stalled step 로 owner action 을
+ *  mint 하고 grace 에서 즉시 dead-target 카드를 올린다(기존 계약이고 정상 동작). 두 step 의 onset
+ *  offset(advisor 요구)은 이렇게 표현해야 실제 미시작 상태와 충돌하지 않는다. */
+async function activateStep(db: Db, mission: MissionFixture, issueIndex: number): Promise<void> {
+  const at = new Date(nowMs || Date.now());
+  await db.update(issues)
+    .set({ status: "in_progress", startedAt: at, updatedAt: at })
+    .where(eq(issues.id, mission.issueIds[issueIndex]!));
+  await db.update(workflowStepRuns)
+    .set({ status: "running", startedAt: at })
+    .where(eq(workflowStepRuns.id, mission.stepRunIds[issueIndex]!));
+}
+
+/** [수동 run 금지] 초기 진입도 엔진 자체 invoke 경로로만 만든다. */
 async function invokeIssue(db: Db, mission: MissionFixture, issueIndex: number): Promise<string> {
+  await activateStep(db, mission, issueIndex);
   const heartbeat = heartbeatService(db);
   const run = await heartbeat.invoke(
-    mission.workerAgentId, "on_demand",
+    mission.workerAgentIds[issueIndex]!, "on_demand",
     { taskKey: `issue:${mission.issueIds[issueIndex]}`, issueId: mission.issueIds[issueIndex] },
     "manual", { actorType: "system", actorId: "test-suite" },
   );
@@ -251,9 +273,8 @@ async function alignQueuedRunTimestamps(db: Db, companyId: string): Promise<void
     ));
 }
 
-/** [advisor:20분 게이트 실측] 소스 이슈의 최신 실패 run 타임스탬프를 fake 시계로 정렬한다.
- *  미정렬 시 fake 시각이 PG now() 보다 항상 앞서 20분 게이트가 항상 통과돼(사실상 미검증) 게이트가
- *  실제로 막는 순간을 만들 수 없다. startedAt/wake 행은 건드리지 않는다(계보 증명 보존). */
+/** [advisor:20분 게이트 실측] 최신 실패 run 타임스탬프를 fake 시계로 정렬한다(미정렬 시 게이트가
+ *  항상 통과돼 실제로 막는 순간을 만들 수 없다). startedAt/wake 행은 건드리지 않는다. */
 async function alignLatestFailedRunTimestamps(db: Db, companyId: string, issueId: string): Promise<void> {
   const [latest] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
     .where(and(
@@ -271,14 +292,17 @@ async function alignLatestFailedRunTimestamps(db: Db, companyId: string, issueId
 }
 
 /** [ladder drain] queued run 의 machine-written providerBackoff.notBefore 로 fake 시계를 점프하며
- *  클레임 sweep 을 반복한다(회차당 1 시도 — 백오프 [2,5,10,20,20,20]분 소진). notBefore 없는
- *  queued run(wake run 등)은 즉시 클레임한다. sweep 상한 초과 시 실패(수렴 증명). */
-async function drainLadders(db: Db, mission: MissionFixture, maxSweeps: number): Promise<void> {
+ *  클레임 sweep 을 반복한다(회차당 1 시도 — 백오프 [2,5,10,20,20,20]분 소진). sweep 상한 초과 시 실패. */
+async function drainLadders(db: Db, mission: MissionFixture, workerAgentId: string, maxSweeps: number): Promise<void> {
   for (let sweep = 0; sweep < maxSweeps; sweep++) {
     const queued = await db.select({ contextSnapshot: heartbeatRuns.contextSnapshot })
       .from(heartbeatRuns)
-      .where(and(eq(heartbeatRuns.companyId, mission.companyId), eq(heartbeatRuns.agentId, mission.workerAgentId), eq(heartbeatRuns.status, "queued")));
-    if (queued.length === 0) return;
+      .where(and(eq(heartbeatRuns.companyId, mission.companyId), eq(heartbeatRuns.agentId, workerAgentId), eq(heartbeatRuns.status, "queued")));
+    if (queued.length === 0) {
+      // 자식 enqueue 가 실측 수십 초 늦게 도착할 수 있다 — 긴 실시간 창으로 재확인한 뒤 소진 판정.
+      if (await waitNoQueuedRuns(db, mission, workerAgentId, 12_000)) return;
+      continue;
+    }
     const dues = queued
       .map((row) => {
         const contract = (row.contextSnapshot as { providerBackoff?: { notBefore?: unknown } } | null)?.providerBackoff;
@@ -286,17 +310,35 @@ async function drainLadders(db: Db, mission: MissionFixture, maxSweeps: number):
         return typeof notBefore === "string" ? Date.parse(notBefore) : Number.NaN;
       })
       .filter((value) => Number.isFinite(value));
-    at(Math.max(nowMs + 1_000, dues.length > 0 ? Math.min(...dues) + 5_000 : nowMs));
-    await claimSweep(db, mission.workerAgentId);
+    at(Math.max(nowMs + 1_000, dues.length > 0 ? Math.min(...dues) + 1_000 : nowMs));
+    // [attempt-proof 시계 정렬] 늦게 만든 자식의 createdAt 을 fake 시각으로 당겨
+    //  parent.startedAt ≤ child.createdAt 증명을 복원한다.
+    await alignQueuedRunTimestamps(db, mission.companyId);
+    await claimSweep(db, workerAgentId);
     await alignQueuedRunTimestamps(db, mission.companyId);
     await sleep(1_000);
   }
-  throw new Error(`ladder drain did not converge within ${maxSweeps} sweeps`);
+  const stuck = await db.select({ id: heartbeatRuns.id, status: heartbeatRuns.status, createdAt: heartbeatRuns.createdAt, ctx: heartbeatRuns.contextSnapshot, issueId: heartbeatRuns.issueId, startedAt: heartbeatRuns.startedAt })
+    .from(heartbeatRuns)
+    .where(and(eq(heartbeatRuns.companyId, mission.companyId), eq(heartbeatRuns.agentId, workerAgentId), inArray(heartbeatRuns.status, ["queued", "claimed", "running"])));
+  const stuckDesc = stuck.map((row) => `${row.id.slice(0, 8)}/${row.status}/issue=${row.issueId?.slice(0, 6)}/nb=${(row.ctx as { providerBackoff?: { notBefore?: unknown } } | null)?.providerBackoff?.notBefore ?? "none"}/started=${row.startedAt?.toISOString() ?? "null"}`).join(" | ");
+  throw new Error(`ladder drain did not converge within ${maxSweeps} sweeps; stuck=[${stuckDesc}] nowMs=${nowMs}`);
 }
 
-/** [prestart-cancel release 대기] attempt-unproven 취소 run 의 issue lock 해제/이전 상태 복원은
- *  followup promotion 으로 실시간 수초 더 진행된다 — 소스가 재적용 가능 상태(blocked/todo)로
- *  돌아올 때까지 실제 시계로 기다린다(fake 시각은 그대로 둔다). */
+/** [후처리 안정화] 실패 후처리(자식 enqueue)는 실측 수십초 더 진행될 수 있다 — 긴 실시간 창으로 소진 판정. */
+async function waitNoQueuedRuns(db: Db, mission: MissionFixture, workerAgentId: string, timeoutMs: number): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const queued = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.companyId, mission.companyId), eq(heartbeatRuns.agentId, workerAgentId), eq(heartbeatRuns.status, "queued")));
+    if (queued.length > 0) return false;
+    if (performance.now() >= deadline) return true;
+    await sleep(500);
+  }
+}
+
+/** [prestart-cancel release 대기] 취소 run 의 issue lock 해제는 followup promotion 으로 실시간
+ *  수초 더 진행된다 — 소스가 재적용 가능 상태(blocked/todo)로 돌아올 때까지 실제 시계로 기다린다. */
 async function waitForSourceReapplyable(db: Db, mission: MissionFixture, issueIndex: number): Promise<void> {
   const deadline = performance.now() + 20_000;
   for (;;) {
@@ -307,8 +349,7 @@ async function waitForSourceReapplyable(db: Db, mission: MissionFixture, issueIn
   }
 }
 
-/** [라이브 동등성] 회복 레인이 종단-미정산 v1 run 을 정산한 뒤 감독한다 — 정산되지 않은 실패 run 은
- *  native resume dispatch 를 wake_rejected 로 막는다(lifecycleInFlight). */
+/** [라이브 동등성] 회복 레인이 종단-미정산 v1 run 을 정산한 뒤 감독한다(미정산 실패 run 은 dispatch 를 막는다). */
 async function superviseTick(db: Db, mission: MissionFixture) {
   await recoverTerminalUnsettledRuns(db, new Date(nowMs));
   const result = await missionService(db, { onOwnerDecisionRetrySourceIssueApplied: productionRetrySourceIssueCallback(db) })
@@ -320,7 +361,7 @@ async function superviseTick(db: Db, mission: MissionFixture) {
       applyOwnerDecisionActions: true,
       dispatchOwnerDecisionWakeups: true,
     });
-  await waitAgentSettled(db, mission.workerAgentId);
+  for (const workerAgentId of mission.workerAgentIds) await waitAgentSettled(db, workerAgentId);
   return result;
 }
 
@@ -452,107 +493,6 @@ afterAll(async () => {
   if (dataDir) await fs.promises.rm(dataDir, { recursive: true, force: true });
 });
 
-// ───────────────────── Part A: 모듈 레벨 phase 테스트(임베디드 PG 시드) ─────────────────────
-
-type TransientOutagePhaseModule = typeof import("../services/missions/owner-retry-transient-outage.js");
-
-interface ModuleWorld {
-  companyId: string;
-  missionId: string;
-  ownerAgentId: string;
-  workerAgentId: string;
-  sourceIssueId: string;
-  ownerActionIssueId: string;
-  baseKey: string;
-}
-
-/** phase 직접 호출용 최소 시드: company/agents/mission + blocked source + 열린 owner action + base dispatch 마커 + 실패 run. */
-async function seedPhaseWorld(db: Db, label: string, clockStartMs: number): Promise<ModuleWorld> {
-  const companyId = randomUUID();
-  const ownerAgentId = randomUUID();
-  const workerAgentId = randomUUID();
-  const missionId = randomUUID();
-  await db.insert(companies).values({
-    id: companyId, name: `${label} phase world`, status: "active",
-    issuePrefix: `PW${companyId.replace(/-/g, "").slice(0, 8).toUpperCase()}`, requireBoardApprovalForNewAgents: false,
-  });
-  await db.insert(agents).values([
-    { id: ownerAgentId, companyId, name: `${label} owner`, role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} },
-    { id: workerAgentId, companyId, name: `${label} worker`, role: "engineer", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} },
-  ]);
-  await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: `${label} phase mission`, status: "active" });
-  const sourceIssueId = randomUUID();
-  const ownerActionIssueId = randomUUID();
-  const createdAt = new Date(clockStartMs - 10 * 60 * 60_000);
-  await db.insert(issues).values([
-    {
-      id: sourceIssueId, companyId, missionId, identifier: `${label}-SRC`, title: `${label} source`,
-      status: "blocked", assigneeAgentId: workerAgentId, originKind: "workflow_execution",
-      createdAt, updatedAt: createdAt,
-    },
-    {
-      id: ownerActionIssueId, companyId, missionId, identifier: `${label}-OA`, title: `${label} owner action`,
-      status: "in_progress", assigneeAgentId: ownerAgentId, originKind: "mission_main_executor_unblock",
-      originId: sourceIssueId, createdAt, updatedAt: createdAt,
-    },
-  ]);
-  const baseKey = `mission-owner-decision-wakeup:${missionId}:${ownerActionIssueId}:${sourceIssueId}:retry_source_issue`;
-  await db.insert(workflowTransitionEvents).values({
-    companyId, missionId, issueId: ownerActionIssueId,
-    eventType: "mission_owner_retry_wakeup", layer: "mission_owner_recovery", decision: "retry_source_issue",
-    toStatus: "dispatched", reason: "owner_recovery_api", reasonCode: "owner_recovery_api",
-    idempotencyKey: baseKey, createdAt: new Date(clockStartMs - 8 * 60 * 60_000),
-    payload: { kind: "mission_owner_retry_wakeup", ownerActionIssueId },
-  });
-  return { companyId, missionId, ownerAgentId, workerAgentId, sourceIssueId, ownerActionIssueId, baseKey };
-}
-
-/** source 위의 최신 실패 run 시드(provider_rate_limited 는 typed transient classifier 가 잡는다). */
-async function seedFailedRun(db: Db, world: ModuleWorld, input: {
-  errorText: string; errorCode: string; createdAtMs: number;
-}): Promise<string> {
-  const [row] = await db.insert(heartbeatRuns).values({
-    companyId: world.companyId, agentId: world.workerAgentId, issueId: world.sourceIssueId,
-    status: "failed", error: input.errorText, errorCode: input.errorCode, exitCode: 1,
-    startedAt: new Date(input.createdAtMs - 60_000),
-    createdAt: new Date(input.createdAtMs), finishedAt: new Date(input.createdAtMs),
-    updatedAt: new Date(input.createdAtMs),
-  }).returning({ id: heartbeatRuns.id });
-  return row!.id;
-}
-
-async function seedGenerationMarker(db: Db, world: ModuleWorld, generation: number, toStatus: string | null, createdAtMs: number): Promise<void> {
-  await db.insert(workflowTransitionEvents).values({
-    companyId: world.companyId, missionId: world.missionId, issueId: world.ownerActionIssueId,
-    eventType: "mission_owner_retry_wakeup", layer: "mission_owner_recovery", decision: "retry_source_issue",
-    toStatus, reason: "owner_recovery_api", reasonCode: "owner_recovery_api",
-    idempotencyKey: `${world.baseKey}:gen${generation}`,
-    createdAt: new Date(createdAtMs),
-    payload: { kind: "mission_owner_retry_wakeup", ownerActionIssueId: world.ownerActionIssueId, generation },
-  }).onConflictDoNothing();
-}
-
-function phaseInput(db: Db, world: ModuleWorld, overrides: {
-  now: Date; dispatch: ((input: unknown) => Promise<unknown>) | null;
-  sourceRuns?: Array<Record<string, unknown>>;
-}) {
-  return {
-    db,
-    mission: { companyId: world.companyId, id: world.missionId, ownerAgentId: world.ownerAgentId },
-    ownerActionIssue: { id: world.ownerActionIssueId, status: "in_progress", title: "phase owner action", identifier: "OA" },
-    sourceIssue: { id: world.sourceIssueId },
-    sourceLabel: "phase-SRC",
-    targetAgentId: world.workerAgentId,
-    sourceRuns: overrides.sourceRuns ?? [],
-    sourceHasActiveHeartbeat: false,
-    sourceHasQueuedWake: false,
-    idempotencyKey: world.baseKey,
-    now: overrides.now,
-    dispatch: overrides.dispatch,
-    escalationAnchorIssueIds: [{ id: world.ownerActionIssueId, status: "in_progress", title: "phase owner action", identifier: "OA" }],
-  };
-}
-
 describe("owner retry transient outage module phase (embedded PostgreSQL)", () => {
   it("redispatches a claimed-but-not-dispatched generation without burning the next one", async () => {
     const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
@@ -563,8 +503,8 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     // gen1 이 claim 됐지만(실패 상태로 기록) 발사되지 않은 상태.
     await seedGenerationMarker(db, world, 1, "failed", failedAt - 10 * 60_000);
     const dispatch = vi.fn(async () => ({ status: "dispatched" as const, runId: "run-1" }));
-    const phase = await runOwnerRetryTransientOutagePhase(phaseInput(db, world, {
-      now: new Date(t0), dispatch: dispatch as unknown as (input: unknown) => Promise<unknown>,
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch: dispatch,
     }));
     expect(phase).not.toBeNull();
     expect(phase!.handled).toBe(true);
@@ -589,8 +529,8 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     const world = await seedPhaseWorld(db, "NonTransient", t0);
     await seedFailedRun(db, world, { errorText: permanent401, errorCode: "provider_auth_failed", createdAtMs: t0 - 30 * 60_000 });
     const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
-    const phase = await runOwnerRetryTransientOutagePhase(phaseInput(db, world, {
-      now: new Date(t0), dispatch: dispatch as unknown as (input: unknown) => Promise<unknown>,
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch: dispatch,
     }));
     expect(phase).toBeNull();
     expect(dispatch).not.toHaveBeenCalled();
@@ -604,10 +544,10 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     const world = await seedPhaseWorld(db, "Concurrent", t0);
     await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
     const dispatch = vi.fn(async () => ({ status: "dispatched" as const, runId: "run-1" }));
-    const input = () => phaseInput(db, world, { now: new Date(t0), dispatch: dispatch as unknown as (input: unknown) => Promise<unknown> });
+    const input = () => phaseInput(db, world, { now: new Date(t0), dispatch: dispatch });
     const [a, b] = await Promise.all([
-      runOwnerRetryTransientOutagePhase(input()),
-      runOwnerRetryTransientOutagePhase(input()),
+      runOwnerRetryTransientOutagePhase(await input()),
+      runOwnerRetryTransientOutagePhase(await input()),
     ]);
     const handled = [a, b].filter((phase) => phase !== null && phase.handled);
     expect(handled.length).toBeGreaterThanOrEqual(1);
@@ -634,8 +574,8 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     }
     await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
     const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
-    const phase = await runOwnerRetryTransientOutagePhase(phaseInput(db, world, {
-      now: new Date(t0), dispatch: dispatch as unknown as (input: unknown) => Promise<unknown>,
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch: dispatch,
     }));
     expect(phase).not.toBeNull();
     expect(phase!.handled).toBe(true);
@@ -648,8 +588,8 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     expect(markers[0]!.idempotencyKey).toBe(`mission-owner-transient-outage-card:${world.missionId}:0`);
 
     // 같은 상태 재호출 — 이미 claim 된 마커가 있으므로 카드 1장 유지.
-    const repeat = await runOwnerRetryTransientOutagePhase(phaseInput(db, world, {
-      now: new Date(t0 + 60_000), dispatch: dispatch as unknown as (input: unknown) => Promise<unknown>,
+    const repeat = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0 + 60_000), dispatch: dispatch,
     }));
     expect(repeat!.handled).toBe(true);
     cards = humanInputCards(await missionCards(db, world.companyId, world.missionId));
@@ -657,12 +597,13 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
 
     // 사람이 카드를 해결 → episode 증가. 이후 별도 outage(새 실패 증거)에서 같은 미션이 다시 카드를 올린다.
     await db.update(operatorDecisions)
-      .set({ status: "resolved", resolvedAt: new Date(t0 + 5 * 60_000), updatedAt: new Date(t0 + 5 * 60_000) })
+      .set({ status: "resolved", resolvedAt: new Date(t0 + 5 * 60_000), resolvedByUserId: "test-resolver", result: { optionId: "retry-later", selectedAt: new Date(t0 + 5 * 60_000).toISOString() }, updatedAt: new Date(t0 + 5 * 60_000) })
       .where(eq(operatorDecisions.id, cards[0]!.id));
     const t2 = t0 + 2 * 60 * 60_000;
+    await seedFailedWorkflowRun(db, world, t2 - 40 * 60_000);
     await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t2 - 30 * 60_000 });
-    const second = await runOwnerRetryTransientOutagePhase(phaseInput(db, world, {
-      now: new Date(t2), dispatch: dispatch as unknown as (input: unknown) => Promise<unknown>,
+    const second = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t2), dispatch: dispatch,
     }));
     expect(second!.handled).toBe(true);
     expect(second!.findings.join("\n")).toContain("owner_transient_outage_human_card_ensured");
@@ -674,6 +615,109 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
       `mission-owner-transient-outage-card:${world.missionId}:1`,
     ]);
   }, 60_000);
+
+  // [lead reading 1] bound 소진 직후, gen4 dispatch 이전의 옛 실패는 gen4 의 결과가 아니다 —
+  //   gen4 의 run 이 아직 실패하지 않았으면 카드를 올리면 안 된다(증거 창이 카드 경로에도 적용).
+  it("does not raise the bound card from a transient failure older than the last dispatched generation", async () => {
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const world = await seedPhaseWorld(db, "EvidenceWindow", t0);
+    for (let gen = 1; gen <= 4; gen++) {
+      await seedGenerationMarker(db, world, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    // gen4 dispatch(t0-5h)보다 오래된 실패 — gen4 의 run 은 아직 실패하지 않았다.
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 5.5 * 60 * 60_000 });
+    const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch,
+    }));
+    expect(phase).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await transientOutageCardMarkers(db, world.companyId, world.missionId)).toHaveLength(0);
+    expect(humanInputCards(await missionCards(db, world.companyId, world.missionId))).toHaveLength(0);
+  }, 30_000);
+
+  // [lead reading 2] dispatch 이후의 최신 run 이 성공/취소면, 그보다 오래된 실패가 재시도나 카드를
+  //   이끌어서는 안 된다 — 최신 run 이 실패일 때만 진행한다.
+  it("does not retry or raise the card when the newest run succeeded or was cancelled", async () => {
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    // bound 소진 + 실패(t0-30분) + 더 새로운 성공 run(t0-10분) — 카드 금지.
+    const succeededWorld = await seedPhaseWorld(db, "NewestSucceeded", t0);
+    for (let gen = 1; gen <= 4; gen++) {
+      await seedGenerationMarker(db, succeededWorld, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    await seedFailedRun(db, succeededWorld, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    await seedNonFailedRun(db, succeededWorld, { status: "succeeded", createdAtMs: t0 - 10 * 60_000 });
+    const dispatchSucceeded = vi.fn(async () => ({ status: "dispatched" as const }));
+    const phaseSucceeded = await runOwnerRetryTransientOutagePhase(await phaseInput(db, succeededWorld, {
+      now: new Date(t0), dispatch: dispatchSucceeded,
+    }));
+    expect(phaseSucceeded).toBeNull();
+    expect(dispatchSucceeded).not.toHaveBeenCalled();
+    expect(await transientOutageCardMarkers(db, succeededWorld.companyId, succeededWorld.missionId)).toHaveLength(0);
+
+    // 세대 2까지 발사 + 실패(t0-30분) + 더 새로운 취소 run(t0-10분) — 세대 3 발사 금지.
+    const cancelledWorld = await seedPhaseWorld(db, "NewestCancelled", t0);
+    for (let gen = 1; gen <= 2; gen++) {
+      await seedGenerationMarker(db, cancelledWorld, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    await seedFailedRun(db, cancelledWorld, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    await seedNonFailedRun(db, cancelledWorld, { status: "cancelled", createdAtMs: t0 - 10 * 60_000 });
+    const dispatchCancelled = vi.fn(async () => ({ status: "dispatched" as const }));
+    const phaseCancelled = await runOwnerRetryTransientOutagePhase(await phaseInput(db, cancelledWorld, {
+      now: new Date(t0), dispatch: dispatchCancelled,
+    }));
+    expect(phaseCancelled).toBeNull();
+    expect(dispatchCancelled).not.toHaveBeenCalled();
+    const gen3 = await generationMarkers(db, cancelledWorld.companyId, cancelledWorld.baseKey);
+    expect(gen3.filter((row) => row.idempotencyKey === `${cancelledWorld.baseKey}:gen3`)).toHaveLength(0);
+  }, 30_000);
+
+  // [lead reading 3] 발사가 계속 거부되는 세대는 매 틱 같은 키로 재발사되다가, 거부 횟수 bound 를
+  //   넘기면 미션 카드를 올린다 — 영원히 침묵할 수 없다. bound 전에는 계속 재발사한다.
+  it("raises the mission card once the refused-dispatch bound is hit, and keeps re-firing the same generation before it", async () => {
+    const { runOwnerRetryTransientOutagePhase, OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const refused = vi.fn(async () => ({ status: "not_requested" as const, runId: null, reason: "wake_rejected" }));
+
+    // bound 도달: gen1 이 이미 6번 거부됐다 — 재발사 대신 미션 카드.
+    const boundWorld = await seedPhaseWorld(db, "RefusedBound", t0);
+    await seedFailedRun(db, boundWorld, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    await seedGenerationMarker(db, boundWorld, 1, "not_requested", t0 - 40 * 60_000, { refusedAttempts: OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT });
+    const phaseBound = await runOwnerRetryTransientOutagePhase(await phaseInput(db, boundWorld, {
+      now: new Date(t0), dispatch: refused,
+    }));
+    expect(phaseBound).not.toBeNull();
+    expect(phaseBound!.handled).toBe(true);
+    expect(phaseBound!.findings.join("\n")).toContain("owner_transient_outage_human_card_ensured");
+    expect(refused).not.toHaveBeenCalled();
+    expect(humanInputCards(await missionCards(db, boundWorld.companyId, boundWorld.missionId))).toHaveLength(1);
+    expect(await transientOutageCardMarkers(db, boundWorld.companyId, boundWorld.missionId)).toHaveLength(1);
+
+    // bound 미도달: gen1 이 5번 거부됐다 — 같은 세대 키로 재발사하고 카운터를 6 로 올린다(세대 소모 없음).
+    const refireWorld = await seedPhaseWorld(db, "RefusedRefire", t0);
+    await seedFailedRun(db, refireWorld, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    await seedGenerationMarker(db, refireWorld, 1, "not_requested", t0 - 40 * 60_000, { refusedAttempts: OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT - 1 });
+    const phaseRefire = await runOwnerRetryTransientOutagePhase(await phaseInput(db, refireWorld, {
+      now: new Date(t0), dispatch: refused,
+    }));
+    expect(phaseRefire).not.toBeNull();
+    expect(phaseRefire!.handled).toBe(true);
+    expect(phaseRefire!.findings.join("\n")).toContain("owner_transient_outage_generation_redispatched");
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(refused.mock.calls[0]![0]).toMatchObject({ idempotencyKey: `${refireWorld.baseKey}:gen1`, decisionCommentId: null });
+    expect(humanInputCards(await missionCards(db, refireWorld.companyId, refireWorld.missionId))).toHaveLength(0);
+    const [refireMarker] = await db.select({ payload: workflowTransitionEvents.payload })
+      .from(workflowTransitionEvents)
+      .where(and(
+        eq(workflowTransitionEvents.companyId, refireWorld.companyId),
+        eq(workflowTransitionEvents.idempotencyKey, `${refireWorld.baseKey}:gen1`),
+      ));
+    expect((refireMarker!.payload as { refusedAttempts?: number }).refusedAttempts).toBe(OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT);
+    const gen2 = await generationMarkers(db, refireWorld.companyId, refireWorld.baseKey);
+    expect(gen2.filter((row) => row.idempotencyKey === `${refireWorld.baseKey}:gen2`)).toHaveLength(0);
+  }, 30_000);
 });
 
 // ─────────────── Part B: heartbeat + 감독 통합(bound 소진 → 카드, 무-reset 장애) ───────────────
@@ -684,13 +728,14 @@ describe("owner retry transient outage bound (heartbeat + supervision integratio
     const outageEndMs = t0 + 11 * 60 * 60_000;
     installPlainOutageAdapter(outageEndMs);
     const mission = await seedOutageMission(db, "OutBound", 1, NO_FALLBACK_CONFIG);
+    const worker = mission.workerAgentIds[0]!;
     await invokeIssue(db, mission, 0);
-    await waitAgentSettled(db, mission.workerAgentId);
+    await waitAgentSettled(db, worker);
     beginOutageClock(t0);
 
     // 1) 초기 백오프 사다리 소진 → step failed / issue blocked.
-    await drainLadders(db, mission, 20);
-    await waitAgentSettled(db, mission.workerAgentId);
+    await drainLadders(db, mission, worker, 20);
+    await waitAgentSettled(db, worker);
     at(t0 + 80 * 60_000);
     expect((await readStep(db, mission.stepRunIds[0]!)).status).toBe("failed");
     expect((await readIssue(db, mission.issueIds[0]!)).status).toBe("blocked");
@@ -698,12 +743,15 @@ describe("owner retry transient outage bound (heartbeat + supervision integratio
     const mintTick = await superviseTick(db, mission);
     expect(mintTick.findings.join("\n")).not.toContain("owner_transient_outage_generation_dispatched");
     expect(await alignUnblockOwnerActions(db, mission)).toBe(1);
+    const baseKeys = await unblockOwnerActionBaseKeys(db, mission);
+    expect(baseKeys.size).toBe(1);
+    const [ownerActionIssueId, baseKey] = [...baseKeys.entries()][0]!;
 
     // 2) grace auto-default retry(세대 0) 적용 → native resume wake → 자체 사다리 소진.
     at(t0 + 101 * 60_000);
     const baseTick = await superviseTick(db, mission);
     expect(baseTick.findings.join("\n")).toContain("owner_action_grace_default_retry");
-    await drainLadders(db, mission, 30);
+    await drainLadders(db, mission, worker, 30);
     await waitForSourceReapplyable(db, mission, 0);
 
     // 3) 세대 1..4: 최신 실패가 transient 고 20분이 지나야 다음 세대를 발사한다(10분엔 막힘).
@@ -717,18 +765,15 @@ describe("owner retry transient outage bound (heartbeat + supervision integratio
       at(failedAt + 21 * 60_000);
       const genTick = await superviseTick(db, mission);
       expect(genTick.findings.join("\n")).toContain(`owner_transient_outage_generation_dispatched`);
-      const markers = await generationMarkers(db, mission.companyId, `mission-owner-decision-wakeup:${mission.missionId}:`);
-      const genMarkers = markers.filter((row) => row.idempotencyKey.endsWith(`:gen${gen}`));
+      const genMarkers = (await generationMarkers(db, mission.companyId, baseKey))
+        .filter((row) => row.idempotencyKey === `${baseKey}:gen${gen}`);
       expect(genMarkers).toHaveLength(1);
       expect(genMarkers[0]!.toStatus).toBe("dispatched");
-      await drainLadders(db, mission, 30);
+      await drainLadders(db, mission, worker, 30);
       await waitForSourceReapplyable(db, mission, 0);
     }
 
     // 4) bound 소진 + 마지막 실패도 transient → 미션당 정확히 1장의 카드. 세대 5 발사 없음.
-    const baseKeys = await unblockOwnerActionBaseKeys(db, mission);
-    expect(baseKeys.size).toBe(1);
-    const [ownerActionIssueId, baseKey] = [...baseKeys.entries()][0]!;
     expect((await generationMarkers(db, mission.companyId, baseKey)).length).toBe(4);
     await alignLatestFailedRunTimestamps(db, mission.companyId, mission.issueIds[0]!);
     const cardTickAt = nowMs + 21 * 60_000;
@@ -746,16 +791,16 @@ describe("owner retry transient outage bound (heartbeat + supervision integratio
     expect(cardText).toContain("자동 재시도");
     expect(cardText).toContain("나중에");
     expect(ownerActionIssueId).toBeTruthy();
-    const runIdsBeforeCard = new Set((await runsForAgent(db, mission.workerAgentId)).map((row) => row.id));
+    const runIdsBeforeCard = new Set((await runsForAgent(db, worker)).map((row) => row.id));
 
     // 5) 장애가 끝난 뒤에도 카드 1장 유지 + 추가 run 없음(자동 재시도는 bound 에서 끝난다).
     at(outageEndMs + 60_000);
-    await claimSweep(db, mission.workerAgentId);
+    await claimSweep(db, worker);
     await alignQueuedRunTimestamps(db, mission.companyId);
     const postTick = await superviseTick(db, mission);
     expect(postTick.findings.join("\n")).not.toContain("owner_transient_outage_generation_dispatched");
     expect(humanInputCards(await missionCards(db, mission.companyId, mission.missionId))).toHaveLength(1);
-    const finalRuns = await runsForAgent(db, mission.workerAgentId);
+    const finalRuns = await runsForAgent(db, worker);
     expect(finalRuns.some((row) => row.status === "queued" || row.status === "claimed" || row.status === "running")).toBe(false);
     for (const row of finalRuns) expect(runIdsBeforeCard.has(row.id)).toBe(true);
     expect(finalRuns.filter((row) => !runIdsBeforeCard.has(row.id)).length).toBe(0);
@@ -766,42 +811,52 @@ describe("owner retry transient outage bound (heartbeat + supervision integratio
     const outageEndMs = t0 + 15 * 60 * 60_000;
     installPlainOutageAdapter(outageEndMs);
     const mission = await seedOutageMission(db, "TwoSteps", 2, NO_FALLBACK_CONFIG);
+    const [workerA, workerB] = mission.workerAgentIds;
     // [advisor: onset offset] step A 먼저 소진, step B 는 수 시간 뒤 진입 — 두 step 의 소진 시각이
     //   어긋나도(버킷 구현이라면 갈라졌을 조건) 카드는 미션당 1장이어야 한다.
     await invokeIssue(db, mission, 0);
-    await waitAgentSettled(db, mission.workerAgentId);
+    await waitAgentSettled(db, workerA!);
     beginOutageClock(t0);
-    await drainLadders(db, mission, 20);
+    await drainLadders(db, mission, workerA!, 20);
     at(t0 + 80 * 60_000);
     await superviseTick(db, mission);
     await alignUnblockOwnerActions(db, mission);
     at(t0 + 101 * 60_000);
     await superviseTick(db, mission); // step A grace retry(세대 0)
-    await drainLadders(db, mission, 30);
+    await drainLadders(db, mission, workerA!, 30);
 
-    // step B 진입(수 시간 오프셋) — 같은 worker, 독립 blocked step.
+    // step B 진입(수 시간 오프셋) — 각자 worker 를 가진 독립 blocked step.
     at(t0 + 3 * 60 * 60_000);
     await invokeIssue(db, mission, 1);
-    await drainLadders(db, mission, 40);
+    await drainLadders(db, mission, workerB!, 40);
 
     // [round driver] 매 라운드: 실패 run 정렬 → +21분 → 감독(다음 세대/grace/카드) → 사다리 drain.
-    let cardCreatedAtMarker: { idempotencyKey: string } | null = null;
-    for (let round = 0; round < 20 && cardCreatedAtMarker === null; round++) {
+    //   종료 조건: 미션 카드 마커(첫 bound 소진이 만든 카드) 존재 && 두 owner action 모두 세대 4 개 소진.
+    //   카드는 미션당 1장이지만 bound 는 owner action 당이므로 늦게 시작한 step 은 카드 이후에도 자기
+    //   bound 를 마저 소진한다(둘 다 소진된 뒤에야 '카드 이후 추가 run 없음' 이 성립한다).
+    let settled = false;
+    for (let round = 0; round < 24 && !settled; round++) {
       for (const issueId of mission.issueIds) {
         await alignLatestFailedRunTimestamps(db, mission.companyId, issueId);
       }
       await alignUnblockOwnerActions(db, mission);
       at(nowMs + 21 * 60_000);
       await superviseTick(db, mission);
-      await drainLadders(db, mission, 40);
+      await drainLadders(db, mission, workerA!, 40);
+      await drainLadders(db, mission, workerB!, 40);
       const markers = await transientOutageCardMarkers(db, mission.companyId, mission.missionId);
-      if (markers.length > 0) cardCreatedAtMarker = markers[0]!;
+      if (markers.length === 0) continue;
+      const liveBaseKeys = await unblockOwnerActionBaseKeys(db, mission);
+      const genCounts = await Promise.all([...liveBaseKeys.values()].map(
+        async (baseKey) => (await generationMarkers(db, mission.companyId, baseKey)).length,
+      ));
+      settled = liveBaseKeys.size === 2 && genCounts.length === 2 && genCounts.every((count) => count >= 4);
     }
-    expect(cardCreatedAtMarker).not.toBeNull();
+    const markerRows = await transientOutageCardMarkers(db, mission.companyId, mission.missionId);
+    expect(markerRows).toHaveLength(1);
     const cards = humanInputCards(await missionCards(db, mission.companyId, mission.missionId));
     expect(cards).toHaveLength(1);
-    const markers = await transientOutageCardMarkers(db, mission.companyId, mission.missionId);
-    expect(markers).toHaveLength(1);
+    expect(cards[0]!.status).toBe("pending");
     // 두 owner action 이 각각 자기 bound(≤4 세대)를 소모했고, 미션 카드 마커는 정확히 1개다.
     const baseKeys = await unblockOwnerActionBaseKeys(db, mission);
     expect(baseKeys.size).toBe(2);
@@ -810,20 +865,25 @@ describe("owner retry transient outage bound (heartbeat + supervision integratio
       expect(genMarkers.length).toBeLessThanOrEqual(4);
       expect(genMarkers.length).toBeGreaterThan(0);
     }
-    // 카드 이후에도 추가 run 없음.
-    const runIdsAtCard = new Set((await runsForAgent(db, mission.workerAgentId)).map((row) => row.id));
+    // 두 step 의 bound 이 모두 소진된 뒤(정산 시점) 장애가 끝나도 추가 run 없음 — 자동 재시도는
+    //   owner action 당 bound 에서 끝나고 카드는 미션당 1장 유지된다.
+    const runIdsAtCard = new Set([
+      ...(await runsForAgent(db, workerA!)),
+      ...(await runsForAgent(db, workerB!)),
+    ].map((row) => row.id));
     at(outageEndMs + 60_000);
-    await claimSweep(db, mission.workerAgentId);
+    await claimSweep(db, workerA!);
+    await claimSweep(db, workerB!);
     await alignUnblockOwnerActions(db, mission);
     await superviseTick(db, mission);
-    const finalRuns = await runsForAgent(db, mission.workerAgentId);
+    const finalRuns = [...(await runsForAgent(db, workerA!)), ...(await runsForAgent(db, workerB!))];
     for (const row of finalRuns) expect(runIdsAtCard.has(row.id)).toBe(true);
     expect(humanInputCards(await missionCards(db, mission.companyId, mission.missionId))).toHaveLength(1);
     for (const baseKey of baseKeys.values()) {
       expect((await generationMarkers(db, mission.companyId, baseKey)).length).toBeLessThanOrEqual(4);
     }
     expect(maxAttemptUsed(finalRuns)).toBeGreaterThanOrEqual(PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS);
-  }, 540_000);
+  }, 720_000);
 });
 
 function maxAttemptUsed(runs: Array<{ processLossRetryCount?: number | null }>): number {
