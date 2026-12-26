@@ -1,30 +1,31 @@
 // server/src/services/missions/owner-retry-transient-outage.ts
 //
-// [목적] 2026-12-21 장애(s2-5) 재발 방지: provider 429 등 무-reset transient 장애가 grace auto
-//   retry 1회를 소진시킨 뒤, 감독의 already-applied 분기(retryWakeupRecorded)는 매 틱
-//   `owner_action_decision_already_applied` 만 기록하고 이후 아무것도 하지 않았다. 이 모듈은 그
-//   분기 안에서 (1) 증거(최근 실패가 transient provider 오류 + 기록된 dispatch 이후의 실패 +
-//   live run/wake 부재 + 20분 경과)를 확인해 같은 native resume 을 새 generation 키로 재발사하고,
-//   (2) generation 을 owner action·source 조합당 최대 N회로 한정하며, (3) bound 소진 + 마지막
-//   실패도 transient 면 기존 dead-target 에스컬레이션으로 미션당 정확히 1장의 사람 결정 카드를
-//   보증한다. 카드 claim 은 미션 스코프(episode key)라 여러 blocked step 이 같은 미션에 있어도
-//   카드는 1장이다. quota circuit 이 열려 있으면 ensureDeadTargetHumanEscalation 이 기존대로
-//   회사×provider outage 카드로 라우팅한다.
+// [목적] provider 429 등 무-reset transient 장애가 grace auto retry 1회를 소진시킨 뒤, 감독의
+//   already-applied 분기(retryWakeupRecorded)는 매 틱 `owner_action_decision_already_applied` 만
+//   기록하고 침묵했다(2026-12-21 s2-5). 이 모듈은 그 분기 안에서 (1) 증거(최근 실패가 transient
+//   provider 오류 + 기록된 dispatch 이후의 실패 + live run/wake 부재 + 20분 경과)를 확인해 같은
+//   native resume 을 새 generation 키로 재발사하고, (2) generation 을 owner action·source 조합당
+//   최대 N회로 한정하며, (3) bound 소진 + 마지막 실패도 transient 면 기존 dead-target
+//   에스컬레이션으로 미션당 정확히 1장의 사람 결정 카드를 보증한다. quota circuit 이 열려 있으면
+//   ensureDeadTargetHumanEscalation 이 기존대로 회사×provider outage 카드로 라우팅한다.
 // [외부 연결] caller: supervision-owner-decision-phases.ts 의 retryWakeupRecorded 분기(gate:
 //   autoDefaulted && !isProducerRework && dispatchOwnerDecisionWakeups && callback && assignee).
 //   재사용: resolveOverloadFailureHandling(typed-code 우선 분류), claimSupervisionMarkerOnce/
 //   recordRecoveryAction(멱등 마커), ensureDeadTargetHumanEscalation(카드 보증).
 // [수정시 주의] generation 키는 baseIdempotencyKey + ":gen<n>" — exact-key 멱등(다른 마커와 충돌
 //   없음). claim 은 dispatch 보다 먼저(두 틱/프로세스 이중 발사 금지). claim 됐지만 dispatch 되지
-//   않은 generation 은 다음 틱에 같은 키로 재발사한다(세대 소모 없음) — 단 연속 거부가
-//   OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT 를 넘기면 침묵을 끊기 위해 같은 미션 카드로
-//   전환한다. 증거는 (1) 소스의 가장 최근 run(상태 불문)이 실패 계열이고, (2) 마지막 기록 dispatch
-//   보다 나중의 transient 실패이며, (3) 20분 경과 + live run/wake 부재를 모두 만족해야 한다 — 새
-//   세대와 카드 모두 동일하다. 카드 claim 은 escalation 이 카드를 못 만들었거나 던졌을 때 반드시
-//   회수한다 — 아니면 미션이 다시 침묵한다. 결정 id(decisionCommentId) 는 항상 null 로 발사한다
-//   — cap-override 감사 이중 기록 금지.
+//   않은 generation 은 다음 틱에 같은 키로 재발사한다(세대 소모 없음); 연속 거부가
+//   OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT 를 넘기면 같은 미션 카드로 전환해 침묵을 끊는다.
+//   증거는 (1) 소스의 가장 최근 run(상태 불문)이 실패 계열이고, (2) 마지막 기록 dispatch 보다 나중의
+//   transient 실패이며, (3) 20분 경과 + live run/wake 부재를 모두 만족해야 한다 — 새 세대와 카드 모두
+//   동일하다. 카드 claim 은 escalation 이 카드를 못 만들었거나 던졌을 때 반드시 회수한다 — 아니면
+//   미션이 다시 침묵한다. 결정 id(decisionCommentId) 는 항상 null 로 발사한다 — cap-override 감사
+//   이중 기록 금지. 카드 claim 은 (oversight anchor, stale_native_run, source none) claim 키를 빌려
+//   쓴다: 백스톱 카드끼리는 서로를 막지 않으므로(mechanical exemption), 같은 키를 점유해야
+//   mission-stale-native-run backstop 이 2시간 뒤 두 번째 카드를 만들지 못한다(note 18:33).
+//   두 번째 outage 재개약은 findNewDeadTargetGenerationAfter 가 보증한다.
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { agentWakeupRequests, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import { resolveOverloadFailureHandling } from "../heartbeat-overload-backoff.js";
 import type { MissionOwnerDecisionRetrySourceIssueAppliedHandler } from "../missions.js";
@@ -47,8 +48,10 @@ export const OWNER_TRANSIENT_OUTAGE_RETRY_WAIT_MS = 20 * 60 * 1000;
 export const OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT = 6;
 /** bound 소진 카드의 미션 스코프 claim 마커 이벤트. */
 export const OWNER_TRANSIENT_OUTAGE_CARD_EVENT = "mission_owner_transient_outage_card";
-/** 기존 dead-target 에스컬레이션에 넘기는 loopKey(claim 키 안정성 유지). */
-export const OWNER_TRANSIENT_OUTAGE_ESCALATION_LOOP_KEY = "transient_provider_outage";
+/** 카드 claim 키(escalation baseClaimKey)가 쓰는 loopKey — mission-stale-native-run backstop 과
+ *   같은 키를 점유해 두 메커니즘이 한 미션에 카드 두 장을 내지 않는다(mechanical exemption 회피).
+ *   두 번째 outage 재개약은 findNewDeadTargetGenerationAfter 가 보증한다. */
+export const OWNER_TRANSIENT_OUTAGE_CARD_CLAIM_LOOP_KEY = "stale_native_run";
 
 const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
 const TERMINAL_CARD_STATUSES = ["resolved", "cancelled"] as const;
@@ -59,33 +62,6 @@ export function ownerRetryGenerationMarkerKey(baseIdempotencyKey: string, genera
 
 export function ownerTransientOutageCardMarkerKey(missionId: string, episode: number): string {
   return `mission-owner-transient-outage-card:${missionId}:${episode}`;
-}
-
-/** [S2-5 release-pending 창] 소스 이슈가 in_progress 인데 (1) 실패 계열 run 이 존재하고(실행이 방금
- *   끝났다는 증거) (2) live run(queued/running)·queued wake 이 없으면, issue release promotion 이 아직
- *   착지하지 않은 창이다 — dead target 이 아니라 다음 틱에 정상 경로로 회귀한다. 이 창을 dead-target
- *   카드로 판정하면 긴 장애에서 세대마다 창이 반복되며 한 미션에 N장의 카드가 생긴다(s2-5 two-step
- *   사고). 실행 증거가 전혀 없는 in_progress(기존 not-applied 계약)는 이 창이 아니다. */
-export function sourceIssueReleasePendingWindow(
-  status: string,
-  sourceRuns: ReadonlyArray<{ readonly status: string }>,
-  hasQueuedWake: boolean,
-): boolean {
-  return status === "in_progress"
-    && sourceRuns.some((run) => run.status === "failed" || run.status === "timed_out")
-    && !sourceRuns.some((run) => run.status === "queued" || run.status === "running")
-    && !hasQueuedWake;
-}
-
-/** [transient newest failure] 소스의 가장 최근 실패 run 이 transient provider 오류인지 — typed error
- *   code 우선권을 유지하는 resolveOverloadFailureHandling 하나로만 분류한다(실패 계열 run 이 없으면
- *   false). release-pending 창 판정이 비-transient 실패의 기존 dead-target 계약을 침범하지 않게 한다. */
-export function newestFailureIsTransientProviderError(sourceRuns: ReadonlyArray<SupervisionSourceRun>): boolean {
-  const newestFailure = [...sourceRuns]
-    .filter((run) => run.status === "failed" || run.status === "timed_out")
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null;
-  if (!newestFailure) return false;
-  return resolveOverloadFailureHandling({ errorText: newestFailure.error, errorCode: newestFailure.errorCode }).isOverload;
 }
 
 /** 생산 dispatch 핸들러가 요구하는 입력 그대로(mission/owner action/source 이슈 전체 행) — 이 모듈은
@@ -104,12 +80,13 @@ export type OwnerTransientOutagePhaseInput = {
   readonly targetAgentId: string | null;
   readonly sourceRuns: ReadonlyArray<SupervisionSourceRun>;
   readonly sourceHasActiveHeartbeat: boolean;
-  readonly sourceHasQueuedWake: boolean;
   /** retryWakeupRecorded 분기의 base 멱등 키(세대 0 dispatch 의 기록 근거). */
   readonly idempotencyKey: string;
   readonly now: Date;
   readonly dispatch: MissionOwnerDecisionRetrySourceIssueAppliedHandler | null;
   readonly escalationAnchorIssueIds: ReadonlyArray<{ readonly id: string; readonly status: string; readonly title: string | null; readonly identifier: string | null }>;
+  /** 카드 claim 키 앵커(미션 oversight issue) — null 이면 owner action issue 로 대체한다(모듈 시드). */
+  readonly oversightIssueId: string | null;
 };
 
 export type OwnerTransientOutagePhaseResult = { readonly handled: boolean; readonly findings: string[] };
@@ -174,6 +151,32 @@ function generationDispatchAt(state: { markers: Map<string, GenerationMarkerRow>
 function generationRefusedAttempts(marker: { readonly payload: Record<string, unknown> | null } | undefined): number {
   const value = (marker?.payload as { refusedAttempts?: unknown } | null | undefined)?.refusedAttempts;
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+}
+
+/** [pending dispatch wake] 세대 재발사를 막는 wake 는 '아직 발사 전' 또는 '발사됐지만 실행 중' 뿐이다.
+ *   dispatch 층(findExistingWorkflowResumeWake/RES-476)과 같은 queued/deferred/coalesced 집합에
+ *   run 정상성을 붙인다: run 이 종료한 wake 행(run 정산 지연 창에 남는 잔행)이 세대를 영원히
+ *   막으면 미션이 다시 침묵한다 — 살아있는 run 은 sourceHasActiveHeartbeat 가 이미 잡는다. */
+async function sourceHasPendingDispatchWake(db: Db, companyId: string, sourceIssueId: string): Promise<boolean> {
+  const wakeRows = await db.select({ id: agentWakeupRequests.id, runId: agentWakeupRequests.runId })
+    .from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.companyId, companyId),
+      eq(agentWakeupRequests.issueId, sourceIssueId),
+      inArray(agentWakeupRequests.status, ["queued", "deferred_issue_execution", "coalesced"]),
+    ));
+  if (wakeRows.length === 0) return false;
+  const boundRunIds = wakeRows.map((row) => row.runId).filter((id): id is string => Boolean(id));
+  if (boundRunIds.length > 0) {
+    const liveBoundRuns = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
+      eq(heartbeatRuns.companyId, companyId),
+      inArray(heartbeatRuns.id, boundRunIds),
+      inArray(heartbeatRuns.status, ["queued", "running"]),
+    ));
+    if (liveBoundRuns.length > 0) return true;
+    // runId 없는 queued/deferred wake 는 아직 발사 전이다 — run 에 붙지 않은 것만 pending 으로 남는다.
+    return wakeRows.some((row) => !row.runId);
+  }
+  return true;
 }
 
 /** [거부 카운터] 발사가 거부된 세대의 marker payload 에 refusedAttempts 를 1 올린다. 호출부가
@@ -268,8 +271,14 @@ function cardTriggerEvidence(trigger: OwnerTransientOutageCardTrigger, ownerActi
   return `owner-action=${ownerActionLabel} source=${sourceLabel} trigger=${trigger.kind} ${counts} lastErrorCode=${lastErrorCode ?? "none"}`;
 }
 
-/** [bound 소진·거부 소진 카드] 미션 스코프 episode claim → 기존 dead-target 에스컬레이션. 카드가 만들어지지
- *   않거나(ensured:false) 호출이 던져지면 claim 을 회수해 다음 틱이 다시 시도하게 한다. */
+/** [bound 소진·거부 소진 카드] 미션 스코프 episode claim → 기존 dead-target 에스컬레이션. claim 키는
+ *   (oversight, stale_native_run, source none) — mission-stale-native-run backstop 과 같은
+ *   escalation claim 을 점유해 backstop 이 2시간 뒤 두 번째 카드를 만들지 못한다(mechanical exemption
+ *   회피; note 18:33 두 메커니즘 합계 미션당 1장). 이를 위해 카드 앵커도 backstop 과 같은 oversight
+ *   issue 로 한다(호출부가 anchors 에 oversight 를 먼저 준다 — legacy moi1 lock 은 unblock 앵커에만
+ *   적용되므로 결속 검증을 통과한다). oversight 앵커를 모르는 호출(모듈 시드)은 기존 per-owner-action
+ *   claim(unblock + source)을 그대로 쓴다. 카드가 만들어지지 않거나(ensured:false) 호출이 던져지면
+ *   episode claim 을 회수해 다음 틱이 다시 시도하게 한다. */
 async function ensureTransientOutageHumanCard(input: OwnerTransientOutagePhaseInput, trigger: OwnerTransientOutageCardTrigger,
   lastErrorCode: string | null): Promise<OwnerTransientOutagePhaseResult> {
   const { db, mission, ownerActionIssue, sourceIssue, sourceLabel } = input;
@@ -296,10 +305,10 @@ async function ensureTransientOutageHumanCard(input: OwnerTransientOutagePhaseIn
       companyId: mission.companyId,
       missionId: mission.id,
       ownerAgentId: mission.ownerAgentId,
-      loopKey: OWNER_TRANSIENT_OUTAGE_ESCALATION_LOOP_KEY,
+      loopKey: OWNER_TRANSIENT_OUTAGE_CARD_CLAIM_LOOP_KEY,
       anchors: input.escalationAnchorIssueIds,
-      ownerActionIssueId: ownerActionIssue.id,
-      sourceIssueId: sourceIssue.id,
+      ownerActionIssueId: input.oversightIssueId ?? ownerActionIssue.id,
+      sourceIssueId: input.oversightIssueId ? null : sourceIssue.id,
       now: input.now,
       reason: cardTriggerKoreanReason(trigger),
       evidence: cardTriggerEvidence(trigger, ownerActionLabel, sourceLabel, lastErrorCode),
@@ -322,25 +331,25 @@ async function ensureTransientOutageHumanCard(input: OwnerTransientOutagePhaseIn
 }
 
 /**
- * [already-applied 분기의 bounded transient-outage 재시도] 위 모듈 문서 참조.
- *   반환 null = 이 phase 가 할 일 없음(호출부가 기존 already_applied finding 유지).
- *   반환 {handled:true} = 세대 발사/재발사, 거부 소진 카드 또는 bound 소진 카드 경로를 수행.
+ * [already-applied 분기의 bounded transient-outage 재시도] 모듈 문서 참조.
+ *   반환 null = 할 일 없음(호출부가 기존 already_applied finding 유지). 반환 {handled:true} = 세대
+ *   발사/재발사, 거부 소진 카드 또는 bound 소진 카드 경로를 수행.
  * 동작 규칙(lead review 3독):
  *   1) 증거는 '가장 최근 run'(상태 불문)이 실패/timed_out 일 때만 성립한다 — dispatch 이후 성공/취소된
  *      run 이 있으면 옛 실패가 재시도나 카드를 이끌지 못한다.
  *   2) 새 세대 발사와 bound 소진 카드는 모두 '마지막 기록 dispatch(세대 0 base 또는 세대 N)보다 나중에
- *      실패한 transient' 를要求한다 — dispatch 이전의 옛 실패는 다음 세대/카드의 근거가 아니다.
+ *      실패한 transient' 를 요구한다 — dispatch 이전의 옛 실패는 다음 세대/카드의 근거가 아니다.
  *      단 claimed-but-not-dispatched 세대의 재발사는 이미 정당화된 세대를 완성하는 것이므로 이 창을
  *      요구하지 않는다(거부됐던 세대는 run 을 시작하지 않았으므로 새 실패가 생길 수 없다).
  *   3) 발사가 계속 거부되는 세대는 매 tick 같은 키로 재발사된다(세대 소모 없음). 연속 거부가
- *      OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT 를 넘기면 재발사 루프가 침묵으로 남지
- *      않도록 같은 미션 스코프 카드로 전환한다.
+ *      OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT 를 넘기면 미션 카드로 전환한다.
  */
 export async function runOwnerRetryTransientOutagePhase(input: OwnerTransientOutagePhaseInput): Promise<OwnerTransientOutagePhaseResult | null> {
   const { db, mission, ownerActionIssue, sourceIssue, sourceLabel, sourceRuns, sourceHasActiveHeartbeat,
-    sourceHasQueuedWake, idempotencyKey, now } = input;
+    idempotencyKey, now } = input;
   const ownerActionLabel = ownerActionIssue.identifier ?? ownerActionIssue.id;
-  if (sourceHasActiveHeartbeat || sourceHasQueuedWake) return null;
+  if (sourceHasActiveHeartbeat) return null;
+  if (await sourceHasPendingDispatchWake(db, mission.companyId, sourceIssue.id)) return null;
 
   // [lead 2] 소스의 모든 run 중 가장 최근 run 이 실패 계열일 때만 진행한다. dispatch 이후 성공/취소된
   //   run 이 있으면 옛 실패가 근거가 될 수 없다 — 재시도도 카드도 내놓지 않는다.

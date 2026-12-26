@@ -45,7 +45,7 @@ import { normalizeMissionOwnerDecisionWakeupDispatchResult,
   type MissionOwnerSupervisionRecommendation } from "./supervision-types.js";
 import { activePlanRecoveryGateReason, resolveProducerStepIdFromDag, type DagStepLike } from "./supervision-helpers.js";
 import { requeueStaleValidationGateBeforeOwnerRetry } from "./validation-gate-requeue.js";
-import { runOwnerRetryTransientOutagePhase, sourceIssueReleasePendingWindow } from "./owner-retry-transient-outage.js";
+import { runOwnerRetryTransientOutagePhase } from "./owner-retry-transient-outage.js";
 import { applyReassignSourceIssueDecision } from "./mission-owner-reassign-source.js";
 import { applyOwnerReplanDecision, isOwnerReplanDecisionAlreadySatisfied } from "./owner-replan-application.js";
 import { resolveRecoveryOwnership, isQaRecoveryLive } from "./recovery-ownership-guard.js";
@@ -368,11 +368,6 @@ export async function runMissionOwnerDecisionPhases({
                 if (!sourceEligibility.eligible) {
                   // [S2-5] release-pending 창(실행 종료 + release promotion 미착지)은 다음 틱으로 미룬다 —
                   //   자동 grace 기본값의 dead-target 카드·not_applied 기록 없이. 명시적 결정은 기존 breaker 유지.
-                  if (autoDefaulted && !isProducerRework && retryWakeupRecorded
-                    && sourceIssueReleasePendingWindow(sourceCandidate.status, sourceRuns, liveWakeupIssueIds.has(sourceCandidate.id))) {
-                    findings.push(`owner_action_retry_source_release_pending: ${label} retry_source_issue source=${sourceCandidateLabel} — issue release promotion has not landed yet (status=in_progress, no live run, no queued wake); deferring to the next tick`);
-                    break;
-                  }
                   await handleDeadTargetNotApplied("source_not_retryable", sourceEligibility.reason ?? "source not retryable", sourceCandidate.id, sourceCandidateLabel); break;
                 }
                 const originComments = issue.originId && issue.originId !== sourceCandidate.id
@@ -486,14 +481,17 @@ export async function runMissionOwnerDecisionPhases({
                   // [S2-5 bounded transient-outage retry] 자동 grace 기본값의 retry 가 이미 기록됐고 최근
                   //   실패가 transient 면 세대 키로 같은 native resume 을 재발사하고 bound 소진 시 미션당
                   //   1장의 사람 카드를 올린다(producer rework·명시적 결정·결정 id 없는 발사는 기존 경로 유지).
+                  //   카드 claim 키와 앵커는 backstop 과 같은 (oversight, stale_native_run, source none)
+                  //   조합이므로 anchors 의 첫 비종결(카드 앵커)도 oversight 를 먼저 준다.
                   if (autoDefaulted && !isProducerRework && input.dispatchOwnerDecisionWakeups
                     && sourceCandidate.assigneeAgentId && deps.onOwnerDecisionRetrySourceIssueApplied) {
                     const outagePhase = await runOwnerRetryTransientOutagePhase({
                       db, mission, ownerActionIssue: issue, sourceIssue: sourceCandidate, sourceLabel: sourceCandidateLabel,
                       targetAgentId: sourceCandidate.assigneeAgentId, sourceRuns,
-                      sourceHasActiveHeartbeat, sourceHasQueuedWake: liveWakeupIssueIds.has(sourceCandidate.id),
+                      sourceHasActiveHeartbeat,
                       idempotencyKey, now, dispatch: deps.onOwnerDecisionRetrySourceIssueApplied,
-                      escalationAnchorIssueIds: [issue, oversightIssue],
+                      escalationAnchorIssueIds: [oversightIssue, issue],
+                      oversightIssueId: oversightIssue.id,
                     });
                     if (outagePhase) {
                       findings.push(...outagePhase.findings);

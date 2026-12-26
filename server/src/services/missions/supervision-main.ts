@@ -39,7 +39,6 @@ import { createMissionWorkSettlement } from "./mission-work-settlement.js";
 import { isQaReworkCapOversightIssue } from "./qa-rework-cap-oversight.js";
 import { TERMINAL_FAILURE_RUN_STATUSES } from "./terminal-mission-human-operator-alert.js";
 import { hasRecoveryIdempotency } from "./supervision-support.js";
-import { newestFailureIsTransientProviderError, sourceIssueReleasePendingWindow } from "./owner-retry-transient-outage.js";
 import { evaluateAndRecordGraceIneligibility } from "./owner-retry-eligibility.js";
 import {
   STALE_SOURCE_WAKEUP_AUTO_THRESHOLD,
@@ -665,19 +664,6 @@ export function createRunMainExecutorSupervision({
                 || Boolean(graceSource.hiddenAt)
                 || (isTerminalIssueStatus(graceSource.status)
                   && (stepRowsByIssueId.get(issue.originId) ?? []).length === 0);
-              // [S2-5 release-pending 창] 실행은 끝났는데 issue release promotion 이 아직 착지하지 않은
-              //   상태(in_progress, 실패 run 존재, live run/wake 부재)는 dead target 이 아니다 — 카드·
-              //   not_applied 없이 다음 틱으로 미룬다. 최근 실패가 transient provider 오류일 때만 —
-              //   비-transient 실패·실행 증거 없는 in_progress 소스는 기존 dead-target 계약을 그대로
-              //   유지한다(s2-5 two-step 사고: 세대마다 이 창이 반복되면 미션당 카드 N장).
-              const graceSourceReleasePending = graceSource != null
-                && newestFailureIsTransientProviderError(heartbeatRunsByIssueId.get(graceSource.id) ?? [])
-                && sourceIssueReleasePendingWindow(graceSource.status,
-                  heartbeatRunsByIssueId.get(graceSource.id) ?? [], liveWakeupIssueIds.has(graceSource.id));
-              if (graceSourceReleasePending) {
-                findings.push(`owner_action_grace_source_release_pending: ${label} source=${graceSource.identifier ?? graceSource.id} — base execution ended but the issue release promotion has not landed yet (status=in_progress, no live run, no queued wake); deferring the grace default and the dead-target guard to the next tick`);
-                continue;
-              }
               const graceIneligibleReason = !graceSourceNotRetryable && graceSource ? await evaluateAndRecordGraceIneligibility(db, { companyId: mission.companyId, missionId: mission.id, ownerActionIssueId: issue.id, sourceIssueId: graceSource.id, sourceStatus: graceSource.status, sourceRuns: heartbeatRunsByIssueId.get(graceSource.id) ?? [], occurredAt: now }) : null;
               const gracePriorNotApplied = graceSourceNotRetryable || graceIneligibleReason
                 ? await countOwnerDecisionNotApplied(db, { companyId: mission.companyId, ownerActionIssueId: issue.id,
