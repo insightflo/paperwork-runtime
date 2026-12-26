@@ -23,7 +23,11 @@
 //   이중 기록 금지. 카드 claim 은 (oversight anchor, stale_native_run, source none) claim 키를 빌려
 //   쓴다: 백스톱 카드끼리는 서로를 막지 않으므로(mechanical exemption), 같은 키를 점유해야
 //   mission-stale-native-run backstop 이 2시간 뒤 두 번째 카드를 만들지 못한다(note 18:33).
-//   두 번째 outage 재개약은 findNewDeadTargetGenerationAfter 가 보증한다.
+//   종결된 옛 카드 뒤의 재개약은 newFailureEvidence(마지막 transient 실패 run)가
+//   ensureDeadTargetHumanEscalation 에서 연다 — live 경로의 native run 은 running 을 유지해
+//   failed workflow_runs row 가 없기 때문이다.
+//   세대는 '자기 키의 wake 행' 또는 'dispatched 상태 마커'일 때만 소모된 것으로 센다 —
+//   workflow_already_dispatched 는 자기 wake 없이는 발사가 아니라 거부다(같은 키 재발사·거부 카운트).
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { agentWakeupRequests, heartbeatRuns, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
@@ -32,7 +36,6 @@ import type { MissionOwnerDecisionRetrySourceIssueAppliedHandler } from "../miss
 import { ensureDeadTargetHumanEscalation } from "./mission-owner-dead-target-loop.js";
 import type { MissionSupervisionHeartbeatRun } from "./mission-supervision-context.js";
 import {
-  DISPATCHED_RECOVERY_WAKEUP_STATUSES,
   claimSupervisionMarkerOnce,
   recordRecoveryAction,
 } from "./supervision-support.js";
@@ -50,7 +53,7 @@ export const OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT = 6;
 export const OWNER_TRANSIENT_OUTAGE_CARD_EVENT = "mission_owner_transient_outage_card";
 /** 카드 claim 키(escalation baseClaimKey)가 쓰는 loopKey — mission-stale-native-run backstop 과
  *   같은 키를 점유해 두 메커니즘이 한 미션에 카드 두 장을 내지 않는다(mechanical exemption 회피).
- *   두 번째 outage 재개약은 findNewDeadTargetGenerationAfter 가 보증한다. */
+ *   종결된 옛 카드 뒤의 재개약은 newFailureEvidence 경로가 연다(live run 은 running 유지). */
 export const OWNER_TRANSIENT_OUTAGE_CARD_CLAIM_LOOP_KEY = "stale_native_run";
 
 const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
@@ -133,11 +136,14 @@ async function loadGenerationState(db: Db, companyId: string, baseIdempotencyKey
   };
 }
 
+/** [rework 1 P2] 세대 발사 판정 — 자기 키의 wake 행이 있거나, 마커 상태가 이 발사가 실제로 wake 를
+ *   시작했음을 뜻할 때(dispatched)만 소모된 세대다. workflow_already_dispatched 는 이미 진행 중인
+ *   다른 resume 이 있다는 거부 응답으로 자기 wake 를 만들지 않는다 — 거부로 세고 같은 키로 재발사한다. */
 function generationDispatched(state: { markers: Map<string, GenerationMarkerRow>; wakes: Map<string, GenerationWakeRow> },
   baseIdempotencyKey: string, generation: number): boolean {
   const marker = state.markers.get(ownerRetryGenerationMarkerKey(baseIdempotencyKey, generation));
   const wake = state.wakes.get(ownerRetryGenerationMarkerKey(baseIdempotencyKey, generation));
-  return Boolean(wake) || (marker != null && marker.toStatus != null && DISPATCHED_RECOVERY_WAKEUP_STATUSES.has(marker.toStatus));
+  return Boolean(wake) || marker?.toStatus === "dispatched";
 }
 
 function generationDispatchAt(state: { markers: Map<string, GenerationMarkerRow>; wakes: Map<string, GenerationWakeRow> },
@@ -252,6 +258,13 @@ async function releaseTransientOutageCardClaim(db: Db, companyId: string, claimK
   ));
 }
 
+/** [거부 카운트] 이 발사가 실제로 자기 키의 wake 를 시작했을 때(dispatched)만 '발사됨'이다.
+ *   workflow_already_dispatched 는 다른 resume 이 진행 중이라는 거부 응답(rework 1 P2)이므로
+ *   거부로 세어 재발사 한도를 진행시킨다. */
+function dispatchStartedOwnWake(status: MissionOwnerDecisionWakeupDispatchStatus): boolean {
+  return status === "dispatched";
+}
+
 /** bound 소진/거부 소진 카드의 트리거 — 카드 문안과 증거가 이유를 정확히 말하게 한다. */
 type OwnerTransientOutageCardTrigger =
   | { readonly kind: "bound_exhausted"; readonly generationsUsed: number }
@@ -280,7 +293,7 @@ function cardTriggerEvidence(trigger: OwnerTransientOutageCardTrigger, ownerActi
  *   claim(unblock + source)을 그대로 쓴다. 카드가 만들어지지 않거나(ensured:false) 호출이 던져지면
  *   episode claim 을 회수해 다음 틱이 다시 시도하게 한다. */
 async function ensureTransientOutageHumanCard(input: OwnerTransientOutagePhaseInput, trigger: OwnerTransientOutageCardTrigger,
-  lastErrorCode: string | null): Promise<OwnerTransientOutagePhaseResult> {
+  failureEvidence: { id: string; observedAt: Date }, lastErrorCode: string | null): Promise<OwnerTransientOutagePhaseResult> {
   const { db, mission, ownerActionIssue, sourceIssue, sourceLabel } = input;
   const ownerActionLabel = ownerActionIssue.identifier ?? ownerActionIssue.id;
   const episode = await countTerminalMissionHumanInputCards(db, { companyId: mission.companyId, missionId: mission.id });
@@ -309,6 +322,9 @@ async function ensureTransientOutageHumanCard(input: OwnerTransientOutagePhaseIn
       anchors: input.escalationAnchorIssueIds,
       ownerActionIssueId: input.oversightIssueId ?? ownerActionIssue.id,
       sourceIssueId: input.oversightIssueId ? null : sourceIssue.id,
+      // [rework 1 P1] live 경로는 native run 이 running 을 유지해 failed workflow_runs row 가 없다 —
+      //   종결된 옛 카드 뒤의 재개약은 마지막 transient 실패 run 을 근거로 연다.
+      newFailureEvidence: failureEvidence,
       now: input.now,
       reason: cardTriggerKoreanReason(trigger),
       evidence: cardTriggerEvidence(trigger, ownerActionLabel, sourceLabel, lastErrorCode),
@@ -378,10 +394,11 @@ export async function runOwnerRetryTransientOutagePhase(input: OwnerTransientOut
     if (generationDispatched(state, idempotencyKey, generation)) continue;
     const refusedAttempts = generationRefusedAttempts(state.markers.get(genKey));
     if (refusedAttempts >= OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT) {
-      return ensureTransientOutageHumanCard(input, { kind: "refused_dispatch", generation, refusedAttempts }, newestRun.errorCode);
+      return ensureTransientOutageHumanCard(input, { kind: "refused_dispatch", generation, refusedAttempts },
+        { id: newestRun.id, observedAt: failureAt }, newestRun.errorCode);
     }
     const { status, failureFinding } = await dispatchGeneration(input, genKey, generation);
-    const refused = DISPATCHED_RECOVERY_WAKEUP_STATUSES.has(status) ? null : await recordRefusedDispatchAttempt(db, mission.companyId, genKey);
+    const refused = dispatchStartedOwnWake(status) ? null : await recordRefusedDispatchAttempt(db, mission.companyId, genKey);
     return { handled: true, findings: [
       ...(failureFinding ? [failureFinding] : []),
       `owner_transient_outage_generation_redispatched: owner_action=${ownerActionLabel} source=${sourceLabel} generation=${generation} status=${status}${refused != null ? ` refused=${refused}/${OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT}` : ""} — claimed generation re-fired without consuming another one`,
@@ -397,7 +414,8 @@ export async function runOwnerRetryTransientOutagePhase(input: OwnerTransientOut
   if (!dispatchAt || newestRun.createdAt.getTime() <= dispatchAt.getTime()) return null;
 
   if (lastDispatchedGeneration >= OWNER_TRANSIENT_OUTAGE_GENERATION_LIMIT) {
-    return ensureTransientOutageHumanCard(input, { kind: "bound_exhausted", generationsUsed: lastDispatchedGeneration }, newestRun.errorCode);
+    return ensureTransientOutageHumanCard(input, { kind: "bound_exhausted", generationsUsed: lastDispatchedGeneration },
+      { id: newestRun.id, observedAt: failureAt }, newestRun.errorCode);
   }
 
   const generation = lastDispatchedGeneration + 1;
@@ -416,7 +434,7 @@ export async function runOwnerRetryTransientOutagePhase(input: OwnerTransientOut
     return { handled: true, findings: [`owner_transient_outage_generation_claim_race: owner_action=${ownerActionLabel} source=${sourceLabel} generation=${generation} — another tick claimed this generation; it will dispatch or be re-fired next tick`] };
   }
   const { status, failureFinding } = await dispatchGeneration(input, genKey, generation);
-  const refused = DISPATCHED_RECOVERY_WAKEUP_STATUSES.has(status) ? null : await recordRefusedDispatchAttempt(db, mission.companyId, genKey);
+  const refused = dispatchStartedOwnWake(status) ? null : await recordRefusedDispatchAttempt(db, mission.companyId, genKey);
   return { handled: true, findings: [
     ...(failureFinding ? [failureFinding] : []),
     `owner_transient_outage_generation_dispatched: owner_action=${ownerActionLabel} source=${sourceLabel} generation=${generation}/${OWNER_TRANSIENT_OUTAGE_GENERATION_LIMIT} status=${status}${refused != null ? ` refused=${refused}/${OWNER_TRANSIENT_OUTAGE_REFUSED_DISPATCH_LIMIT}` : ""} lastErrorCode=${newestRun.errorCode ?? "none"}`,

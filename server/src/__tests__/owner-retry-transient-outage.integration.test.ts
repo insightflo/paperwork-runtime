@@ -8,6 +8,7 @@
 //   신원으로 workflow API 를 통해 결과를 제출한다(live agent 동등 규약).
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -25,11 +26,11 @@ import { startTempDatabase, type EmbeddedPostgresInstance } from "./helpers/hear
 import {
   phaseInput,
   seedFailedRun,
-  seedFailedWorkflowRun,
   seedGenerationMarker,
   seedNonFailedRun,
   seedPhaseWorld,
   seedSourceWake,
+  seedStaleNativeRunCard,
   type ModuleWorld,
   type TransientOutagePhaseModule,
 } from "./helpers/owner-retry-transient-outage-phase-fixtures.js";
@@ -304,11 +305,12 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     expect(cards).toHaveLength(1);
 
     // 사람이 카드를 해결 → episode 증가. 이후 별도 outage(새 실패 증거)에서 같은 미션이 다시 카드를 올린다.
+    //   [rework 1] 실패 workflow_runs 행을 심지 않는다 — 생산 경로(native run 은 running 유지)에서도
+    //   newFailureEvidence(마지막 실패 run)만으로 재개약이 열려야 한다.
     await db.update(operatorDecisions)
       .set({ status: "resolved", resolvedAt: new Date(t0 + 5 * 60_000), resolvedByUserId: "test-resolver", result: { optionId: "retry-later", selectedAt: new Date(t0 + 5 * 60_000).toISOString() }, updatedAt: new Date(t0 + 5 * 60_000) })
       .where(eq(operatorDecisions.id, cards[0]!.id));
     const t2 = t0 + 2 * 60 * 60_000;
-    await seedFailedWorkflowRun(db, world, t2 - 40 * 60_000);
     await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t2 - 30 * 60_000 });
     const second = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
       now: new Date(t2), dispatch: dispatch,
@@ -467,6 +469,173 @@ describe("owner retry transient outage module phase (embedded PostgreSQL)", () =
     expect(phaseTerminal!.handled).toBe(true);
     expect(dispatchTerminal).toHaveBeenCalledTimes(1);
     expect(phaseTerminal!.findings.join("\n")).toContain("owner_transient_outage_generation_dispatched");
+  }, 30_000);
+
+  // [rework 1 P2] workflow_already_dispatched 는 자기 세대 키의 wake 행 없이는 발사가 아니다 —
+  //   같은 키로 재발사되고 거부 한도에 센다(세대를 소모하지 않는다).
+  it("counts a workflow_already_dispatched generation without its own wake row as refused and re-fires the same key", async () => {
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const world = await seedPhaseWorld(db, "AlreadyDispatched", t0);
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    await seedGenerationMarker(db, world, 1, "workflow_already_dispatched", t0 - 40 * 60_000);
+    const dispatch = vi.fn(async () => ({ status: "workflow_already_dispatched" as const }));
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch,
+    }));
+    expect(phase).not.toBeNull();
+    expect(phase!.handled).toBe(true);
+    expect(phase!.findings.join("\n")).toContain("owner_transient_outage_generation_redispatched");
+    // 같은 세대 키로 재발사 — 세대 2 를 새로 소모하지 않는다.
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0]![0]).toMatchObject({ idempotencyKey: `${world.baseKey}:gen1`, decisionCommentId: null });
+    const gen2 = await generationMarkers(db, world.companyId, world.baseKey);
+    expect(gen2.filter((row) => row.idempotencyKey === `${world.baseKey}:gen2`)).toHaveLength(0);
+    // 거부 한도에 센다.
+    const [marker] = await db.select({ payload: workflowTransitionEvents.payload })
+      .from(workflowTransitionEvents)
+      .where(and(
+        eq(workflowTransitionEvents.companyId, world.companyId),
+        eq(workflowTransitionEvents.idempotencyKey, `${world.baseKey}:gen1`),
+      ));
+    expect((marker!.payload as { refusedAttempts?: number }).refusedAttempts).toBe(1);
+  }, 30_000);
+
+  // [rework 1 P1] 생산 경로(oversight 앵커, 실패 workflow_runs 행 없음 — live 에서 run 은 running 유지):
+  //   옛 resolved+cancelled stale_native_run 카드가 있어도 bound 소진 시 정확히 1장의 새 pending 카드를
+  //   연다(newFailureEvidence = 마지막 실패 run 이 종결 시각보다 나중). 반복 틱은 추가 카드를 만들지 않는다.
+  it("reopens the bound card for a mission with older resolved and cancelled stale_native_run cards (production anchor path)", async () => {
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const world = await seedPhaseWorld(db, "Reopen", t0, { withOversight: true });
+    await seedStaleNativeRunCard(db, world, { status: "resolved", claimedAtMs: t0 - 9 * 60 * 60_000, closedAtMs: t0 - 8.5 * 60 * 60_000 });
+    await seedStaleNativeRunCard(db, world, { status: "cancelled", claimedAtMs: t0 - 8 * 60 * 60_000, closedAtMs: t0 - 7.5 * 60 * 60_000, claimGeneration: "old", withPostCancelOwnerTurn: true });
+    for (let gen = 1; gen <= 4; gen++) {
+      await seedGenerationMarker(db, world, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch,
+    }));
+    expect(phase).not.toBeNull();
+    expect(phase!.findings.join("\n")).toContain("owner_transient_outage_human_card_ensured");
+    const pendingCards = async () => humanInputCards(await missionCards(db, world.companyId, world.missionId))
+      .filter((card) => card.status === "pending");
+    expect(await pendingCards()).toHaveLength(1);
+    expect(dispatch).not.toHaveBeenCalled(); // bound 소진 — 세대 5 발사 없음
+    // 반복 틱 — 미션 claim 마커가 이미 있으므로 카드가 늘지 않는다.
+    const repeat = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0 + 60_000), dispatch,
+    }));
+    expect(repeat!.findings.join("\n")).toContain("owner_transient_outage_human_card_claim_held");
+    expect(await pendingCards()).toHaveLength(1);
+    // 새 카드는 종결 카드 뒤의 :after: 세대 claim 으로 열렸다.
+    const claims = await db.select({ idempotencyKey: workflowTransitionEvents.idempotencyKey })
+      .from(workflowTransitionEvents).where(and(
+        eq(workflowTransitionEvents.companyId, world.companyId),
+        eq(workflowTransitionEvents.missionId, world.missionId),
+        eq(workflowTransitionEvents.eventType, "mission_owner_dead_target_escalation"),
+      ));
+    expect(claims.some((row) => row.idempotencyKey.includes(":after:"))).toBe(true);
+  }, 30_000);
+
+  // [rework 1 P1] 이 모듈의 카드에 사람이 답한 뒤, 별도 outage(새 실패 증거)가 bound 를 다시 쓰면
+  //   같은 미션에서 새 카드가 한 장 다시 열린다(공유 claim 키가 재개약을 막지 않는다).
+  it("raises one new card again when a later outage exhausts the bound after the transient-outage card was answered", async () => {
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const world = await seedPhaseWorld(db, "Answered", t0, { withOversight: true });
+    await seedStaleNativeRunCard(db, world, { status: "resolved", claimedAtMs: t0 - 9 * 60 * 60_000, closedAtMs: t0 - 8.5 * 60 * 60_000 });
+    await seedStaleNativeRunCard(db, world, { status: "cancelled", claimedAtMs: t0 - 8 * 60 * 60_000, closedAtMs: t0 - 7.5 * 60 * 60_000, claimGeneration: "old", withPostCancelOwnerTurn: true });
+    for (let gen = 1; gen <= 4; gen++) {
+      await seedGenerationMarker(db, world, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
+    const first = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch,
+    }));
+    expect(first!.findings.join("\n")).toContain("owner_transient_outage_human_card_ensured");
+    const allCards = async () => humanInputCards(await missionCards(db, world.companyId, world.missionId));
+    const firstCard = (await allCards()).find((card) => card.status === "pending");
+    expect(firstCard).toBeDefined();
+    await db.update(operatorDecisions)
+      .set({ status: "resolved", resolvedAt: new Date(t0 + 5 * 60_000), resolvedByUserId: "test-resolver", result: { actionId: "retry-later", outcome: "approve", selectedOptionIds: ["retry-later"], comment: null }, updatedAt: new Date(t0 + 5 * 60_000) })
+      .where(eq(operatorDecisions.id, firstCard!.id));
+    // 별도 outage: 마지막 세대 dispatch(t0-5h)보다 나중의 새 실패(t2-30분).
+    const t2 = t0 + 2 * 60 * 60_000;
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t2 - 30 * 60_000 });
+    const second = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t2), dispatch,
+    }));
+    expect(second!.findings.join("\n")).toContain("owner_transient_outage_human_card_ensured");
+    const cards = await allCards();
+    expect(cards.filter((card) => card.status === "pending")).toHaveLength(1);
+    expect(cards.filter((card) => card.status !== "pending")).toHaveLength(3);
+    expect(dispatch).not.toHaveBeenCalled(); // bound 는 owner action 단위라 세대 추가 발사 없다
+  }, 30_000);
+
+  // [rework 1 P1] 카드가 마지막 실패 이후에 종결됐다면 재개약 금지 — 같은 실패로 카드를 다시 열지 않는다.
+  it("does not reopen a stale_native_run card that was closed after the last failure", async () => {
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const world = await seedPhaseWorld(db, "ClosedAfter", t0, { withOversight: true });
+    // 마지막 실패(t0-30분) 이후 종결(t0-10분) — 이 실패는 새 카드의 근거가 아니다.
+    await seedStaleNativeRunCard(db, world, { status: "resolved", claimedAtMs: t0 - 9 * 60 * 60_000, closedAtMs: t0 - 10 * 60_000 });
+    for (let gen = 1; gen <= 4; gen++) {
+      await seedGenerationMarker(db, world, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch,
+    }));
+    expect(phase!.findings.join("\n")).toContain("owner_transient_outage_human_card_released");
+    expect(phase!.findings.join("\n")).toContain("card-already-resolved");
+    expect(humanInputCards(await missionCards(db, world.companyId, world.missionId)).filter((card) => card.status === "pending")).toHaveLength(0);
+    // claim 이 회수됐다 — 다음 틱이 다시 시도할 수 있어야 한다.
+    expect(await transientOutageCardMarkers(db, world.companyId, world.missionId)).toHaveLength(0);
+    expect(dispatch).not.toHaveBeenCalled();
+  }, 30_000);
+
+  // [rework 1 P1] bound 소진 카드가 pending 인 상태에서 백스톱을 호출해도 카드가 늘지 않는다 —
+  //   공유 (oversight, stale_native_run, none) escalation claim 키가 이를 보장한다.
+  it("the stale-native-run backstop called after the bound card adds no card (shared escalation key)", async () => {
+    const { ensureStaleNativeRunBackstop } = await import("../services/missions/mission-stale-native-run-backstop.js");
+    const { runOwnerRetryTransientOutagePhase } = await import("../services/missions/owner-retry-transient-outage.js") as TransientOutagePhaseModule;
+    const t0 = beginScenario();
+    const world = await seedPhaseWorld(db, "BackstopShared", t0, { withOversight: true });
+    await seedStaleNativeRunCard(db, world, { status: "resolved", claimedAtMs: t0 - 9 * 60 * 60_000, closedAtMs: t0 - 8.5 * 60 * 60_000 });
+    await seedStaleNativeRunCard(db, world, { status: "cancelled", claimedAtMs: t0 - 8 * 60 * 60_000, closedAtMs: t0 - 7.5 * 60 * 60_000, claimGeneration: "old", withPostCancelOwnerTurn: true });
+    for (let gen = 1; gen <= 4; gen++) {
+      await seedGenerationMarker(db, world, gen, "dispatched", t0 - (9 - gen) * 60 * 60_000);
+    }
+    await seedFailedRun(db, world, { errorText: plain429, errorCode: "provider_rate_limited", createdAtMs: t0 - 30 * 60_000 });
+    const dispatch = vi.fn(async () => ({ status: "dispatched" as const }));
+    const phase = await runOwnerRetryTransientOutagePhase(await phaseInput(db, world, {
+      now: new Date(t0), dispatch,
+    }));
+    expect(phase!.findings.join("\n")).toContain("owner_transient_outage_human_card_ensured");
+    const allCards = async () => humanInputCards(await missionCards(db, world.companyId, world.missionId));
+    const before = await allCards();
+    expect(before.filter((card) => card.status === "pending")).toHaveLength(1);
+    // [pre-backstop gate] 실패 관측 이후의 owner turn(터미널 run)을 시드해 생산 게이트를 통과시킨다.
+    await db.insert(heartbeatRuns).values({
+      companyId: world.companyId, agentId: world.ownerAgentId, issueId: world.oversightIssueId!,
+      status: "succeeded", exitCode: 0, startedAt: new Date(t0 - 15 * 60_000),
+      createdAt: new Date(t0 - 15 * 60_000), finishedAt: new Date(t0 - 15 * 60_000), updatedAt: new Date(t0 - 15 * 60_000),
+    });
+    await ensureStaleNativeRunBackstop(db, {
+      companyId: world.companyId, missionId: world.missionId, ownerAgentId: world.ownerAgentId,
+      ownerActionIssue: { id: world.oversightIssueId!, status: "in_progress", title: "oversight", identifier: "OS" },
+      runId: randomUUID(), runStatus: "running", staleAfterMinutes: 120,
+      lastObservedAt: new Date(t0 - 10 * 60 * 60_000), now: new Date(t0),
+      stepRows: [],
+    });
+    const cardsAfter = await allCards();
+    expect(cardsAfter.filter((card) => card.status === "pending")).toHaveLength(1);
+    expect(cardsAfter).toHaveLength(before.length); // 백스톱이 새 카드를 만들지 않는다
   }, 30_000);
 });
 

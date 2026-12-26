@@ -365,11 +365,7 @@ export async function runMissionOwnerDecisionPhases({
                 const capOverrideCandidate = isProducerRework
                   && await isCapOverrideRetryCandidate(db, mission.companyId, sourceCandidate.id);
                 const sourceEligibility = sourceRetryEligibility({ status: sourceCandidate.status, hasActiveHeartbeat: sourceHasActiveHeartbeat, hasFailedRun: sourceHasFailedRun, hasCorrectionEvidence: sourceHasCompletedCorrectionEvidence, priorRetryEvidence: retryWakeupRecorded || retryApplyRecorded, hasFailedWorkflowRun: capOverrideCandidate, isProducerRework });
-                if (!sourceEligibility.eligible) {
-                  // [S2-5] release-pending 창(실행 종료 + release promotion 미착지)은 다음 틱으로 미룬다 —
-                  //   자동 grace 기본값의 dead-target 카드·not_applied 기록 없이. 명시적 결정은 기존 breaker 유지.
-                  await handleDeadTargetNotApplied("source_not_retryable", sourceEligibility.reason ?? "source not retryable", sourceCandidate.id, sourceCandidateLabel); break;
-                }
+                if (!sourceEligibility.eligible) { await handleDeadTargetNotApplied("source_not_retryable", sourceEligibility.reason ?? "source not retryable", sourceCandidate.id, sourceCandidateLabel); break; }
                 const originComments = issue.originId && issue.originId !== sourceCandidate.id
                   ? commentsByIssueId.get(issue.originId) ?? []
                   : [];

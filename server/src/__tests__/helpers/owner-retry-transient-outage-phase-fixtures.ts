@@ -12,8 +12,7 @@ import {
   heartbeatRuns,
   issues,
   missions,
-  workflowDefinitions,
-  workflowRuns,
+  operatorDecisions,
   workflowTransitionEvents,
   type Db,
 } from "@paperwork/db";
@@ -28,10 +27,13 @@ export interface ModuleWorld {
   sourceIssueId: string;
   ownerActionIssueId: string;
   baseKey: string;
+  /** [rework 1] 생산 호출 모양(oversight 앵커) 시드 — null 이면 기존 owner-action 앵커 호출. */
+  oversightIssueId: string | null;
 }
 
-/** phase 직접 호출용 최소 시드: company/agents/mission + blocked source + 열린 owner action + base dispatch 마커. */
-export async function seedPhaseWorld(db: Db, label: string, clockStartMs: number): Promise<ModuleWorld> {
+/** phase 직접 호출용 최소 시드: company/agents/mission + blocked source + 열린 owner action + base dispatch 마커.
+ *  withOversight 면 미션 oversight 이슈(생산 감독의 카드 앵커·escalation claim 키 재현)를 함께 심는다. */
+export async function seedPhaseWorld(db: Db, label: string, clockStartMs: number, options: { withOversight?: boolean } = {}): Promise<ModuleWorld> {
   const companyId = randomUUID();
   const ownerAgentId = randomUUID();
   const workerAgentId = randomUUID();
@@ -68,7 +70,77 @@ export async function seedPhaseWorld(db: Db, label: string, clockStartMs: number
     idempotencyKey: baseKey, createdAt: new Date(clockStartMs - 8 * 60 * 60_000),
     payload: { kind: "mission_owner_retry_wakeup", ownerActionIssueId },
   });
-  return { companyId, missionId, ownerAgentId, workerAgentId, sourceIssueId, ownerActionIssueId, baseKey };
+  let oversightIssueId: string | null = null;
+  if (options.withOversight) {
+    oversightIssueId = randomUUID();
+    const at = new Date(clockStartMs - 10 * 60 * 60_000);
+    await db.insert(issues).values({
+      id: oversightIssueId, companyId, missionId, identifier: `${label}-OVERSIGHT`,
+      title: `[OVERSIGHT] ${label} mission`, status: "in_progress", assigneeAgentId: ownerAgentId,
+      originKind: "mission_main_executor_oversight", originId: null, createdAt: at, updatedAt: at,
+    });
+  }
+  return { companyId, missionId, ownerAgentId, workerAgentId, sourceIssueId, ownerActionIssueId, baseKey, oversightIssueId };
+}
+
+/** [rework 1 P1] 미션의 옛 stale_native_run 에스컬레이션 카드 시드 — 생산 claim 이벤트
+ *  (mission_owner_dead_target_escalation:<anchor>:stale_native_run:none[...]) + 그 eventId 로 묶은
+ *  moi1 카드(resolved/cancelled). baseClaimKey 로 쓸 앵커는 oversight(생산) 또는 owner action(폴백). */
+export async function seedStaleNativeRunCard(db: Db, world: ModuleWorld, input: {
+  status: "resolved" | "cancelled";
+  claimedAtMs: number;
+  closedAtMs: number;
+  /** 두 번째 옛 카드는 첫 claim 키(idempotency 유니크)와 다른 :after: 세대키로 심는다. */
+  claimGeneration?: string;
+  /** cancelled 카드는 생산 post-cancel owner turn 게이트를 통과해야 한다 — 터미널 wake로 충족. */
+  withPostCancelOwnerTurn?: boolean;
+}): Promise<{ cardId: string; claimEventId: string; claimKey: string }> {
+  const anchorId = world.oversightIssueId ?? world.ownerActionIssueId;
+  const claimKey = [
+    "mission_owner_dead_target_escalation", anchorId, "stale_native_run", "none",
+    ...(input.claimGeneration ? [":after:" + input.claimGeneration] : []),
+  ].join(":");
+  const [claim] = await db.insert(workflowTransitionEvents).values({
+    companyId: world.companyId, missionId: world.missionId, issueId: anchorId,
+    eventType: "mission_owner_dead_target_escalation", layer: "mission_owner_recovery",
+    toStatus: "escalated", decision: "escalate", reason: "backstop card", reasonCode: "mission_owner_dead_target_escalation",
+    correlationId: anchorId, idempotencyKey: claimKey, createdAt: new Date(input.claimedAtMs),
+    payload: { kind: "mission_owner_dead_target_escalation", ownerActionIssueId: anchorId, loopKey: "stale_native_run" },
+  }).returning({ id: workflowTransitionEvents.id });
+  const closedAt = new Date(input.closedAtMs);
+  // [targetSnapshot] 생산 카드와 같은 jsonb 모양 — 모듈 TS 타입에는 없는 확장 필드라 삽입값만 넓힌다.
+  type StaleRunCardInsert = Omit<typeof operatorDecisions.$inferInsert, "sourceContext"> & {
+    sourceContext: NonNullable<typeof operatorDecisions.$inferInsert["sourceContext"]> & {
+      targetSnapshot: { issueId: string };
+    };
+  };
+  const cardValues: StaleRunCardInsert = {
+    companyId: world.companyId, requestKey: `moi1:${claim!.id}`, requestHash: randomUUID(),
+    interactionType: "single_select", title: "stale native run backstop card",
+    sourceType: "mission_owner_human_input", sourceId: claim!.id,
+    sourceContext: {
+      missionId: world.missionId, workflowId: null, workflowRunId: null, artifactRefs: [],
+      targetSnapshot: { issueId: anchorId },
+    },
+    definition: { options: [], actions: [], selection: null, comment: { mode: "optional", label: null, placeholder: null, maxLength: 500 }, approvedScope: [], forbiddenScope: [] },
+    status: input.status,
+    result: input.status === "resolved" ? { actionId: "approve", outcome: "approve", selectedOptionIds: [], comment: null } : null,
+    resolvedByUserId: input.status === "resolved" ? "test-resolver" : null,
+    resolvedAt: input.status === "resolved" ? closedAt : null,
+    cancelledAt: input.status === "cancelled" ? closedAt : null,
+    requestedByAgentId: world.ownerAgentId, createdAt: new Date(input.claimedAtMs), updatedAt: closedAt,
+  };
+  const [card] = await db.insert(operatorDecisions).values(cardValues).returning({ id: operatorDecisions.id });
+  if (input.withPostCancelOwnerTurn) {
+    await db.insert(agentWakeupRequests).values({
+      companyId: world.companyId, agentId: world.ownerAgentId, issueId: anchorId, missionId: world.missionId,
+      status: "skipped", reason: "post_cancel_owner_turn", source: "automation",
+      requestedByActorType: "system", requestedByActorId: "test-suite",
+      requestedAt: new Date(input.closedAtMs + 60_000), idempotencyKey: `post-cancel-owner-wake:${card!.id}`,
+      payload: { issueId: anchorId, missionId: world.missionId },
+    });
+  }
+  return { cardId: card!.id, claimEventId: claim!.id, claimKey };
 }
 
 /** [pending-wake 규약 테스트] source 위의 wake 행 시드 — queued(발사 전)·claimed(발사 후 잔행)·
@@ -117,22 +189,6 @@ export async function seedNonFailedRun(db: Db, world: ModuleWorld, input: {
   return row!.id;
 }
 
-/** [카드 재개 세대 증거] findNewDeadTargetGenerationAfter 가 읽는 failed workflow run —
- *  카드 해결 이후의 새 실패 신호가 있어야 같은 owner action 의 두 번째 카드가 열린다. */
-export async function seedFailedWorkflowRun(db: Db, world: ModuleWorld, createdAtMs: number): Promise<void> {
-  const workflowId = randomUUID();
-  const workflowRunId = randomUUID();
-  await db.insert(workflowDefinitions).values({
-    id: workflowId, companyId: world.companyId, name: "episode flow",
-    stepsJson: [{ id: "execute", name: "Execute", type: "agent", agentId: world.workerAgentId, dependencies: [] }],
-  });
-  await db.insert(workflowRuns).values({
-    id: workflowRunId, workflowId, companyId: world.companyId, missionId: world.missionId,
-    status: "failed", triggeredBy: "test", startedAt: new Date(createdAtMs - 60_000),
-    createdAt: new Date(createdAtMs), completedAt: new Date(createdAtMs),
-  });
-}
-
 export async function seedGenerationMarker(db: Db, world: ModuleWorld, generation: number, toStatus: string | null, createdAtMs: number, payload: Record<string, unknown> = {}): Promise<void> {
   await db.insert(workflowTransitionEvents).values({
     companyId: world.companyId, missionId: world.missionId, issueId: world.ownerActionIssueId,
@@ -159,6 +215,11 @@ export async function phaseInput(db: Db, world: ModuleWorld, overrides: {
   const [missionRow] = await db.select().from(missions).where(eq(missions.id, world.missionId));
   const [ownerActionRow] = await db.select().from(issues).where(eq(issues.id, world.ownerActionIssueId));
   const [sourceRow] = await db.select().from(issues).where(eq(issues.id, world.sourceIssueId));
+  const [oversightRow] = world.oversightIssueId
+    ? await db.select().from(issues).where(eq(issues.id, world.oversightIssueId))
+    : [null];
+  // [rework 1] oversight 가 있으면 생산 호출 모양 그대로: 앵커 첫 비종결 = oversight, claim 은
+  //   (oversight, stale_native_run, source none) — backstop 과 같은 조합.
   return {
     db,
     mission: missionRow!,
@@ -171,7 +232,9 @@ export async function phaseInput(db: Db, world: ModuleWorld, overrides: {
     idempotencyKey: world.baseKey,
     now: overrides.now,
     dispatch: overrides.dispatch,
-    escalationAnchorIssueIds: [{ id: world.ownerActionIssueId, status: "in_progress", title: "phase owner action", identifier: "OA" }],
-    oversightIssueId: null,
+    escalationAnchorIssueIds: oversightRow
+      ? [oversightRow, ownerActionRow!]
+      : [{ id: world.ownerActionIssueId, status: "in_progress", title: "phase owner action", identifier: "OA" }],
+    oversightIssueId: world.oversightIssueId,
   };
 }
