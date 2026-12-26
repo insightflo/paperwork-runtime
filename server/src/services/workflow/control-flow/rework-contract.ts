@@ -50,6 +50,15 @@ export type QaReworkFeedback = {
    *    실행 권위가 아니다. null = 미제출/구버전 판정 — 기존 출력과 동일하게 렌더된다. */
   readonly findings?: readonly WorkflowVerdictFinding[] | null;
 };
+
+// [S1-50] findings 의 괄호 안 id 는 항목 구별용 라벨이다 — 생산자가 이를 코드/파일 검색어로
+//   오해해 재귀 grep 을 돌려 시간 퓨즈 초과·런 종료까지 간 사고 예방. 생산자 전용 문구이며,
+//   id 는 재검수 재발 판정에 재사용되므로 무의미하다고 쓰지 않는다. 런타임이 이 텍스트를
+//   파싱하지 않는다(코멘트는 표시 전용).
+const REWORK_FINDING_LABEL_NOTE = {
+  ko: "안내: 각 항목의 괄호 안 이름은 지적 항목을 구별하는 라벨일 뿐입니다 — 파일이나 코드에서 이 이름을 검색하지 말고, 항목 설명에 따라 작업 산출물을 수정하세요.",
+  en: "Note: the finding name in parentheses below is only a label that tells the findings apart — do not search files or code for it; correct the work product from the finding description.",
+} as const;
 export type ProducerWorkProductRef = {
   readonly title: string;
   readonly ref: string;
@@ -145,6 +154,8 @@ export function renderWorkflowReworkComment(contract: WorkflowReworkContract, la
   // [rework findings delivery] 모든 반려 QA 의 구조 findings 를 계층별로 분리해 한 번만 나열한다.
   //   source_data 는 renderSourceScopeTag 의 범위 밖 섹션으로만 나온다(생산자 작업 아님),
   //   findings 가 없는 QA 는 기존 렌더를 그대로 둔다(레거시 계약 바이트 동일 출력).
+  // [S1-50] 라벨 안내 한 줄은 커멘트당 한 번, 첫 findings 헤딩 바로 다음에만 붙는다.
+  const firstFindingsQaIndex = contract.qaFeedbacks.findIndex((feedback) => (feedback.findings ?? []).length > 0);
   const findingsSections = contract.qaFeedbacks.flatMap((feedback, index) => {
     const findings = feedback.findings ?? [];
     if (findings.length === 0) return [];
@@ -153,8 +164,10 @@ export function renderWorkflowReworkComment(contract: WorkflowReworkContract, la
     const header = multi
       ? t(`#### 검증 ${index + 1}(\`${feedback.qaStepId}\`)의 지적 항목 — [artifact] 항목은 모두 수정`, `#### Findings from QA ${index + 1}: \`${feedback.qaStepId}\` — fix every [artifact] item`)
       : t("#### 검증 지적 항목 — [artifact] 항목은 모두 수정", "#### QA findings — fix every [artifact] item");
+    const labelNote = index === firstFindingsQaIndex ? [t(REWORK_FINDING_LABEL_NOTE.ko, REWORK_FINDING_LABEL_NOTE.en)] : [];
     return [
       header,
+      ...labelNote,
       ...artifactFindings.map((finding) => `- [artifact] (${finding.id}) ${finding.summary}`),
       ...(sourceScopeFindings.length > 0 ? [renderSourceScopeTag(sourceScopeFindings)] : []),
     ];
