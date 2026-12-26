@@ -195,11 +195,15 @@ describe("mission oversight shadow policy", () => {
     // missing heartbeat. heartbeat-queued-stale-recovery (900s once capacity frees) stays
     // the bound, so no cadence upper bound is invented. At 4s the step is inside the orphan
     // grace; at 5min the queued wake itself is the exemption — both stay wouldTrigger:false,
-    // and the distinct reason code proves which rule holds at each point.
+    // and the distinct reason code proves which rule holds at each point. Rework 1 (verdict
+    // fk_fbd95e05b406) binds the exemption to awaitingStartStepId: the reader sets it only
+    // for an admission whose wake names the typed step, whose agent can start runs and
+    // which belongs to the step's present start; this unit test pins the cadence side of
+    // that contract.
     const world = (startedAgoMs: number): CadenceSnapshot => {
       const s = youngOrphanWorld(startedAgoMs);
       s.heartbeats.push({ id: "wake", status: "queued", current: true, observedAt: at(9), startedAt: null,
-        finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: "step" });
+        finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: "step", awaitingStartStepId: "step" });
       return s;
     };
     expect(evaluateMissionOversightCadence(world(4_000), at(10)))
@@ -209,9 +213,11 @@ describe("mission oversight shadow policy", () => {
   });
 
   it("S1-48: a queued heartbeat of another step, or a mission-level wake, does not exempt the running step", () => {
+    // The exemption is per-step through awaitingStartStepId (rework 1): a row awaiting
+    // another step, and a mission-level wake with no step binding at all, exempt nothing.
     const otherStep = youngOrphanWorld(5 * 60_000);
     otherStep.heartbeats.push({ id: "hb-other", status: "queued", current: true, observedAt: at(9), startedAt: null,
-      finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: "other-step" });
+      finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: "other-step", awaitingStartStepId: "other-step" });
     const verdict = evaluateMissionOversightCadence(otherStep, at(10));
     expect(verdict).toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
       reasonCode: "heartbeat_stale_while_running" });
@@ -219,7 +225,7 @@ describe("mission oversight shadow policy", () => {
     // A mission-level wake (no step binding, e.g. the liveness wake itself) exempts no step.
     const missionWake = youngOrphanWorld(5 * 60_000);
     missionWake.heartbeats.push({ id: "hb-mission", status: "queued", current: true, observedAt: at(9), startedAt: null,
-      finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: null });
+      finishedAt: null, allowedIntervalMs: 15 * 60_000, stepId: null, awaitingStartStepId: null });
     expect(evaluateMissionOversightCadence(missionWake, at(10)))
       .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost" });
   });
