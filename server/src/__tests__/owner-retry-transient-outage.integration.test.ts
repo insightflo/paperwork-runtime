@@ -821,12 +821,12 @@ describe("owner retry transient outage bound (live driver, embedded PostgreSQL)"
     const genCounts = await Promise.all([...baseKeys.values()].map(
       (baseKey) => generationMarkers(db, company, baseKey),
     ));
+    // [rework 1] 두 owner action 모두 세대를 소진했다(검증기 관찰: 두 step 모두 gen1..gen4) —
+    //   두 번째 step 의 자동 재시도도 일어났음을 단언한다(미션 카드 1장은 step B 의 재시도를
+    //   막지 않는다). 세대 상한(≤ 4)은 위 루프에서 이미 단언했다.
     for (const rows of genCounts) {
-      expect(rows.length).toBeLessThanOrEqual(4);
+      expect(rows.length).toBeGreaterThanOrEqual(1);
     }
-    // 카드를 올린 owner action 은 세대를 소진했다(세대 ≥ 1). 다른 owner action 은 엔진 wake 잔행 등
-    //   이유로 0일 수 있다 — 계약은 미션당 카드 1장과 세대 상한이지 두 step 의 소진이 아니다.
-    expect(Math.max(...genCounts.map((rows) => rows.length))).toBeGreaterThanOrEqual(1);
 
     // 5) 두 bound 모두 소진 + 장애 종료: 카드 1장 유지, worker run 추가 없음(backstop 카드 포함 1장).
     const runsAtSettled: Array<[string, Set<string>]> = [];
