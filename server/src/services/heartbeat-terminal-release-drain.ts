@@ -3,7 +3,7 @@ import { withTxTimeout, type Db } from "@paperwork/db";
 import { agentWakeupRequests, heartbeatRuns, issues, operatorDecisions } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { selectDeferredWakeupRequest, failFollowupWake } from "./heartbeat-followup-queue.js";
-import { isStoredOperatorDecisionWake } from "./heartbeat-stored-recovery-admission.js";
+import { deferredWakeTerminalIssueRejectionError, isStoredOperatorDecisionWake } from "./heartbeat-stored-recovery-admission.js";
 import { promoteDeferredWakeupRequest, type HeartbeatFollowupPromotionDeps } from "./heartbeat-followup-promotion.js";
 import { readQaCorrectionWakeRef } from "./work-products/qa-correction-producer-attempt.js";
 import { insertMissingEvidenceOperatorCard, missingEvidenceCardRequestHash, missingEvidenceRequestKey } from "./missions/missing-evidence-card.js";
@@ -79,6 +79,15 @@ export function createHeartbeatTerminalReleaseDrain(deps: HeartbeatTerminalRelea
       if (!agent || agent.companyId !== action.companyId || agent.status === "paused"
         || agent.status === "terminated" || agent.status === "pending_approval") {
         await failFollowupWake(tx, request.id, "Deferred wake could not be promoted: agent is not invokable");
+        return { kind: "failed" as const, wakeupRequestId: request.id };
+      }
+      // [S1-51] 이슈가 이미 terminal 이면 deferred wake 를 승격하지 않는다(하나의 wake 가
+      //   promote_issue_wakes 의무당 처리되며, allowed done-exception(workflow_resume·plan rework)
+      //   은 그대로 통과한다. 실패는 기존 agent-not-invokable 경로와 동일한 failed 귀결이다.
+      const rejection = deferredWakeTerminalIssueRejectionError({ request, issue,
+        issueRunStartStatuses: followupPromotionDeps.issueRunStartStatuses });
+      if (rejection) {
+        await failFollowupWake(tx, request.id, rejection);
         return { kind: "failed" as const, wakeupRequestId: request.id };
       }
       const promoted = await promoteDeferredWakeupRequest(followupPromotionDeps, tx, { deferred: request, deferredAgent: agent, issue });
