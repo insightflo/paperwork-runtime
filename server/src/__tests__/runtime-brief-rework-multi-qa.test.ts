@@ -104,3 +104,116 @@ describe("workflow rework task header: several rejecting QAs without findings", 
     for (const finding of findings) expect(countOf(text, `(${finding.id})`)).toBe(1);
   });
 });
+
+describe("workflow rework task header: finding-label note (S1-50)", () => {
+  // The note lives directly after the "fix EVERY artifact item" line: the id in parentheses is a
+  // display label only — the producer must not grep files/code for it (S1-50 incident). Producer-
+  // addressed, English (brief convention), single line, no parenthesized token of its own.
+  const NOTE = "Note: the finding name in parentheses below is only a label that tells the findings apart — do not search files or code for it; correct the work product from the finding description.";
+
+  it("one QA with findings: note appears exactly once, directly after the fix-EVERY findings line", () => {
+    const contract = {
+      kind: "workflow_qa_rework",
+      producerStepId: "produce",
+      iterationLabel: "1/2",
+      requiredActions: ["Address the REQUEST_CHANGES feedback before completing."],
+      qaFeedbacks: [
+        { qaStepId: "qa-validate", qaIssueId: "Q-1", feedback: "REQUEST_CHANGES: fix the flagged items.", findings: [
+          { id: "q1-a", summary: "headline mismatches the cited source", layer: "artifact" },
+        ] },
+      ],
+      dependencyArtifacts: null,
+    };
+    const lines = buildWorkflowReworkTaskHeader(contract);
+    const text = lines.join("\n");
+    expect(countOf(text, NOTE)).toBe(1);
+    const headingIdx = lines.findIndex((line) => line.startsWith("- QA rework findings — fix EVERY artifact item below"));
+    expect(headingIdx).toBeGreaterThanOrEqual(0);
+    expect(lines[headingIdx + 1]!.trim()).toBe(NOTE);   // directly after the findings line, one line
+    expect(text.indexOf("(q1-a)")).toBeGreaterThan(text.indexOf(NOTE));  // finding items stay below the note
+  });
+
+  it("several rejecting QAs with findings: note appears exactly once (not per QA)", () => {
+    const contract = {
+      kind: "workflow_qa_rework",
+      producerStepId: "produce",
+      iterationLabel: "1/2",
+      requiredActions: ["Address the REQUEST_CHANGES feedback before completing."],
+      qaFeedbacks: [
+        { qaStepId: "qa-validate", qaIssueId: "Q-1", feedback: "REQUEST_CHANGES: fix the flagged items.", findings: [
+          { id: "q1-a", summary: "headline mismatches the cited source", layer: "artifact" },
+        ] },
+        { qaStepId: "qa-second", qaIssueId: "Q-2", feedback: "REQUEST_CHANGES: second QA demands different fixes.", findings: [
+          { id: "q2-a", summary: "table column order wrong", layer: "artifact" },
+        ] },
+      ],
+      dependencyArtifacts: null,
+    };
+    const text = buildWorkflowReworkTaskHeader(contract).join("\n");
+    expect(countOf(text, NOTE)).toBe(1);
+    // the note adds no parenthesis token: each finding id stays exactly once
+    for (const id of ["q1-a", "q2-a"]) expect(countOf(text, `(${id})`)).toBe(1);
+    expect(text.indexOf("(q2-a)")).toBeGreaterThan(text.indexOf(NOTE));
+  });
+
+  it("absent without findings: legacy single-QA and multi-QA paths stay note-free", () => {
+    const legacy = {
+      kind: "workflow_qa_rework",
+      producerStepId: "produce",
+      iterationLabel: "2/2",
+      requiredActions: ["Address the REQUEST_CHANGES feedback before completing."],
+      qaFeedbacks: [{ qaStepId: "qa-validate", qaIssueId: "Q-1", feedback: "REQUEST_CHANGES: fix the cited source mismatch." }],
+      dependencyArtifacts: null,
+    };
+    expect(countOf(buildWorkflowReworkTaskHeader(legacy).join("\n"), NOTE)).toBe(0);
+    const multiNoFindings = {
+      ...legacy,
+      qaFeedbacks: [
+        legacy.qaFeedbacks[0]!,
+        { qaStepId: "qa-style", qaIssueId: "Q-9", feedback: "REQUEST_CHANGES: headings are not in the house style." },
+      ],
+    };
+    expect(countOf(buildWorkflowReworkTaskHeader(multiNoFindings).join("\n"), NOTE)).toBe(0);
+  });
+
+  it("not cut off by the brief length limits: full note survives the assembled brief next to ~290-char summaries", () => {
+    const longFindings = Array.from({ length: 8 }, (_, i) => ({
+      id: `art-${i + 1}`,
+      summary: `${"S".repeat(285)}#${i + 1}`,
+      layer: "artifact",
+    }));
+    const contract = {
+      kind: "workflow_qa_rework",
+      producerStepId: "produce",
+      iterationLabel: "1/2",
+      requiredActions: ["Address the REQUEST_CHANGES feedback before completing."],
+      qaFeedbacks: [
+        { qaStepId: "qa-validate", qaIssueId: "Q-1", feedback: "REQUEST_CHANGES: fix the flagged items.", findings: longFindings },
+      ],
+      dependencyArtifacts: null,
+    };
+    const brief = buildPaperclipRuntimeBrief({ paperclipWorkflowReworkContract: contract });
+    expect(countOf(brief, NOTE)).toBe(1);
+    const top = topBlock(brief);
+    expect(top).toContain(NOTE);   // full text, untruncated
+    for (const f of longFindings) expect(top).toContain(`(${f.id}) ${f.summary}`);  // note pushed no finding out
+  });
+
+  it("source_data-only findings: no fix list is rendered, so no note", () => {
+    const contract = {
+      kind: "workflow_qa_rework",
+      producerStepId: "produce",
+      iterationLabel: "1/2",
+      requiredActions: ["Address the REQUEST_CHANGES feedback before completing."],
+      qaFeedbacks: [
+        { qaStepId: "qa-validate", qaIssueId: "Q-1", feedback: "REQUEST_CHANGES: fix the flagged items.", findings: [
+          { id: "src-1", summary: "source rows are stale", layer: "source_data" },
+        ] },
+      ],
+      dependencyArtifacts: null,
+    };
+    const text = buildWorkflowReworkTaskHeader(contract).join("\n");
+    expect(countOf(text, NOTE)).toBe(0);
+    expect(text).toContain("Out of producer scope");
+  });
+});

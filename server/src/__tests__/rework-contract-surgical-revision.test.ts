@@ -100,3 +100,85 @@ describe("workflow rework contract: surgical revision directive", () => {
     expect(restored!.requiredActions.some((a) => a.includes(SURGICAL_MARKER))).toBe(true);
   });
 });
+
+describe("workflow rework comment: finding-label note (S1-50)", () => {
+  // S1-50: the finding id in parentheses is a display label only. The comment must tell the
+  // producer directly (once per comment, right after the first findings heading) not to search
+  // files or code for it. Producer-addressed; the id stays visible (reused by the reviewer on
+  // recheck), so the text must not call it meaningless. The runtime never parses this text.
+  const NOTE_EN = "Note: the finding name in parentheses below is only a label that tells the findings apart — do not search files or code for it; correct the work product from the finding description.";
+  const NOTE_KO = "안내: 각 항목의 괄호 안 이름은 지적 항목을 구별하는 라벨일 뿐입니다 — 파일이나 코드에서 이 이름을 검색하지 말고, 항목 설명에 따라 작업 산출물을 수정하세요.";
+
+  function countOf(haystack: string, needle: string): number {
+    return haystack.split(needle).length - 1;
+  }
+
+  type QaFeedbackInput = Parameters<typeof buildWorkflowReworkContract>[0]["qaFeedbacks"][number];
+
+  function contractWith(...qaFeedbacks: QaFeedbackInput[]): ReturnType<typeof buildWorkflowReworkContract> {
+    return buildWorkflowReworkContract({
+      producerStepId: "produce-final-output",
+      qaFeedbacks,
+      currentIteration: 0,
+      maxIterations: 2,
+      producerIssueInstruction: "produce the report",
+      producerWorkProducts: [{ title: "report-v1", ref: "/srv/out/report.html" }],
+    });
+  }
+
+  const artifactFindings = [{ id: "f-1", summary: "internal artifact path exposed in the output", layer: "artifact" as const }];
+
+  it("en (default): note appears exactly once, directly after the first findings heading", () => {
+    const contract = contractWith({ qaStepId: "qa-validate-output", qaIssueId: "RES-100", feedback: "REQUEST_CHANGES: fix the flagged items.", findings: artifactFindings });
+    const comment = renderWorkflowReworkComment(contract);
+    expect(countOf(comment, NOTE_EN)).toBe(1);
+    expect(comment).not.toContain(NOTE_KO);
+    const lines = comment.split("\n");
+    const headingIdx = lines.findIndex((line) => line.startsWith("#### QA findings"));
+    expect(headingIdx).toBeGreaterThanOrEqual(0);
+    expect(lines[headingIdx + 1]).toBe(NOTE_EN);   // directly after the findings heading, one line
+    expect(comment.indexOf("(f-1)")).toBeGreaterThan(comment.indexOf(NOTE_EN));  // finding items stay below the note
+  });
+
+  it("ko: same note in Korean, directly after the Korean findings heading", () => {
+    const contract = contractWith({ qaStepId: "qa-validate-output", qaIssueId: "RES-100", feedback: "REQUEST_CHANGES: fix the flagged items.", findings: artifactFindings });
+    const comment = renderWorkflowReworkComment(contract, "ko");
+    expect(countOf(comment, NOTE_KO)).toBe(1);
+    expect(comment).not.toContain(NOTE_EN);
+    const lines = comment.split("\n");
+    const headingIdx = lines.findIndex((line) => line.startsWith("#### 검증 지적 항목"));
+    expect(headingIdx).toBeGreaterThanOrEqual(0);
+    expect(lines[headingIdx + 1]).toBe(NOTE_KO);
+  });
+
+  it("several rejecting QAs with findings: note once per comment, after the first findings heading only", () => {
+    const contract = contractWith(
+      { qaStepId: "qa-1", qaIssueId: "R-1", feedback: "REQUEST_CHANGES: first QA fixes.", findings: [{ id: "f-1", summary: "first finding", layer: "artifact" }] },
+      { qaStepId: "qa-2", qaIssueId: "R-2", feedback: "REQUEST_CHANGES: second QA fixes.", findings: [{ id: "f-2", summary: "second finding", layer: "artifact" }] },
+    );
+    const comment = renderWorkflowReworkComment(contract);
+    expect(countOf(comment, NOTE_EN)).toBe(1);
+    const lines = comment.split("\n");
+    const firstHeadingIdx = lines.findIndex((line) => line.startsWith("#### Findings from QA 1"));
+    expect(firstHeadingIdx).toBeGreaterThanOrEqual(0);
+    expect(lines[firstHeadingIdx + 1]).toBe(NOTE_EN);
+    // the second QA's findings heading carries no note
+    const secondHeadingIdx = lines.findIndex((line) => line.startsWith("#### Findings from QA 2"));
+    expect(secondHeadingIdx).toBeGreaterThan(firstHeadingIdx);
+    expect(lines[secondHeadingIdx + 1]).not.toBe(NOTE_EN);
+    // each finding id stays exactly once — the note adds no parenthesis token
+    for (const id of ["f-1", "f-2"]) expect(countOf(comment, `(${id})`)).toBe(1);
+  });
+
+  it("no findings: comment stays note-free and byte-identical to the legacy render", () => {
+    const contract = contractWith({ qaStepId: "qa-validate-output", qaIssueId: "RES-100", feedback: "REQUEST_CHANGES: internal artifact path exposed in the output" });
+    const comment = renderWorkflowReworkComment(contract);
+    expect(comment).not.toContain(NOTE_EN);
+    expect(comment).not.toContain(NOTE_KO);
+    expect(comment).not.toContain("#### QA findings");   // no findings section at all
+    // pre-existing comment structure intact
+    expect(comment).toContain("## Workflow QA rework request");
+    expect(comment).toContain("REQUEST_CHANGES: internal artifact path exposed in the output");
+    expect(comment).toContain("### How to apply this rework (surgical revision)");
+  });
+});
