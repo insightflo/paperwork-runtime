@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
+  agentWakeupRequests,
   agents,
   companies,
   heartbeatRuns,
@@ -68,6 +69,24 @@ export async function seedPhaseWorld(db: Db, label: string, clockStartMs: number
     payload: { kind: "mission_owner_retry_wakeup", ownerActionIssueId },
   });
   return { companyId, missionId, ownerAgentId, workerAgentId, sourceIssueId, ownerActionIssueId, baseKey };
+}
+
+/** [pending-wake 규약 테스트] source 위의 wake 행 시드 — queued(발사 전)·claimed(발사 후 잔행)·
+ *  queued+terminal run(run 정산 지연 잔행)을 구분해 두는 계약을 직접 단언한다. */
+export async function seedSourceWake(db: Db, world: ModuleWorld, input: {
+  status: "queued" | "claimed";
+  reason: string;
+  runId?: string | null;
+  requestedAtMs: number;
+}): Promise<void> {
+  await db.insert(agentWakeupRequests).values({
+    companyId: world.companyId, agentId: world.workerAgentId, issueId: world.sourceIssueId,
+    missionId: world.missionId, status: input.status, reason: input.reason, source: "automation",
+    requestedByActorType: "system", requestedByActorId: "test-suite",
+    requestedAt: new Date(input.requestedAtMs), runId: input.runId ?? null,
+    idempotencyKey: `wake-${world.baseKey}-${randomUUID()}`,
+    payload: { issueId: world.sourceIssueId, missionId: world.missionId },
+  });
 }
 
 /** source 위의 최신 실패 run 시드(provider_rate_limited 는 typed transient classifier 가 잡는다). */
@@ -149,10 +168,10 @@ export async function phaseInput(db: Db, world: ModuleWorld, overrides: {
     targetAgentId: world.workerAgentId,
     sourceRuns: runs,
     sourceHasActiveHeartbeat: false,
-    sourceHasQueuedWake: false,
     idempotencyKey: world.baseKey,
     now: overrides.now,
     dispatch: overrides.dispatch,
     escalationAnchorIssueIds: [{ id: world.ownerActionIssueId, status: "in_progress", title: "phase owner action", identifier: "OA" }],
+    oversightIssueId: null,
   };
 }
