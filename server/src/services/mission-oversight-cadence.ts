@@ -16,8 +16,9 @@ export interface CadenceSnapshot {
     waiting?: boolean; drainInterrupted?: boolean;
     /** [S1-48 rework 1] Set by the reader only while this queued admission is awaiting the
      * present start of exactly this step (heartbeat finalization V1 enabled — rework 2 —
-     * typed wake binding, startable agent, freshness window). The orphan exemption below
-     * trusts only this field, never plain queued+current. */
+     * typed wake binding, startable agent, freshness window, and a generation that is not
+     * behind the restart counters — rework 3). The orphan exemption below trusts only this
+     * field, never plain queued+current. */
     awaitingStartStepId?: string | null }>;
   events: Array<{ id: string; at: Date; type: string; layer: string;
     fromStatus: string | null; toStatus: string | null }>;

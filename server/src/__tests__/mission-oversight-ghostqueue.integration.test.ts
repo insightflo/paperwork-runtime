@@ -32,6 +32,8 @@ import {
 import { promoteQueuedWakeupRequest as promoteViaQueue } from "../services/heartbeat-followup-queue.js";
 import { markPromotedWorkflowStepRunning } from "../services/heartbeat-followup-step-promotion.js";
 import { resetStepRunForRework } from "../services/workflow/control-flow/step-reset.js";
+import { scheduleWorkflowStepRetry } from "../services/workflow/step-retry-scheduler.js";
+import { markRetryDispatching } from "../services/workflow/retry-dispatch-state.js";
 import { evaluateMissionOversightForMission, readMissionCadenceSnapshot } from "../services/mission-oversight-shadow.js";
 import { createMissionOversightLivenessLane } from "../services/mission-oversight-liveness-lane.js";
 
@@ -120,9 +122,14 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
   });
 
   it("b: the same holds for a rework generation queued run", async () => {
-    // Rework 2: same V1-on requirement as (a).
+    // Rework 2: same V1-on requirement as (a). Rework 3: the world must satisfy the
+    // generation accounting the reader now proves (generation >= iterationIndex +
+    // retryCount): a rework generation arises from one V1 rework — generation 0→1 and
+    // iterationIndex 0→1 together, retryCount still 0. The fixture's default retryCount 1
+    // would leave the generation behind the counters (1 < 1+1) without any legacy restart
+    // — exactly the undecidable world rework 3 rejects by design, so it is pinned to 0.
     await setFinalizationV1(true);
-    const w = await seedStepWorld({ iterationIndex: 1, stepGeneration: 1 });
+    const w = await seedStepWorld({ iterationIndex: 1, stepGeneration: 1, retryCount: 0 });
     const wake = await insertQueuedStepWake(w);
     const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
     expect(promoted).toMatchObject({ status: "queued", workflowStepRunId: null, workflowExecutionGeneration: null });
@@ -417,6 +424,98 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
     await ageFortyMinutes(promoted!.id, w.stepRun.id);
 
     const snapshot = await snapshotFor(w);
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
+  });
+
+  it("c: a legacy rework (finalization V1 off) then the runtime switch to V1 on does not let the old row hide the ghost (rework 3, advisor g3)", async () => {
+    // advisor-g3-1713: finalization V1 is switchable at runtime (UI/API). A step reworked
+    // while V1 was off keeps its old generation, so after the switch the same-generation
+    // queued row inside the 60s window passed rework 2's V1 gate and hid a real ghost on
+    // 9c3a493d1. Rework 3 adds the generation accounting: every rework/retry with V1 on
+    // advances the generation by exactly one together with iterationIndex/retryCount, so
+    // generation < iterationIndex + retryCount proves at least one restart happened
+    // without a new generation — the row cannot be told apart from a superseded one, and
+    // the verdict falls back to main's ghost.
+    await setFinalizationV1(false);
+    // Tight world (generation 1 == iterationIndex 1 + retryCount 0: one V1 rework). With the
+    // fixture default retryCount 1 the generation would already lag the counters without
+    // any legacy restart and the new condition would fire for the wrong reason.
+    const w = await seedStepWorld({ stepGeneration: 1, iterationIndex: 1, retryCount: 0 });
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    expect(promoted).toMatchObject({ status: "queued", workflowStepRunId: null, workflowExecutionGeneration: null });
+    // Real legacy rework (V1 off at restart time): iterationIndex advances, the generation
+    // and startedAt do not.
+    await resetStepRunForRework({ db: database(), companyId: w.company.id, stepRun: await readStep(w.stepRun.id) });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "pending",
+      executionGeneration: 1, iterationIndex: 2, startedAt: null });
+    // The new attempt starts through the same single step writer the promotion uses.
+    await markPromotedWorkflowStepRunning(database(), { companyId: w.company.id, issueId: w.issue.id,
+      runId: w.run.id, stepRunId: w.stepRun.id, workflowExecutionGeneration: 1, now: new Date() });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "running", executionGeneration: 1 });
+    // Same rapid timing as rework 2's probes: the old row was created 1 s before the
+    // present start (inside the 60s tolerance), the step has run 30 minutes. Then the
+    // runtime switch: V1 is ON at read time.
+    await database().update(workflowStepRuns).set({ startedAt: RUNNING_30MIN }).where(eq(workflowStepRuns.id, w.stepRun.id));
+    await database().update(heartbeatRuns).set({ createdAt: new Date(RUNNING_30MIN.getTime() - 1_000) })
+      .where(eq(heartbeatRuns.id, promoted!.id));
+    await setFinalizationV1(true);
+
+    const snapshot = await snapshotFor(w);
+    // V1 is on and the wake generation equals the step generation, so rework 2's gate
+    // alone accepts the row (the RED state on 9c3a493d1); generation 1 <
+    // iterationIndex 2 + retryCount 0 is what must reject it now.
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
+  });
+
+  it("c: a legacy retry (finalization V1 off) then the same runtime V1 switch keeps the ghost visible (rework 3)", async () => {
+    // The retry direction of the same advisor-g3 finding, through the real retry writer:
+    // scheduleWorkflowStepRetry with V1 off raises retryCount without advancing the
+    // generation; markRetryDispatching (waiting → dispatching) and the promotion's own step
+    // writer then start the new attempt. The runtime switch to V1 on cannot give the old
+    // row a generation the restart never wrote.
+    await setFinalizationV1(false);
+    // Tight world (one V1 rework: generation 1, iterationIndex 1, retryCount 0) with the
+    // step failed — the retry writer's required entry state.
+    const w = await seedStepWorld({ stepStatus: "failed", stepGeneration: 1, iterationIndex: 1, retryCount: 0 });
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    expect(promoted).toMatchObject({ status: "queued", workflowStepRunId: null, workflowExecutionGeneration: null });
+    // Real legacy retry: retryCount 0→1, the generation stays 1 (V1 off), the step becomes
+    // pending with the scheduler's retry metadata.
+    const retry = await scheduleWorkflowStepRetry(database(), {
+      companyId: w.company.id, workflowRunId: w.run.id, stepRunId: w.stepRun.id,
+      retryNumber: 1, maxRetries: 3, delaySeconds: 0,
+      observedStatus: "failed", observedRetryCount: 0, observedCompletedAt: null,
+      observedLastDispatchRequestId: null, observedMetadataSnapshot: w.stepRun.metadata,
+      observedExecutionGeneration: 1,
+    });
+    expect(retry).toMatchObject({ result: "scheduled", retryNumber: 1 });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "pending", executionGeneration: 1, retryCount: 1 });
+    // Real resumption: waiting → dispatching (the reader and the promotion CAS treat only
+    // 'waiting' as blocked), then the promotion's single step writer starts the new attempt.
+    expect(await markRetryDispatching(database(), { stepRunId: w.stepRun.id, workflowRunId: w.run.id,
+      expectedRetryNumber: 1, observedRetryCount: 1, requiredStatus: "pending" })).toBe(true);
+    await markPromotedWorkflowStepRunning(database(), { companyId: w.company.id, issueId: w.issue.id,
+      runId: w.run.id, stepRunId: w.stepRun.id, workflowExecutionGeneration: 1, now: new Date() });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "running", executionGeneration: 1, retryCount: 1 });
+    await database().update(workflowStepRuns).set({ startedAt: RUNNING_30MIN }).where(eq(workflowStepRuns.id, w.stepRun.id));
+    await database().update(heartbeatRuns).set({ createdAt: new Date(RUNNING_30MIN.getTime() - 1_000) })
+      .where(eq(heartbeatRuns.id, promoted!.id));
+    await setFinalizationV1(true);
+
+    const snapshot = await snapshotFor(w);
+    // V1 on, wake generation 1 === step generation 1: rework 2's gate alone accepts the
+    // row (the RED state on 9c3a493d1); generation 1 < iterationIndex 1 + retryCount 1 is
+    // what must reject it now (the legacy retry never wrote its generation).
     expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
       current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
     expect(await verdictFor(w))

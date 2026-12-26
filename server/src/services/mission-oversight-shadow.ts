@@ -48,7 +48,7 @@ function awaitingStartStepId(input: {
   finalizationV1Enabled: boolean;
   queued: boolean; wakeStepId: string | null; wakeGeneration: number | null; at: Date;
   issueId: string | null; issueDoneOrCancelled: boolean; waitingForHuman: boolean; agentCanStart: boolean;
-  step: Pick<CadenceSnapshot["steps"][number], "id" | "current" | "status" | "generation" | "startedAt"> | undefined;
+  step: Pick<CadenceSnapshot["steps"][number], "id" | "current" | "status" | "generation" | "retryCount" | "iterationIndex" | "startedAt"> | undefined;
   stepIssueId: string | null; stepRetryWaiting: boolean;
 }): string | null {
   // [S1-48 rework 2] With finalization V1 off a legacy rework/retry does not advance
@@ -60,6 +60,15 @@ function awaitingStartStepId(input: {
   if (!input.finalizationV1Enabled) return null;
   if (!input.queued || input.wakeStepId === null || input.wakeGeneration === null || !input.step) return null;
   if (!input.step.current || input.step.status !== "running" || input.step.generation !== input.wakeGeneration) return null;
+  // [S1-48 rework 3] The flag is a runtime switch, so "V1 on now" does not prove the
+  // generation was always advanced: a restart that happened while V1 was off leaves the
+  // generation behind the restart counters. Every rework (iterationIndex + 1) and every
+  // retry (retryCount + 1) under V1 also advances the generation by exactly one, so
+  // generation >= iterationIndex + retryCount holds on every step whose restarts all
+  // carried a generation; a lower generation proves at least one restart did not, the
+  // queued row can no longer be told apart from a superseded one (advisor-g3-1713), and
+  // the verdict falls back to main's ghost.
+  if (input.step.generation < input.step.iterationIndex + input.step.retryCount) return null;
   if (input.stepRetryWaiting || input.step.startedAt === null) return null;
   if (input.issueId !== null && input.issueId !== input.stepIssueId) return null;
   if (input.issueDoneOrCancelled || input.waitingForHuman || !input.agentCanStart) return null;
