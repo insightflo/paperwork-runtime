@@ -30,6 +30,11 @@ const DEFAULT_ISSUE_PREFIX = "PAP";
 const HTTP_URL = /^https?:\/\//;
 const clip = (value: string, max: number): string => value.length > max ? value.slice(0, max) : value;
 
+/** 제출 액션 문구는 선택지 라벨과 무관하게 회사 시스템 언어만 따른다(ko 외에는 영어). */
+function submitActionLabel(language: SystemLanguage): string {
+  return language === "ko" ? "제출" : "Submit";
+}
+
 export interface HumanWaitDecisionCardParams extends HumanWaitRequestKeyParams {
   missionId: string | null;
   issueId: string | null;
@@ -56,7 +61,10 @@ function templateFacts(template: WorkflowHumanWaitDecisionTemplate): OperatorDec
 }
 
 /** human_wait 템플릿을 엄격한 operator_decisions create 페이로드로 1:1 매핑한다(검증·해싱은 삽입 시). */
-export function buildHumanWaitDecisionInput(params: HumanWaitDecisionCardParams): HumanWaitDecisionCardInput {
+export function buildHumanWaitDecisionInput(
+  params: HumanWaitDecisionCardParams,
+  language: SystemLanguage = "en",
+): HumanWaitDecisionCardInput {
   const template = params.decisionTemplate ?? {};
   const allowReject = template.allowReject !== false;
   const approvalLabel = template.approvalLabel ?? DEFAULT_APPROVAL_LABEL;
@@ -69,7 +77,7 @@ export function buildHumanWaitDecisionInput(params: HumanWaitDecisionCardParams)
   const definition: OperatorDecisionDefinition = {
     options,
     actions: [{
-      id: SUBMIT_ACTION_ID, label: clip(approvalLabel, 80),
+      id: SUBMIT_ACTION_ID, label: clip(submitActionLabel(language), 80),
       outcome: "submit", tone: "primary", requiresSelection: true,
     }],
     selection: { min: 1, max: 1 },
@@ -142,6 +150,8 @@ interface HumanWaitCardEnrichment {
   packet: HumanReviewPacketInput;
   /** run 행이 이 회사에 존재할 때만 결속한다(없으면 무결속 스냅샷 유지). status 는 같은 쿼리에서 읽은 실제 상태. */
   boundRun: { id: string; status: string } | null;
+  /** 패킷 문구와 제출 액션 라벨이 함께 쓰는 단일 회사 언어 조회 결과. */
+  language: SystemLanguage;
 }
 
 /**
@@ -220,6 +230,7 @@ async function buildHumanWaitCardEnrichment(
   ];
   return {
     boundRun,
+    language,
     packet: {
       schemaVersion: "human-review-v1",
       symptom: clip(texts.symptom, 240),
@@ -255,12 +266,29 @@ function withHumanWaitEnrichment(
   };
 }
 
+/** 제출 액션 라벨만 회사 언어로 맞춘다. 선택지 id/라벨·액션 id·outcome·선택 규칙은 그대로 둔다. */
+function withHumanWaitSubmitLabel(
+  create: CreateOperatorDecisionInput,
+  language: SystemLanguage,
+): CreateOperatorDecisionInput {
+  const label = clip(submitActionLabel(language), 80);
+  return {
+    ...create,
+    definition: {
+      ...create.definition,
+      actions: create.definition.actions.map((action) =>
+        action.id === SUBMIT_ACTION_ID ? { ...action, label } : action),
+    },
+  };
+}
+
 /**
  * Idempotent insert-or-return-existing keyed by (companyId, requestKey) — concurrent
  * inserters lose the ON CONFLICT race atomically and read back the winner's row.
  * Existing cards settle through the shared engine-card rule via the early settle
  * (S3-3 2, no content queries); a bound run that is not running pauses with no card
- * (S3-3 3). Request key/hash of a newly created card are unchanged.
+ * (S3-3 3). Request key of a newly created card is unchanged. 제출 액션 라벨만
+ * 회사 언어로 새로 만들 카드에 반영한다(기존 카드는 앞선 정산에서 그대로 반환된다).
  */
 export async function ensureHumanWaitDecisionCard(
   db: Db,
@@ -272,7 +300,8 @@ export async function ensureHumanWaitDecisionCard(
   const enrichment = await buildHumanWaitCardEnrichment(db, companyId, create);
   // [S3-3 3] run 행이 살아 있는데 running 이 아니면 카드 없이 대기한다(스텝 기록 없음).
   if (enrichment.boundRun != null && enrichment.boundRun.status !== "running") return { card: null, created: false, requestKey: create.requestKey };
-  const enriched = withHumanWaitEnrichment(create, enrichment);
+  const localized = withHumanWaitSubmitLabel(create, enrichment.language);
+  const enriched = withHumanWaitEnrichment(localized, enrichment);
   const { requestHash } = validateAndHashOperatorDecisionCreate(enriched);
   return db.transaction(async (tx) => {
     const fenceMissionIds = await lockOperatorDecisionMissionFences(tx, companyId, enriched);
