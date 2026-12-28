@@ -121,6 +121,7 @@ describe("execution target resolution and consecutive fuse row walk", () => {
 
     // 1. Prefers contextSnapshot.paperclipExecutionTarget over usageJson and fallback context
     const fromSnapshot = resolvePersistedExecutionTarget({
+      id: "run-snapshot",
       retryOfRunId: "parent-1",
       contextSnapshot: {
         wakeReason: "adapter_fallback",
@@ -134,6 +135,7 @@ describe("execution target resolution and consecutive fuse row walk", () => {
     }, "pi_local");
     expect(fromSnapshot).toEqual({ adapterType: "pi_local", provider: "OpenAI", model: "GPT-5.4" });
     expect(resolvePersistedExecutionTargetKey({
+      id: "run-key-snapshot",
       retryOfRunId: null,
       contextSnapshot: { [EXECUTION_TARGET_CONTEXT_KEY]: fromSnapshot },
       usageJson: null,
@@ -141,6 +143,7 @@ describe("execution target resolution and consecutive fuse row walk", () => {
 
     // 2. Falls back to usageJson while ignoring "unknown"
     expect(resolvePersistedExecutionTargetKey({
+      id: "run-usage",
       retryOfRunId: null,
       contextSnapshot: {},
       usageJson: { provider: "UNKNOWN", model: "gpt-5.4" },
@@ -148,6 +151,7 @@ describe("execution target resolution and consecutive fuse row walk", () => {
 
     // 3. Falls back to valid adapter_fallback context only when retryOfRunId matches fallbackOfRunId
     expect(resolvePersistedExecutionTargetKey({
+      id: "run-legacy",
       retryOfRunId: "parent-1",
       contextSnapshot: {
         wakeReason: "adapter_fallback",
@@ -161,10 +165,39 @@ describe("execution target resolution and consecutive fuse row walk", () => {
 
     // 4. Fails closed when model is missing, "unknown", or only present on non-fallback context
     expect(resolvePersistedExecutionTargetKey({
+      id: "run-stale",
       retryOfRunId: null,
       contextSnapshot: { fallbackModel: "stale-model" },
       usageJson: { model: "unknown" },
     }, "pi_local")).toBeNull();
+
+    // 5. [PROVIDER-OUTAGE-FAILOVER S2a] substitution 형식(providerBlockSubstitution === run.id)도
+    //    paperclipExecutionTarget/usageJson 없이 fallbackProvider/fallbackModel 오버레이를 상속한다.
+    const substitutionRun = {
+      id: "run-substitution",
+      retryOfRunId: null,
+      contextSnapshot: {
+        providerBlockSubstitution: "run-substitution",
+        fallbackReason: "provider_block_substitution",
+        fallbackProvider: "zhipu",
+        fallbackModel: "glm-a",
+      },
+      usageJson: null,
+    };
+    expect(resolvePersistedExecutionTarget(substitutionRun, "pi_local")).toEqual({
+      adapterType: "pi_local", provider: "zhipu", model: "glm-a",
+    });
+    expect(resolvePersistedExecutionTargetKey(substitutionRun, "pi_local")).toBe(JSON.stringify(["pi_local", "zhipu", "glm-a"]));
+
+    // 6. 스탬프가 다른 run 을 가리키면 폴백 상속 없이 실패 닫힘(provider/model → null, key → null).
+    const mismatchedRun = {
+      ...substitutionRun,
+      contextSnapshot: { ...substitutionRun.contextSnapshot, providerBlockSubstitution: "other-run" },
+    };
+    expect(resolvePersistedExecutionTarget(mismatchedRun, "pi_local")).toEqual({
+      adapterType: "pi_local", provider: null, model: null,
+    });
+    expect(resolvePersistedExecutionTargetKey(mismatchedRun, "pi_local")).toBeNull();
   });
 
   it("counts strictly consecutive matching fuse rows and breaks on any mismatch", () => {

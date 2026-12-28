@@ -238,6 +238,9 @@ describe("blocked-primary rework r4", () => {
     claimGuardMock.mockImplementation(async (_d: unknown, run: RunRow) => (run.id === runs[0].id ? { kind: "claimed", run } : Promise.reject(boom)));
     await expect(queueClaim(agent).startNextQueuedRunForAgent(agent.id)).rejects.toBe(boom);
     expect(probe(PRIMARY)).toBe("admitted");
+    // [PR-1672 review item 3] run 1 은 claimQueuedRun 의 acquire(L276)를 실제로 통과했으므로,
+    //   클레임 루프가 run 2 에서 예외로 끝나면 pacing inflight 슬롯도 프로브 리스와 함께 반납되어야 한다.
+    expect(globalProviderPacingTracker.inFlightCount()).toBe(0);
   });
   it("rows 10/10b: a substituted run's process_lost successor is a genuine fallback on candidate B (blocked or healthy primary)", async () => {
     const xId = randomUUID();
