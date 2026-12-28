@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull, lt, ne, or } from "drizzle-orm";
 import { agents, heartbeatRuns, type Db } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import {
-  isTerminalAdapterFallbackConfigurationFailure, resolveAdapterFallbackAdapterType,
+  isTerminalAdapterFallbackConfigurationFailure, isValidAdapterFallbackRetryRun, resolveAdapterFallbackAdapterType,
   resolveAdapterFallbackConfig, resolveAdapterFallbackThinking,
   selectNextAdapterFallbackEntry, shouldQueueRunFailureAdapterFallback,
 } from "./heartbeat-adapter-fallback.js";
@@ -29,7 +29,7 @@ type AgentRow = typeof agents.$inferSelect;
 type DevinLocalRoutingRecovery = NonNullable<ReturnType<typeof resolveDevinLocalRoutingRecovery>>;
 
 export type HeartbeatExecutionTarget = { readonly adapterType: string; readonly provider: string | null; readonly model: string | null };
-export type PersistedExecutionTargetRun = Pick<HeartbeatRunRow, "retryOfRunId" | "contextSnapshot" | "usageJson">;
+export type PersistedExecutionTargetRun = Pick<HeartbeatRunRow, "id" | "retryOfRunId" | "contextSnapshot" | "usageJson">;
 export type ConsecutiveFuseScanRow = PersistedExecutionTargetRun & Pick<HeartbeatRunRow, "id" | "status" | "errorCode">;
 
 export function normalizeKnownTargetValue(value: unknown): string | null {
@@ -56,17 +56,13 @@ export function buildHeartbeatExecutionTarget(input: {
   };
 }
 
-function isValidFallbackRetryRun(run: Pick<HeartbeatRunRow, "retryOfRunId">, ctx: Record<string, unknown>): boolean {
-  return Boolean(run.retryOfRunId)
-    && readNonEmptyString(ctx.wakeReason) === "adapter_fallback"
-    && readNonEmptyString(ctx.fallbackOfRunId) === run.retryOfRunId;
-}
-
 export function resolvePersistedExecutionTarget(run: PersistedExecutionTargetRun, defaultAdapterType: string): HeartbeatExecutionTarget {
   const ctx = parseObject(run.contextSnapshot);
   const target = parseObject(ctx[EXECUTION_TARGET_CONTEXT_KEY]);
   const usage = parseObject(run.usageJson);
-  const isFallbackRun = isValidFallbackRetryRun(run, ctx);
+  // [PR-1672 review item 2] 카논 판정은 substitution(providerBlockSubstitution === run.id)·legacy·
+  //   turn-budget continuation 형식을 모두 인정한다 — 폴백 오버레이 계승을 로컬 중복 판정으로 좁히지 않는다.
+  const isFallbackRun = isValidAdapterFallbackRetryRun({ run, context: ctx });
   return {
     adapterType: normalizeKnownTargetValue(target.adapterType)
       ?? resolveAdapterFallbackAdapterType({ run: run as HeartbeatRunRow, context: ctx, defaultAdapterType }),
