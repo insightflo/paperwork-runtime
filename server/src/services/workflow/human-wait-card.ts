@@ -45,7 +45,7 @@ export interface HumanWaitDecisionCardParams extends HumanWaitRequestKeyParams {
 /** CreateOperatorDecisionInput plus the owning company for scoped inserts. */
 export type HumanWaitDecisionCardInput = CreateOperatorDecisionInput & { companyId: string };
 
-/** 카드 확정 결과. run 행이 살아 있는데 running 이 아니면 카드 없이 대기 분기(card=null)로 돌아간다. */
+/** 카드 확정 결과. 기존 카드는 사전 정산(settlePreexistingHumanWaitCard)이 run 상태 확인 전에 그대로 반환하며, card=null 대기 분기는 생성 경로(기존 카드 없음)에서만 run 행이 살아 있는데 running 이 아닐 때 든다. */
 export type HumanWaitDecisionCardResult = { card: typeof operatorDecisions.$inferSelect; created: boolean } | { card: null; created: false; requestKey: string };
 
 /** Preset template metadata becomes structured option facts (known status), never prose choices. */
@@ -286,9 +286,9 @@ function withHumanWaitSubmitLabel(
  * Idempotent insert-or-return-existing keyed by (companyId, requestKey) — concurrent
  * inserters lose the ON CONFLICT race atomically and read back the winner's row.
  * Existing cards settle through the shared engine-card rule via the early settle
- * (S3-3 2, no content queries); a bound run that is not running pauses with no card
- * (S3-3 3). Request key of a newly created card is unchanged. 제출 액션 라벨만
- * 회사 언어로 새로 만들 카드에 반영한다(기존 카드는 앞선 정산에서 그대로 반환된다).
+ * (S3-3 2, no content queries) and return before the run-status check, so the card=null
+ * pause (S3-3 3) applies only on the create path (no preexisting card) when the bound
+ * run is not running. Request key of a newly created card is unchanged. 제출 액션 라벨만 회사 언어로 새로 만들 카드에 반영한다(기존 카드는 앞선 정산에서 그대로 반환된다).
  */
 export async function ensureHumanWaitDecisionCard(
   db: Db,
