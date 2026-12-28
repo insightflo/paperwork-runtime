@@ -226,6 +226,7 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     expect(agents.has("overflow-y-auto")).toBe(false);
     expect(agents.has("flex-1")).toBe(false);
     expect(agents.has("shrink-0")).toBe(true);
+    expect(agents.has("min-h-36")).toBe(false);
 
     const tools = classes(toolsContent());
     expect(tools.has("max-h-[40vh]")).toBe(false);
@@ -238,7 +239,8 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     await renderSidebar();
 
     const agents = classes(agentsRegion());
-    expect(agents.has("min-h-0")).toBe(true);
+    expect(agents.has("min-h-36")).toBe(true);
+    expect(agents.has("min-h-0")).toBe(false);
     expect(agents.has("flex-1")).toBe(true);
     expect(agents.has("overflow-y-auto")).toBe(true);
     expect(agents.has("scrollbar-auto-hide")).toBe(true);

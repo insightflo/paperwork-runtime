@@ -234,7 +234,7 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
         </div>
 
         {/* Flex-growing scrollable middle region for Live Agents on desktop; natural height in the scrolling menu body on mobile. */}
-        <div className={cn("flex flex-col pr-0.5", isMobile ? "shrink-0" : "min-h-0 flex-1 overflow-y-auto scrollbar-auto-hide")}>
+        <div className={cn("flex flex-col pr-0.5", isMobile ? "shrink-0" : "min-h-36 flex-1 overflow-y-auto scrollbar-auto-hide")}>
           <SidebarAgents />
         </div>
         <SidebarUsageQuotaCard companyId={deferredCompanyId} compact={compact} onNavigate={isMobile ? () => setSidebarOpen(false) : undefined} />
