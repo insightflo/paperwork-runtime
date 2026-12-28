@@ -285,7 +285,7 @@ export async function settleExistingHumanWaitCard(tx: CascadeTx, card: HumanWait
  */
 export async function settlePreexistingHumanWaitCard(
   db: Db, companyId: string, create: CreateOperatorDecisionInput,
-): Promise<{ card: HumanWaitCardRow; created: boolean } | null> {
+): Promise<{ card: HumanWaitCardRow; created: false } | null> {
   const [preRead] = await db.select().from(operatorDecisions).where(and(
     eq(operatorDecisions.companyId, companyId), eq(operatorDecisions.requestKey, create.requestKey))).limit(1);
   if (preRead == null) return null;
