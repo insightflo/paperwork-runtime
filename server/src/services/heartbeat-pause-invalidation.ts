@@ -156,6 +156,20 @@ async function discoverRevocationPreparations(db: Db, targets: readonly Run[]): 
     //   agent pause / budget cancel 이 죽은 예약에 영구 붙잡힌다(사고 A). 잠금 밖 판독이므로 표지는
     //   쓰지 않고 조건만 평가한다(표지 없이도 판정이 유효해야 resume 직후 cancel 이 성공한다).
     if (await isQaRemediationPreparationSuperseded(db, p, { writeMarker: false })) continue;
+    // [CANCEL-COMPLETED-RESERVATION] 단 하나의 증명된 완료는 남은 취소 잔여가 없다 — inventoryForRun 의
+    //   settled 제외와 같은 배치. 중복/키 불일치/증거 무효 완료는 여전히 fail-closed 로 붙잡는다.
+    const completionRows = await db.select().from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, p.companyId), eq(workflowTransitionEvents.workflowRunId, p.workflowRunId),
+      eq(workflowTransitionEvents.workflowStepRunId, p.producer.stepRunId),
+      eq(workflowTransitionEvents.eventType, QA_REMEDIATION_COMPLETION_EVENT_TYPE),
+    ));
+    if (completionRows.length > 1) return holdUnproven();
+    if (completionRows[0]) {
+      const event = completionRows[0]!;
+      if (event.idempotencyKey !== qaRemediationCompletionKey(p)) return holdUnproven();
+      if (!(await validateQaRemediationCompletionEvidence(db, event, p)).ok) return holdUnproven();
+      continue;
+    }
     const [producerStep] = await db.select().from(workflowStepRuns).where(and(
       eq(workflowStepRuns.id, p.producer.stepRunId), eq(workflowStepRuns.workflowRunId, p.workflowRunId),
     ));
@@ -164,7 +178,6 @@ async function discoverRevocationPreparations(db: Db, targets: readonly Run[]): 
       || workflow.missionId !== p.missionId || workflow.dispatchAuthorityVersion !== p.dispatchAuthorityVersion
       || producerStep.workflowRunId !== p.workflowRunId || !sameAttempt(p.producer, attemptOf(producerStep))
       || producerStep.issueId !== p.producer.issueId) return holdUnproven();
-    let sourceFiles: RevocationPreparation["sourceFiles"] = [];
     for (const verdict of p.verdicts) {
       const [qaStep] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, verdict.qa.stepRunId));
       const [qaHeartbeat] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, verdict.heartbeatRunId));
@@ -203,22 +216,7 @@ async function discoverRevocationPreparations(db: Db, targets: readonly Run[]): 
     const history = await readQaRemediationPreparation(db, scope);
     if (history.status !== "prepared" || history.preparationEventId !== row.id
       || !history.preparation || !same(history.preparation, p)) return holdUnproven();
-    const completionRows = await db.select().from(workflowTransitionEvents).where(and(
-      eq(workflowTransitionEvents.companyId, p.companyId), eq(workflowTransitionEvents.workflowRunId, p.workflowRunId),
-      eq(workflowTransitionEvents.workflowStepRunId, p.producer.stepRunId),
-      eq(workflowTransitionEvents.eventType, QA_REMEDIATION_COMPLETION_EVENT_TYPE),
-    ));
-    if (completionRows.length > 1) return holdUnproven();
-    let completion: RevocationPreparation["completion"] = null;
-    if (completionRows[0]) {
-      const event = completionRows[0]!;
-      if (event.idempotencyKey !== qaRemediationCompletionKey(p)) return holdUnproven();
-      const validated = await validateQaRemediationCompletionEvidence(db, event, p);
-      if (!validated.ok) return holdUnproven();
-      completion = { row: event, payload: validated.completion };
-    }
-    const pending = completion === null;
-    if (pending) sourceFiles = await readPendingSourceFiles(db, p);
+    const sourceFiles = await readPendingSourceFiles(db, p);
     const sourceHeartbeat = sourceFiles[0]?.heartbeat ?? producerTargets[0];
     if (sourceHeartbeat) {
       if (producerTargets.some(target => target.issueId !== p.producer.issueId
@@ -243,7 +241,7 @@ async function discoverRevocationPreparations(db: Db, targets: readonly Run[]): 
       if (!heartbeat) return holdUnproven();
       verdictHeartbeats.push(heartbeat);
     }
-    result.push({ row, preparation: p, completion, pending, verdictHeartbeats, sourceFiles });
+    result.push({ row, preparation: p, completion: null, pending: true, verdictHeartbeats, sourceFiles });
   }
   return result.sort((a, b) => a.row.id.localeCompare(b.row.id));
 }
