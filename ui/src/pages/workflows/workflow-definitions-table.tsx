@@ -127,7 +127,7 @@ const WORKFLOW_DEFINITION_UPDATE_OUTDATED_VIEW_CODE = "workflow_definition_updat
 const OUTDATED_SAVE_VIEW_MESSAGE = "그동안 이 워크플로가 다른 곳에서(같은 사람의 다른 탭이나 서버의 설정 변경) 변경되어 이 저장은 거부되었습니다. 지금 화면의 편집 내용은 저장되지 않았습니다. 필요한 내용을 복사해 둔 뒤 이력에서 변경된 부분을 확인하고, 현재 버전을 다시 열어 편집하세요.";
 
 /** [S7-1b C10] 거부된 편집의 워크플로가 표시 중인 목록을 떠나 편집기가 닫힐 때 — 앞에 이름을 붙인다. */
-const OUTDATED_SAVE_VIEW_ROW_GONE_MESSAGE = "워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다. 다른 곳에서 보관하거나 보관을 해제했거나 삭제했을 수 있습니다. 저장되지 않은 편집 내용은 버려졌습니다. 활성 목록과 보관 목록에서 확인하세요.";
+const OUTDATED_SAVE_VIEW_ROW_GONE_MESSAGE = "워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다. 다른 곳에서 보관하거나 보관을 해제하거나 삭제했거나 분류(재사용/수동)를 바꿨을 수 있습니다. 저장되지 않은 편집 내용은 버려졌습니다. 재사용/수동 분류와 활성·보관 목록을 모두 확인하세요.";
 
 /** [S7-1b C10] "현재 버전 열기" 확인 문구 — 저장하지 않은 변경 내용이 버려짐을 먼저 알린다. */
 const OUTDATED_SAVE_VIEW_OPEN_CONFIRM = "저장하지 않은 변경 내용은 버려집니다. 현재 버전을 열까요?";
@@ -527,7 +527,7 @@ export function DefinitionsTable({
           setOutdatedSaveView({ workflowId, name: workflows.find((workflow) => workflow.id === workflowId)?.name ?? nextName });
         } else {
           // 그 초안은 이미 닫혔다 — 열린 편집기의 안내로 오인되지 않게 이름을 붙여 알리기만 한다.
-          setTableError(`${nextName}: ${OUTDATED_SAVE_VIEW_MESSAGE}`);
+          setTableError(`${nextName}: ${OUTDATED_SAVE_VIEW_MESSAGE} 재사용/수동 분류와 활성·보관 목록을 확인하세요.`);
         }
         return;
       }

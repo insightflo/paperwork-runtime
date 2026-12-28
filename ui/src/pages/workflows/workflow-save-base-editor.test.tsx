@@ -527,6 +527,9 @@ describe("DefinitionsTable — the editor save base (S7-1b stage C)", () => {
     await act(async () => { harness.strictCalls[0]!.resolve([...now, ...others]); });
     await act(async () => {});
     expect(mounted.text()).toContain('"첫 이름" 워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다');
+    // [S7-1c ①] 이 안내는 분류(재사용/수동) 변경 가능성과 확인할 곳(재사용/수동·활성/보관)까지 말한다.
+    expect(mounted.text()).toContain("분류(재사용/수동)");
+    expect(mounted.text()).toContain("재사용/수동 분류와 활성·보관 목록");
     expect(mounted.text()).not.toContain("현재 버전 열기");
     if (other) expect(editorNameValue(mounted.container)).toBe("둘째");
     await mounted.unmount();
@@ -546,6 +549,41 @@ describe("DefinitionsTable — the editor save base (S7-1b stage C)", () => {
     await act(async () => { harness.refreshCalls[0]!.resolve([workflowRow({ status: "archived" }), second]); });
     await act(async () => {});
     expect(mounted.text()).toContain('"첫 이름" 워크플로가 이 목록에 더 이상 없어 편집기를 닫았습니다');
+    // [S7-1c ①] 같은 안내의 분류·목록 안내 문구도 핀으로 못 박는다.
+    expect(mounted.text()).toContain("분류(재사용/수동)");
+    expect(mounted.text()).toContain("재사용/수동 분류와 활성·보관 목록");
+    await mounted.unmount();
+  });
+
+  // [S7-1c ②] 목록이 먼저 비는 순서의 핀 저장 — 저장(PATCH)이 진행 중일 때 페이지 갱신이 빈
+  //   목록으로 돌아와 편집기를 닫은 뒤(초안 세대 상승) 늦은 409 거부가 도착해도, 이름을 붙인
+  //   거부 안내만 남는다: 초안은 다시 열리지 않고 "현재 버전 열기" 버튼도 뜨지 않는다.
+  it("S7-1c ② — an empty list arrives while the save is in flight, then the late 409 refusal is told by name without reopening any draft", async () => {
+    const io = stubFetch();
+    const harness = createTableHarness([workflowRow({ latestRevisionId: "rev-1" })]);
+    const mounted = await mountTree(<harness.Harness />);
+    await act(async () => {});
+    await save(mounted.container);
+
+    // 저장이 진행 중인 상태에서 페이지 갱신이 [] 로 돌아온다 — 행이 사라진 효과가 편집기를 닫고
+    //   초안 세대를 올린다(자동 열림은 빈 목록에서 일어나지 않는다).
+    await act(async () => {
+      void harness.refreshOverview();
+      harness.refreshCalls[0]!.resolve([]);
+    });
+    await act(async () => {});
+
+    // 그 뒤에 늦은 409 거부가 도착한다 — 닫힌 초안의 거부이므로 이름을 붙여 알리기만 한다.
+    const refusal = outdatedViewRefusal();
+    await respondPatch(io, 0, refusal.body, refusal.status);
+    expect(mounted.text()).toContain("첫 이름: 그동안 이 워크플로가 다른 곳에서");
+    expect(mounted.text()).toContain("재사용/수동 분류와 활성·보관 목록");
+    // 초안은 다시 열리지 않고 거부 안내의 버튼도 뜨지 않는다 — 일반 실패·성공 문구도 없다.
+    expect(mounted.text()).not.toContain("현재 버전 열기");
+    expect(mounted.text()).not.toContain("수정 실패");
+    expect(mounted.text()).not.toContain("저장되었습니다.");
+    expect(mounted.container.querySelector('input[aria-label="Workflow name"]')).toBeNull();
+    expect(harness.strictCalls).toHaveLength(0);
     await mounted.unmount();
   });
 
