@@ -7,6 +7,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { agents } from "@paperwork/db";
+import { AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import { logger } from "../middleware/logger.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 
@@ -55,7 +56,7 @@ export function createQueuedStalePromotionFirst(deps: QueuedStalePromotionDeps) 
     const [agent] = await deps.db.select().from(agents).where(and(
       eq(agents.id, snapshot.agentId), eq(agents.companyId, snapshot.companyId),
     )).limit(1);
-    if (!agent || ["paused", "terminated", "pending_approval"].includes(agent.status)) {
+    if (!agent || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) {
       return { outcome: "skipped_agent_unavailable" };
     }
     const slots = deps.maxConcurrentRuns(agent) - await deps.countActiveRunsForAgent(snapshot.agentId);

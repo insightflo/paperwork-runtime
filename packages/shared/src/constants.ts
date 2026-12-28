@@ -25,6 +25,10 @@ export const AGENT_STATUSES = [
 ] as const;
 export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
+// [S1-31] 두 목록은 의도적으로 다르다: start 보호 3상태 vs finalize 쓰기 보호 2상태.
+export const AGENT_NON_INVOKABLE_STATUSES = ["paused", "terminated", "pending_approval"] as const;
+export const AGENT_FINALIZE_WRITE_PROTECTED_STATUSES = ["paused", "terminated"] as const;
+
 export const AGENT_ADAPTER_TYPES = [
   "process",
   "http",

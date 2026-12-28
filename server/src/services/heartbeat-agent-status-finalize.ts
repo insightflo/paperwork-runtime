@@ -5,6 +5,7 @@
 //   heartbeatService 클로저 값(db/retryEnqueueDeps/getAgent/appendRunEvent)은 deps 로 주입받는다.
 import { and, eq, inArray, not, sql } from "drizzle-orm";
 import { agents, heartbeatRuns, type Db } from "@paperwork/db";
+import { AGENT_FINALIZE_WRITE_PROTECTED_STATUSES } from "@paperwork/shared";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
 import { enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
@@ -98,7 +99,7 @@ export function createHeartbeatAgentStatusFinalize(deps: HeartbeatAgentStatusFin
     const existing = await getAgent(agentId);
     if (!existing) return;
 
-    if (existing.status === "paused" || existing.status === "terminated") {
+    if ((AGENT_FINALIZE_WRITE_PROTECTED_STATUSES as readonly string[]).includes(existing.status)) {
       return;
     }
 
@@ -119,7 +120,7 @@ export function createHeartbeatAgentStatusFinalize(deps: HeartbeatAgentStatusFin
         lastHeartbeatAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(and(eq(agents.id, agentId), not(inArray(agents.status, ["paused", "terminated"]))))
+      .where(and(eq(agents.id, agentId), not(inArray(agents.status, [...AGENT_FINALIZE_WRITE_PROTECTED_STATUSES]))))
       .returning()
       .then((rows) => rows[0] ?? null);
 
