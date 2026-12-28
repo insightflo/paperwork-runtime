@@ -5,6 +5,7 @@ import {
   issues,
   operatorDecisionContinuations,
 } from "@paperwork/db";
+import { AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import type { OperatorDecisionEffectiveStatus } from "@paperwork/shared/types/operator-decision";
 
 export interface ContinuationStatusInput {
@@ -135,7 +136,7 @@ function deriveContinuationStatusInternal(input: ContinuationStatusInput): Deriv
     if (!requesterTargeted && issue.assigneeAgentId !== continuation.targetAgentId) {
       return { effectiveStatus: "assignee_changed", errorCode: "assignee_changed", attention: true };
     }
-    if (!targetAgent || ["paused", "terminated", "pending_approval"].includes(targetAgent.status)) {
+    if (!targetAgent || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(targetAgent.status)) {
       return { effectiveStatus: "agent_unrunnable", errorCode: "agent_unrunnable", attention: true };
     }
     return {

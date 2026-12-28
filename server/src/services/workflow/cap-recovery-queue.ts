@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { agents, issues, workflowStepRuns } from "@paperwork/db";
+import { AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import { insertWorkflowWakeRequest } from "../heartbeat-workflow-wake.js";
 import { asBoolean } from "../../adapters/utils.js";
 import { DEFERRED_WAKE_CONTEXT_KEY } from "../heartbeat.js";
@@ -26,7 +27,7 @@ export const queueCapRecovery: typeof wakeExistingWorkflowStepIssue = async (inp
   if (!issue?.assigneeAgentId || !stepRun || stepRun.issueId !== issue.id || issue.missionId !== run.missionId
     || !(issue.status === "todo" || (input.allowBlockedIssue && issue.status === "blocked"))) return false;
   const [agent] = await db.select().from(agents).where(and(eq(agents.id, issue.assigneeAgentId), eq(agents.companyId, run.companyId)));
-  if (!agent || ["terminated", "pending_approval", "paused"].includes(agent.status)) return false;
+  if (!agent || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) return false;
   const policy = (agent.runtimeConfig?.heartbeat ?? {}) as Record<string, unknown>;
   if (!asBoolean(policy.wakeOnDemand ?? policy.wakeOnAssignment ?? policy.wakeOnOnDemand ?? policy.wakeOnAutomation, true)
     || await budgetService(db).getInvocationBlock(run.companyId, agent.id, { issueId: issue.id, projectId: issue.projectId })) return false;

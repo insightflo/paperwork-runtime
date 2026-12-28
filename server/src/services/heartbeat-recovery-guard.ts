@@ -1,5 +1,6 @@
 import { and, eq, inArray, is, or } from "drizzle-orm";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { isQaCorrectionRootOwnerRequired } from "./issue-assignment-wakeup.js";
 import { captureQaCorrectionExecutionIdentity, isClaimDiscoveryHold, QaCorrectionClaimRejected, withQaCorrectionClaimRoot,
@@ -87,7 +88,7 @@ export async function assertHeartbeatRecoveryAdmission(db: Db, input: Scope) {
   const [company] = await db.select().from(companies).where(eq(companies.id, input.companyId)).for("share");
   const [agent] = await db.select().from(agents).where(and(eq(agents.id, input.agentId), eq(agents.companyId, input.companyId))).for("share");
   if (!company || !agent || budgetBlockers(company).length || budgetBlockers(agent).length) throw conflict("heartbeat_workflow_budget_hard_stop");
-  if (["paused", "terminated", "pending_approval"].includes(agent.status)) throw conflict("heartbeat_agent_not_invokable");
+  if ((AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) throw conflict("heartbeat_agent_not_invokable");
   const block = await budgetService(db).getInvocationBlock(input.companyId, input.agentId, {
     issueId: input.issueId ?? text(context.issueId), projectId: text(context.projectId),
   });
@@ -98,7 +99,7 @@ export async function assertHeartbeatRecoveryAdmission(db: Db, input: Scope) {
 async function claimWithinAdmission(t: Db, run: typeof heartbeatRuns.$inferSelect, claimedAt: Date,
   pause: PauseChildAdmission | null) {
   const [agent] = await t.select().from(agents).where(eq(agents.id, run.agentId));
-  if (!agent || ["paused", "terminated", "pending_approval"].includes(agent.status)) throw conflict("Cancelled because the agent is not invokable");
+  if (!agent || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) throw conflict("Cancelled because the agent is not invokable");
   const context = record(run.contextSnapshot);
   const block = await budgetService(t).getInvocationBlock(run.companyId, run.agentId, { issueId: text(context.issueId), projectId: text(context.projectId) });
   if (block) throw conflict(block.reason);
