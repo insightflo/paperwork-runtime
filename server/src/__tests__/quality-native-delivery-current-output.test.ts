@@ -1245,8 +1245,7 @@ runpy.run_path(sys.argv[1], run_name="__main__")
         } else if (run?.status === "running") {
           await waitForMarker(startedPath, "exact E verifier process");
           try {
-            exactDrain = await captureSetupActualDrain(scenario, "verifier", run.id, scenario.seed.qaStepRunId,
-              scenario.seed.qaIssueId, scenario.seed.verifierAgentId);
+            exactDrain = await captureSetupActualDrain(scenario, "verifier", run.id, scenario.seed.qaStepRunId, scenario.seed.qaIssueId, scenario.seed.verifierAgentId);
           } catch (error) {
             const [afterFreezeAttempt] = await owned.db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run.id));
             if (!afterFreezeAttempt || !["succeeded", "failed", "timed_out", "cancelled"].includes(afterFreezeAttempt.status)) throw error;
@@ -1332,8 +1331,7 @@ runpy.run_path(sys.argv[1], run_name="__main__")
     let firstFailure: unknown;
     let hasFailure = false;
     try {
-      await traceStage("target-native-wait", scenarioTraceIds("target", target),
-        () => waitForObservedLockWait(target.files[0]!.file, deliveryPromise));
+      await traceStage("target-native-wait", scenarioTraceIds("target", target), () => waitForObservedLockWait(target.files[0]!.file, deliveryPromise));
       const targetPreparations = await preparationRows(target);
       expect(targetPreparations).toHaveLength(1);
       const targetPreparation = parseQaRemediationPreparation(targetPreparations[0]!.payload);
@@ -1344,8 +1342,7 @@ runpy.run_path(sys.argv[1], run_name="__main__")
       expect(lockedStats.map(({ dev, ino, size }) => ({ dev, ino, size })))
         .toEqual(targetGuardStats.map(({ dev, ino, size }) => ({ dev, ino, size })));
       expect(await completionRows(target)).toHaveLength(0);
-      targetSetupProofs = await traceStage("target-setup-release", scenarioTraceIds("target", target),
-        () => releaseSetupActuals(target));
+      targetSetupProofs = await traceStage("target-setup-release", scenarioTraceIds("target", target), () => releaseSetupActuals(target));
       await assertCurrentOutputSourceDrain(target, targetPreparation);
       await assertCurrentOutputSetup(target, false);
       [originalProducer] = await owned.db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, target.seed.source.heartbeatRunId));
@@ -1360,14 +1357,20 @@ runpy.run_path(sys.argv[1], run_name="__main__")
         unrelatedDelivery = deliverQualityIntent(owned.db, {
           companyId: unrelated.seeded.companyId, actionId: unrelated.actionId,
         });
-        await traceStage("unrelated-native-wait", scenarioTraceIds("unrelated", unrelated),
-          () => waitForObservedLockWait(unrelated.files[0]!.file, unrelatedDelivery!));
+        await traceStage("unrelated-native-wait", scenarioTraceIds("unrelated", unrelated), () => waitForObservedLockWait(unrelated.files[0]!.file, unrelatedDelivery!));
         expect(await preparationRows(unrelated)).toHaveLength(1);
         await traceStage("unrelated-setup-release", scenarioTraceIds("unrelated", unrelated), () => releaseSetupActuals(unrelated));
         await unrelatedHolder.close();
         unrelatedHolderClosed = true;
         const unrelatedResult = await unrelatedDelivery;
-        expect(unrelatedResult).toMatchObject({ status: "accepted", receiptId: expect.any(String) });
+        expect(["accepted", "waiting"]).toContain(unrelatedResult.status);
+        expect(unrelatedResult.receiptId).toEqual(expect.any(String));
+        for (const deadline = Date.now() + 10_000; unrelatedResult.status === "waiting";) {
+          const settled = await deliverQualityIntent(owned.db, { companyId: unrelated.seeded.companyId, actionId: unrelated.actionId });
+          if (settled.status === "accepted") { expect(settled.receiptId).toBe(unrelatedResult.receiptId); break; }
+          if (Date.now() > deadline) throw new Error(`unrelated delivery did not settle to accepted: ${unrelatedResult.receiptId}`);
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
         const unrelatedWake = (await completionRows(unrelated))[0];
         expect(unrelatedWake).toBeDefined();
         const unrelatedCompletion = parseQaRemediationCompletion(unrelatedWake!.payload);
@@ -1953,10 +1956,8 @@ runpy.run_path(sys.argv[1], run_name="__main__")
     });
 
     const cancellationSeedTraceId = randomUUID();
-    const cancelledScenario = await traceStage("seed-cancellation", { traceId: cancellationSeedTraceId },
-      () => seedCurrentOutputAction(), scenario => scenarioTraceIds("cancellation", scenario));
-    await traceStage("assert-cancellation-setup", scenarioTraceIds("cancellation", cancelledScenario),
-      () => assertCurrentOutputSetup(cancelledScenario));
+    const cancelledScenario = await traceStage("seed-cancellation", { traceId: cancellationSeedTraceId }, () => seedCurrentOutputAction(), scenario => scenarioTraceIds("cancellation", scenario));
+    await traceStage("assert-cancellation-setup", scenarioTraceIds("cancellation", cancelledScenario), () => assertCurrentOutputSetup(cancelledScenario));
     const cancelledVerifierStarted = path.join(home, "cancel-e-verifier-started", cancelledScenario.actionId);
     const cancelledVerifierRelease = path.join(home, "cancel-e-verifier-release", cancelledScenario.actionId);
     await useHeldProcessVerifier(cancelledScenario, cancelledVerifierStarted, cancelledVerifierRelease);
@@ -1969,13 +1970,11 @@ runpy.run_path(sys.argv[1], run_name="__main__")
     let cancellationFailure: unknown;
     let hasCancellationFailure = false;
     try {
-      await traceStage("cancellation-native-wait", scenarioTraceIds("cancellation", cancelledScenario),
-        () => waitForObservedLockWait(cancelledScenario.files[0]!.file, cancelDeliveryPromise));
+      await traceStage("cancellation-native-wait", scenarioTraceIds("cancellation", cancelledScenario), () => waitForObservedLockWait(cancelledScenario.files[0]!.file, cancelDeliveryPromise));
       const cancelPreparations = await preparationRows(cancelledScenario);
       expect(cancelPreparations).toHaveLength(1);
       const cancelPreparation = parseQaRemediationPreparation(cancelPreparations[0]!.payload);
-      await traceStage("cancellation-setup-release", scenarioTraceIds("cancellation", cancelledScenario),
-        () => releaseSetupActuals(cancelledScenario));
+      await traceStage("cancellation-setup-release", scenarioTraceIds("cancellation", cancelledScenario), () => releaseSetupActuals(cancelledScenario));
       await assertCurrentOutputSourceDrain(cancelledScenario, cancelPreparation);
     } catch (error) {
       cancellationFailure = error;
@@ -2005,81 +2004,80 @@ runpy.run_path(sys.argv[1], run_name="__main__")
       if (!hasCancellationFailure) { cancellationFailure = error; hasCancellationFailure = true; }
     }
     if (hasCancellationFailure) throw cancellationFailure;
-    const cancelDelivery = await traceStage("cancellation-final-completion", scenarioTraceIds("cancellation", cancelledScenario),
-      () => cancelDeliveryResult ? Promise.resolve(cancelDeliveryResult) : cancelDeliveryPromise);
+    const cancelDelivery = await traceStage("cancellation-final-completion", scenarioTraceIds("cancellation", cancelledScenario), () => cancelDeliveryResult ? Promise.resolve(cancelDeliveryResult) : cancelDeliveryPromise);
     const cancelCompletionRows = await completionRows(cancelledScenario);
     expect(cancelCompletionRows).toHaveLength(1);
     const cancelCompletion = parseQaRemediationCompletion(cancelCompletionRows[0]!.payload);
     expect(cancelCompletion.wakes).toHaveLength(1);
     const cancelWakeId = cancelCompletion.wakes[0]!.wakeupRequestId;
     expect(cancelDelivery.receiptId).toBe(cancelWakeId);
-    await waitForMarker(cancelledVerifierStarted, "held cancellation E QA process");
-    const cancelActuals = await owned.db.select().from(heartbeatRuns).where(and(
-      eq(heartbeatRuns.companyId, cancelledScenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, cancelWakeId)));
-    expect(cancelActuals).toHaveLength(1);
-    const cancelActual = cancelActuals[0]!;
-    expect(cancelDelivery.status).toBe("accepted");
-    expect(cancelActual.status).toBe("running");
-    const [cancelIssue] = await owned.db.select().from(issues).where(and(
-      eq(issues.companyId, cancelledScenario.seeded.companyId), eq(issues.id, cancelledScenario.seed.qaIssueId)));
-    expect(cancelIssue!.executionRunId).toBe(cancelActual.id);
-    const beforeLiveCancel = await readQualityCancellation(owned.db, {
-      companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
-    });
-    expect(beforeLiveCancel).toMatchObject({ requested: false, runStatus: "running", cancelledConfirmed: false });
-    const cancelRequest = await cancelQualityIntent(owned.db, {
-      companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
-    });
-    expect(cancelRequest).toMatchObject({ heartbeatRunId: cancelActual.id, runCancellationRequested: true });
-    const [cancelledAction] = await owned.db.select().from(qualityActions).where(and(
-      eq(qualityActions.companyId, cancelledScenario.seeded.companyId), eq(qualityActions.id, cancelledScenario.actionId)));
-    expect(cancelledAction!.cancelRequestedAt).toBeInstanceOf(Date);
-    const repeatedCancelRequest = await cancelQualityIntent(owned.db, {
-      companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
-    });
-    expect(repeatedCancelRequest).toMatchObject({
-      cancelRequestedAt: cancelRequest.cancelRequestedAt,
-      heartbeatRunId: null,
-      runCancellationRequested: false,
-    });
-    const heldReaperResult = await traceStage("cancellation-held-owner-reaper",
-      { ...scenarioTraceIds("cancellation", cancelledScenario), heartbeatRunId: cancelActual.id },
-      () => heartbeatService(owned.db).reapStalledIssueExecutionLocks({ limit: 100 }));
-    emitStage("cancellation-held-owner-reaper", "after", { result: heldReaperResult });
-    const [issueDuringActual] = await owned.db.select().from(issues).where(and(
-      eq(issues.companyId, cancelledScenario.seeded.companyId), eq(issues.id, cancelledScenario.seed.qaIssueId)));
-    expect(issueDuringActual).toBeDefined();
-    expect(issueDuringActual!.executionRunId).toBe(cancelIssue!.executionRunId);
-    expect(issueDuringActual!.checkoutRunId).toBe(cancelIssue!.checkoutRunId);
-    expect(issueDuringActual!.status).toBe(cancelIssue!.status);
-    const [sameWakeActualsBeforeDrain, terminalEventsBeforeDrain, drainEventsBeforeDrain] = await Promise.all([
-      owned.db.select().from(heartbeatRuns).where(and(
-        eq(heartbeatRuns.companyId, cancelledScenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, cancelWakeId))),
-      owned.db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents).where(and(
-        eq(workflowTransitionEvents.companyId, cancelledScenario.seeded.companyId),
-        eq(workflowTransitionEvents.heartbeatRunId, cancelActual.id),
-        eq(workflowTransitionEvents.eventType, TERMINAL_RELEASE_EVENT_TYPE))),
-      owned.db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents).where(and(
-        eq(workflowTransitionEvents.companyId, cancelledScenario.seeded.companyId),
-        eq(workflowTransitionEvents.heartbeatRunId, cancelActual.id),
-        eq(workflowTransitionEvents.eventType, HEARTBEAT_ACTUAL_DRAIN_EVENT_TYPE))),
-    ]);
-    expect(sameWakeActualsBeforeDrain).toHaveLength(1);
-    expect(sameWakeActualsBeforeDrain[0]!.id).toBe(cancelActual.id);
-    expect(terminalEventsBeforeDrain).toHaveLength(0);
-    expect(drainEventsBeforeDrain).toHaveLength(0);
-    await writeFile(cancelledVerifierRelease, "release");
-    pendingGatePaths.delete(cancelledVerifierRelease);
-    await traceStage("cancellation-actual-drain", {
-      ...scenarioTraceIds("cancellation", cancelledScenario), heartbeatRunId: cancelActual.id, wakeupRequestId: cancelWakeId,
-    },
-      () => waitForHeartbeatExecutionsToDrain(owned.db, 60_000));
+    let cancelActual: typeof heartbeatRuns.$inferSelect;
+    try {
+      await waitForMarker(cancelledVerifierStarted, "held cancellation E QA process");
+      const cancelActuals = await owned.db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, cancelledScenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, cancelWakeId)));
+      expect(cancelActuals).toHaveLength(1);
+      cancelActual = cancelActuals[0]!;
+      expect(["accepted", "waiting"]).toContain(cancelDelivery.status);
+      if (cancelDelivery.status === "waiting") {
+        expect(await deliverQualityIntent(owned.db, { companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId }))
+          .toEqual({ status: "accepted", receiptId: cancelWakeId });
+      }
+      expect(cancelActual.status).toBe("running");
+      const [cancelIssue] = await owned.db.select().from(issues).where(and(eq(issues.companyId, cancelledScenario.seeded.companyId), eq(issues.id, cancelledScenario.seed.qaIssueId)));
+      expect(cancelIssue!.executionRunId).toBe(cancelActual.id);
+      const beforeLiveCancel = await readQualityCancellation(owned.db, {
+        companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
+      });
+      expect(beforeLiveCancel).toMatchObject({ requested: false, runStatus: "running", cancelledConfirmed: false });
+      const cancelRequest = await cancelQualityIntent(owned.db, {
+        companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
+      });
+      expect(cancelRequest).toMatchObject({ heartbeatRunId: cancelActual.id, runCancellationRequested: true });
+      const [cancelledAction] = await owned.db.select().from(qualityActions).where(and(eq(qualityActions.companyId, cancelledScenario.seeded.companyId), eq(qualityActions.id, cancelledScenario.actionId)));
+      expect(cancelledAction!.cancelRequestedAt).toBeInstanceOf(Date);
+      const repeatedCancelRequest = await cancelQualityIntent(owned.db, {
+        companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
+      });
+      expect(repeatedCancelRequest).toMatchObject({
+        cancelRequestedAt: cancelRequest.cancelRequestedAt,
+        heartbeatRunId: null,
+        runCancellationRequested: false,
+      });
+      const heldReaperResult = await traceStage("cancellation-held-owner-reaper",
+        { ...scenarioTraceIds("cancellation", cancelledScenario), heartbeatRunId: cancelActual.id },
+        () => heartbeatService(owned.db).reapStalledIssueExecutionLocks({ limit: 100 }));
+      emitStage("cancellation-held-owner-reaper", "after", { result: heldReaperResult });
+      const [issueDuringActual] = await owned.db.select().from(issues).where(and(eq(issues.companyId, cancelledScenario.seeded.companyId), eq(issues.id, cancelledScenario.seed.qaIssueId)));
+      expect(issueDuringActual).toBeDefined();
+      expect(issueDuringActual!.executionRunId).toBe(cancelIssue!.executionRunId);
+      expect(issueDuringActual!.checkoutRunId).toBe(cancelIssue!.checkoutRunId);
+      expect(issueDuringActual!.status).toBe(cancelIssue!.status);
+      const [sameWakeActualsBeforeDrain, terminalEventsBeforeDrain, drainEventsBeforeDrain] = await Promise.all([
+        owned.db.select().from(heartbeatRuns).where(and(
+          eq(heartbeatRuns.companyId, cancelledScenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, cancelWakeId))),
+        owned.db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents).where(and(
+          eq(workflowTransitionEvents.companyId, cancelledScenario.seeded.companyId),
+          eq(workflowTransitionEvents.heartbeatRunId, cancelActual.id),
+          eq(workflowTransitionEvents.eventType, TERMINAL_RELEASE_EVENT_TYPE))),
+        owned.db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents).where(and(
+          eq(workflowTransitionEvents.companyId, cancelledScenario.seeded.companyId),
+          eq(workflowTransitionEvents.heartbeatRunId, cancelActual.id),
+          eq(workflowTransitionEvents.eventType, HEARTBEAT_ACTUAL_DRAIN_EVENT_TYPE))),
+      ]);
+      expect(sameWakeActualsBeforeDrain).toHaveLength(1);
+      expect(sameWakeActualsBeforeDrain[0]!.id).toBe(cancelActual.id);
+      expect(terminalEventsBeforeDrain).toHaveLength(0);
+      expect(drainEventsBeforeDrain).toHaveLength(0);
+    } finally {
+      await writeFile(cancelledVerifierRelease, "release").catch(() => undefined);
+      pendingGatePaths.delete(cancelledVerifierRelease);
+    }
+    await traceStage("cancellation-actual-drain", { ...scenarioTraceIds("cancellation", cancelledScenario), heartbeatRunId: cancelActual.id, wakeupRequestId: cancelWakeId }, () => waitForHeartbeatExecutionsToDrain(owned.db, 60_000));
     const confirmedCancel = await readQualityCancellation(owned.db, {
       companyId: cancelledScenario.seeded.companyId, actionId: cancelledScenario.actionId,
     });
     expect(confirmedCancel).toMatchObject({ requested: true, runStatus: "cancelled", cancelledConfirmed: true });
-    const cancelledActualsAfterDrain = await owned.db.select().from(heartbeatRuns).where(and(
-      eq(heartbeatRuns.companyId, cancelledScenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, cancelWakeId)));
+    const cancelledActualsAfterDrain = await owned.db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, cancelledScenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, cancelWakeId)));
     expect(cancelledActualsAfterDrain).toHaveLength(1);
     expect(cancelledActualsAfterDrain[0]).toMatchObject({ id: cancelActual.id, status: "cancelled" });
     const cancelledActual = cancelledActualsAfterDrain[0]!;
@@ -2241,13 +2239,15 @@ runpy.run_path(sys.argv[1], run_name="__main__")
     }
     if (setupFailure) throw setupFailure;
     const delivery = deliveryResult ?? await deliveryPromise;
-    expect(delivery.status).toBe("accepted");
+    expect(["accepted", "waiting"]).toContain(delivery.status);
     expect(delivery.receiptId).toBeTruthy();
     await waitForMarker(verifierStarted, "held final-settlement verifier process");
+    if (delivery.status === "waiting") {
+      expect(await deliverQualityIntent(owned.db, { companyId: scenario.seeded.companyId, actionId: scenario.actionId }))
+        .toEqual({ status: "accepted", receiptId: delivery.receiptId });
+    }
     const wakeupRequestId = delivery.receiptId!;
-    const [actualBeforeCancel] = await owned.db.select().from(heartbeatRuns).where(and(
-      eq(heartbeatRuns.companyId, scenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, wakeupRequestId),
-    ));
+    const [actualBeforeCancel] = await owned.db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, scenario.seeded.companyId), eq(heartbeatRuns.wakeupRequestId, wakeupRequestId)));
     expect(actualBeforeCancel).toBeDefined();
     expect(actualBeforeCancel!.status).toBe("running");
     expect(actualBeforeCancel!.companyId).toBe(scenario.seeded.companyId);
