@@ -11,9 +11,16 @@ const NOTICE_TAIL = [
   "For a command that may hang, set the bash tool's timeout parameter (seconds) below this limit, so the call fails instead of the run.",
 ] as const;
 
-/** Whole seconds rounded down so the notice never promises more time than the fuse allows. */
-function wholeSeconds(budgetMs: number): number {
-  return Math.floor(budgetMs / 1000);
+/**
+ * Budget label rounded down so the notice never promises more time than the fuse allows.
+ * Sub-1s budgets render in ms (`500 ms`) instead of a misleading `0 s`. Non-finite or
+ * non-positive budgets return null: `PiPerCallTimeFuse.start()` refuses to arm them,
+ * so the notice must not state a number for them either.
+ */
+function formatBudgetForNotice(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  if (ms < 1000) return `${Math.max(1, Math.floor(ms))} ms`;
+  return `${Math.floor(ms / 1000)} s`;
 }
 
 /**
@@ -22,12 +29,20 @@ function wholeSeconds(budgetMs: number): number {
  * `resolvePiPerCallTimeFuseBudgetMs` enforces (tool budget, profile budget, default).
  */
 export function buildPiPerCallTimeFuseNotice(config: PiPerCallTimeFuseConfig): string {
-  const ordinarySec = wholeSeconds(config.profileBudgetMs ?? config.defaultBudgetMs);
+  const ordinaryLabel = formatBudgetForNotice(config.profileBudgetMs ?? config.defaultBudgetMs);
+  if (ordinaryLabel === null) {
+    // Mirror PiPerCallTimeFuse.start(): an unarmable ordinary budget states no number
+    // (never `NaN s` / `0 s`) and only the tail advice remains.
+    return NOTICE_TAIL.join("\n");
+  }
   const overrides: string[] = [];
   for (const toolName of Object.keys(config.toolBudgetsMs)) {
-    const toolSec = wholeSeconds(resolvePiPerCallTimeFuseBudgetMs(config, toolName));
-    if (toolSec !== ordinarySec) overrides.push(`${toolName}: ${toolSec} s`);
+    const toolLabel = formatBudgetForNotice(resolvePiPerCallTimeFuseBudgetMs(config, toolName));
+    // Compare formatted labels, not floored seconds: a sub-1s override (`500 ms`)
+    // must never collapse into the default label and disappear.
+    if (toolLabel === null || toolLabel === ordinaryLabel) continue;
+    overrides.push(`${toolName}: ${toolLabel}`);
   }
   const scoped = overrides.length > 0 ? ` (${overrides.join(", ")})` : "";
-  return [`Tool time limit: an ordinary tool call may run at most ${ordinarySec} s${scoped}.`, ...NOTICE_TAIL].join("\n");
+  return [`Tool time limit: an ordinary tool call may run at most ${ordinaryLabel}${scoped}.`, ...NOTICE_TAIL].join("\n");
 }

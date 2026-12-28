@@ -57,6 +57,68 @@ describe("buildPiPerCallTimeFuseNotice", () => {
     expect(notice).not.toContain("541 s");
   });
 
+  it("formats a sub-1s tool budget in ms instead of a misleading 0 s", () => {
+    const notice = buildPiPerCallTimeFuseNotice({
+      defaultBudgetMs: 300_000,
+      profileBudgetMs: null,
+      toolBudgetsMs: { bash: 500 },
+      shutdownHardBoundMs: 5_000,
+      ownershipPollMs: 1_000,
+    });
+    expect(notice).toContain("at most 300 s");
+    expect(notice).toContain("bash: 500 ms");
+    expect(notice).not.toContain("bash: 0 s");
+    expect(notice).not.toMatch(/\b0 s\b/);
+  });
+
+  it("formats a sub-1s default and a sub-1s override in ms without either collapsing away", () => {
+    const notice = buildPiPerCallTimeFuseNotice({
+      defaultBudgetMs: 500,
+      profileBudgetMs: null,
+      toolBudgetsMs: { bash: 250 },
+      shutdownHardBoundMs: 5_000,
+      ownershipPollMs: 1_000,
+    });
+    expect(notice).toContain("at most 500 ms");
+    expect(notice).toContain("bash: 250 ms");
+    expect(notice).not.toMatch(/\b0 s\b/);
+  });
+
+  it("skips tool overrides whose budget is non-positive or non-finite", () => {
+    const notice = buildPiPerCallTimeFuseNotice({
+      defaultBudgetMs: 300_000,
+      profileBudgetMs: null,
+      toolBudgetsMs: { bash: 0, read: -5, edit: Number.NaN, write: Number.POSITIVE_INFINITY, harness_fanout: 540_000 },
+      shutdownHardBoundMs: 5_000,
+      ownershipPollMs: 1_000,
+    });
+    expect(notice).toContain("at most 300 s");
+    expect(notice).toContain("harness_fanout: 540 s");
+    expect(notice).not.toContain("bash:");
+    expect(notice).not.toContain("read:");
+    expect(notice).not.toContain("edit:");
+    expect(notice).not.toContain("write:");
+    expect(notice).not.toContain("NaN");
+    expect(notice).not.toContain("Infinity");
+    expect(notice).not.toContain("0 ms");
+    expect(notice).not.toMatch(/\b0 s\b/);
+  });
+
+  it("states no budget numbers when the ordinary budget itself is non-finite or non-positive", () => {
+    const notice = buildPiPerCallTimeFuseNotice({
+      defaultBudgetMs: Number.NaN,
+      profileBudgetMs: null,
+      toolBudgetsMs: { bash: 500 },
+      shutdownHardBoundMs: 5_000,
+      ownershipPollMs: 1_000,
+    });
+    expect(notice).not.toContain("Tool time limit:");
+    expect(notice).not.toContain("NaN");
+    expect(notice).not.toContain("ms");
+    expect(notice).not.toMatch(/\b0 s\b/);
+    expect(notice.split("\n").length).toBe(3);
+  });
+
   it("follows the fuse precedence: tool budget, then profile, then default", () => {
     const config: PiPerCallTimeFuseConfig = {
       defaultBudgetMs: 100_000,
