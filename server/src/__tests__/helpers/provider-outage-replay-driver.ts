@@ -23,7 +23,7 @@ import {
 import { heartbeatService } from "../../services/heartbeat.js";
 import { globalUsageLimitGate } from "../../services/usage-limit-gate.js";
 import { globalProviderPacingTracker } from "../../services/heartbeat-provider-pacing-tracker.js";
-import { PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS } from "../../services/heartbeat-overload-backoff.js";
+import { PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS, classifyTypedTransientProviderError, isTransientServerOverloadError } from "../../services/heartbeat-overload-backoff.js";
 import { dispatchSourceIssueNativeResume } from "../../services/workflow/source-issue-native-resume.js";
 import { missionService } from "../../services/missions.js";
 import { issueService } from "../../services/issues.js";
@@ -203,6 +203,17 @@ const SETTLE_TERMINAL_ISSUE_STATUSES = new Set(["done", "cancelled"]);
 // stale_queued 는 회수 레인이 이미 내린 종결 판정이다. 후계 재시도를 만들지 않으므로
 //   step/issue/workflow 쓰기가 뒤따르기 전이라도 실패 후처리는 끝난 상태다(B 의 stale 회수 경로).
 const SETTLE_TERMINAL_FAILURE_ERROR_CODES = new Set(["stale_queued"]);
+// [S2-4b fail-fast] 정산 대기 중 남을 수 있는 예상된 재시도/폴백 생산 실패 코드다(heartbeat.ts
+//   프로덕션 재시도/폴백 의미 미러링). 이 외의 비-일시적 실패는 30s spin 대신 fail-fast 한다.
+const SETTLE_RETRYABLE_TYPED_FAILURE_CODES = new Set(["process_lost", "adapter_failed", "provider_quota_exhausted", "execution_stale_timeout"]);
+
+function isExpectedRetryableFailure(run: SettleRunRow): boolean {
+  return (
+    classifyTypedTransientProviderError(run.errorCode) !== null
+    || (run.errorCode !== null && SETTLE_RETRYABLE_TYPED_FAILURE_CODES.has(run.errorCode))
+    || isTransientServerOverloadError(run.error)
+  );
+}
 const SETTLE_SUCCESSOR_CONTEXT_KEYS = ["fallbackOfRunId", "retryOfRunId", "turnBudgetContinuationOfRunId"] as const;
 
 type SettleRunRow = typeof heartbeatRuns.$inferSelect;
@@ -236,7 +247,7 @@ async function findUnsettledRuns(db: Db, companyId: string): Promise<SettlePendi
   const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.companyId, companyId));
   const pending: SettlePendingRun[] = runs
     .filter((run) => SETTLE_ACTIVE_RUN_STATUSES.has(run.status))
-    .map((run) => ({ id: run.id, status: run.status, reason: "run_active" }));
+    .map((run) => ({ id: run.id, status: run.status, reason: "run_active", error: run.error ?? null }));
   const successors = collectRetrySuccessorIds(runs);
   const unresolved = runs.filter((run) =>
     SETTLE_FAILED_RUN_STATUSES.has(run.status)
@@ -332,12 +343,14 @@ async function findUnsettledRuns(db: Db, companyId: string): Promise<SettlePendi
       pending.push({
         id: run.id,
         status: run.status,
-        reason: "retry_post_processing",
+        reason: isExpectedRetryableFailure(run) ? "retry_post_processing" : "unexpected_non_transient_failure",
         retryCount: run.processLossRetryCount ?? 0,
         errorCode: run.errorCode,
         stepStatus,
         issueStatus: issue?.status ?? null,
         workflowStatuses: relatedWorkflowStatuses,
+        error: run.error ?? null,
+        settledAt: run.settledAt ? run.settledAt.toISOString() : null,
       });
     }
   }
@@ -351,9 +364,26 @@ export async function waitCompanyRunsSettled(db: Db, companyId: string): Promise
   //   enqueue 를 기다리는 동안, 이 짧은 안정 구간은 이전 대기가 제공하던 비동기 실행/드레인 정착
   //   여유를 보존한다(조용한 시간만으로 반환하던 기존 버그는 상태 조건이 막는다).
   let settledSince: number | null = null;
+  let unexpectedFailureSince: number | null = null;
   for (;;) {
     const pending = await findUnsettledRuns(db, companyId);
     const now = performance.now();
+    // [S2-4b fail-fast] 예상 불가능한 비-일시적 실패는 30s spin 대신 즉시(정산 완료) 또는
+    //   1s grace 뒤에 실패시킨다. active run 이 살아 있으면 grace 를 일시 정지(리셋 아님)해
+    //   형제 active run 이 fail-fast 를 무한히 지연시키지 않게 한다.
+    const hasActive = pending.some((entry) => entry.reason === "run_active");
+    const unexpected = pending.filter((entry) => entry.reason === "unexpected_non_transient_failure");
+    if (unexpected.length === 0) {
+      unexpectedFailureSince = null;
+    } else if (!hasActive) {
+      if (unexpected.some((entry) => entry.settledAt !== null)) {
+        throw new Error(`unexpected non-transient run failure in company ${companyId}: ${JSON.stringify(unexpected)}`);
+      }
+      if (unexpectedFailureSince === null) unexpectedFailureSince = now;
+      else if (now - unexpectedFailureSince >= 1_000) {
+        throw new Error(`unexpected non-transient run failure in company ${companyId}: ${JSON.stringify(unexpected)}`);
+      }
+    }
     if (pending.length === 0) {
       if (settledSince === null) settledSince = now;
       else if (now - settledSince >= 250) return;

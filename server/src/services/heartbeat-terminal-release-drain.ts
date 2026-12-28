@@ -269,6 +269,11 @@ export function createHeartbeatTerminalReleaseDrain(deps: HeartbeatTerminalRelea
         const outcome = await syncWorkflowRunStateWithOutcome(db, sourceRead.manifest.source.workflowRunId,
           "heartbeat_promotion", { requireRunning: true });
         if (outcome.kind === "busy") effect = { kind: "held", reason: "terminal_source_reevaluation_busy" };
+      } else {
+        // Pre-pass drains every work_product_registration_retry obligation (ack-or-hold) before this loop;
+        // fail closed here so no future or leaked unhandled obligation kind can ever be silently acknowledged.
+        const unhandledKind = (action as { kind?: unknown }).kind;
+        effect = { kind: "held", reason: `terminal_unhandled_obligation_kind:${String(unhandledKind ?? "unknown")}` };
       }
       if (effect.kind === "held") return effect;
       sourceRead = await readTerminalContinuationSource(eventId, db);
