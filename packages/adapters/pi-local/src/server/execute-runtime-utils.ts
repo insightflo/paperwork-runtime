@@ -93,8 +93,10 @@ export type PiProviderErrorCode =
 
 /** 계정 수준 오류는 parsed.errors(구조화 CLI 오류 이벤트)와 실패 run 의 stderr 에서만 판정한다. */
 function classifyPiAccountErrorCode(text: string): "provider_auth_required" | "provider_entitlement_required" | undefined {
-  if (AUTH_REQUIRED_RE.test(text)) return "provider_auth_required";
+  // [OUTAGE-OCR-FOLLOWUPS] entitlement 문구를 먼저 본다: "403 Forbidden: upgrade to pro to access this model"
+  // 처럼 인증 트리거(403/Unauthorized)와 entitlement 문구가 함께 나오면 entitlement 로 분류해야 한다.
   if (ENTITLEMENT_REQUIRED_RE.test(text)) return "provider_entitlement_required";
+  if (AUTH_REQUIRED_RE.test(text)) return "provider_auth_required";
   return undefined;
 }
 
