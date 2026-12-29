@@ -114,7 +114,7 @@ export function renderQaReviewIntensityPolicySection(step: QaReviewIntensityStep
     `- Blocking: ${scope.blocking}`,
     "- Report every finding from the first review at once; do not hold findings back for a later round.",
     "- A PASS verdict may note remaining nonblocking observations in `reason`; blocking defects belong in `findings`.",
-    "- Read each file under review once, in sections; do not re-read unchanged files or repeat identical probes.",
+    "- Read each file under review once, in sections. Within a single review (one first review or one re-review), do not re-read unchanged files or repeat identical probes; this limit does not carry over to a later re-review, which re-reads what the Re-review line above requires.",
     "- A newly seen defect outside the re-review scope is raised only if it is on the Always blocking list. Fabricated facts, omissions, and safety or exposure defects always block.",
     "",
     "Evidence floor: every required claim or delivery readback in this review's scope needs evidence; missing or unverifiable evidence blocks at every intensity. Strict additionally blocks on ambiguous evidence for a required claim in scope.",
