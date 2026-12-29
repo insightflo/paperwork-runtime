@@ -70,7 +70,7 @@ describe("runtime brief recheck section follows the QA rubric re-review scope", 
   it("still omits the recheck section when no prior findings exist", () => {
     const brief = buildPaperclipRuntimeBrief({ issueId: "issue-1" });
     expect(brief).not.toContain("VALIDATION RECHECK");
-    expect(brief).not.toContain("qa rubric's re-review scope");
+    expect(brief).not.toContain("QA rubric's re-review scope");
   });
 });
 
