@@ -19,6 +19,7 @@ import {
 import type { createDb } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { expect } from "vitest";
+import { submitWorkflowVerdict } from "../../services/workflow/agent-verdict-api.js";
 import { executeStepCloseoutTool } from "../../services/workflow/step-closeout-tool.js";
 
 type TestDb = ReturnType<typeof createDb>;
@@ -36,7 +37,7 @@ export const STEP_CLOSEOUT_CONTRACT = {
 export async function seedStepCloseoutWorld(
   db: TestDb,
   tempDirs: Set<string>,
-  options: { required?: boolean; contract?: boolean } = {},
+  options: { required?: boolean; contract?: boolean; qaCandidate?: boolean } = {},
 ) {
   const required = options.required ?? true;
   const ids = Object.fromEntries(["company", "agent", "mission", "workflow", "run", "issue", "stepRun", "wake", "heartbeat"]
@@ -49,12 +50,13 @@ export async function seedStepCloseoutWorld(
     status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
   await db.insert(missions).values({ id: ids.mission, companyId: ids.company, ownerAgentId: ids.agent, title: "Closeout mission" });
   const step: Record<string, unknown> = { id: "produce", name: "Produce", agentId: ids.agent, dependencies: [],
-    graphWorkProductRequired: required, ...(options.contract ? { toolName: "contract-tool" } : {}) };
+    graphWorkProductRequired: required, ...(options.qaCandidate ? { type: "qa" } : {}),
+    ...(options.contract ? { toolName: "contract-tool" } : {}) };
   await db.insert(workflowDefinitions).values({ id: ids.workflow, companyId: ids.company, name: "closeout-flow", stepsJson: [step] });
   await db.insert(workflowRuns).values({ id: ids.run, workflowId: ids.workflow, companyId: ids.company,
     missionId: ids.mission, triggeredBy: "test", status: "running" });
   await db.insert(issues).values({ id: ids.issue, companyId: ids.company, missionId: ids.mission, identifier: `${prefix}-1`,
-    title: "Produce", status: "in_progress", originKind: "workflow_execution", originRunId: ids.run,
+    title: options.qaCandidate ? "[QA] Produce" : "Produce", status: "in_progress", originKind: "workflow_execution", originRunId: ids.run,
     assigneeAgentId: ids.agent, startedAt: new Date("2026-01-01T00:00:00.000Z") });
   await db.insert(workflowStepRuns).values({ id: ids.stepRun, workflowRunId: ids.run, stepId: "produce", issueId: ids.issue,
     status: "running", startedAt: new Date("2026-01-01T00:00:01.000Z"), metadata: { graphWorkProductRequired: required } });
@@ -76,6 +78,18 @@ export async function seedStepCloseoutWorld(
 }
 
 export type StepCloseoutWorld = Awaited<ReturnType<typeof seedStepCloseoutWorld>>;
+
+/** Submit an official workflow_api verdict for the world's QA candidate issue (agent verdict API). */
+export async function submitStepCloseoutVerdict(
+  db: TestDb,
+  w: StepCloseoutWorld,
+  verdict: "pass" | "request_changes" | "insufficient_evidence",
+) {
+  const [issue] = await db.select().from(issues).where(eq(issues.id, w.issue));
+  return submitWorkflowVerdict({ db, issue: issue!,
+    actor: { actorType: "agent", actorId: w.agent, agentId: w.agent, runId: w.heartbeat },
+    data: { verdict, reason: "official QA verdict" } });
+}
 
 export function invokeStepCloseout(db: TestDb, w: StepCloseoutWorld, parameters: Record<string, unknown>) {
   return executeStepCloseoutTool({
