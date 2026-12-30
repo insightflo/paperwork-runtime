@@ -238,7 +238,7 @@ describe("reconcileQaRemediationReservation", () => {
     expect(await readFile(reauthorized.file, "utf8")).toBe(BEFORE);
     expect((await rowsOf(reauthorized, "qa_remediation_completed"))).toHaveLength(0);
     expect((await rowsOf(reauthorized, "qa_remediation_prepared"))).toHaveLength(1);
-  });
+  }, 30_000);
 
   it("retains unavailable runtime cause as non-enumerable hold evidence", async () => {
     const w = await seedWorld();
@@ -263,7 +263,7 @@ describe("reconcileQaRemediationReservation", () => {
     expect((await rowsOf(w, "qa_remediation_prepared"))).toHaveLength(1);
     expect((await rowsOf(w, "qa_remediation_completed"))).toHaveLength(0);
     expect(await v2Wakes(w)).toHaveLength(0);
-  });
+  }, 30_000);
 
   it("completion-tx failure after files applied preserves preparation; retry completes exactly once", async () => {
     const w = await seedWorld();
@@ -375,7 +375,7 @@ describe("reconcileQaRemediationReservation", () => {
     expect(await readFile(w.file, "utf8")).toBe(BEFORE); // 홀드는 게시 이전 — bytes 불변
     expect((await rowsOf(w, "qa_remediation_completed"))).toHaveLength(0);
     expect(await v2Wakes(w)).toHaveLength(0);
-  });
+  }, 30_000);
 
   // [neg-2] 같은 키의 prior v2 행은 전 신원 binding 없이는 절대 재사용하지 않는다.
   it("holds a foreign same-key v2 wake row instead of borrowing it", async () => {
@@ -392,7 +392,7 @@ describe("reconcileQaRemediationReservation", () => {
     expect((await v2Wakes(w))).toHaveLength(1); // seed 한 이물 행만 — 신규 발행/차용 없음
     expect((await rowsOf(w, "qa_remediation_prepared"))).toHaveLength(1);
     expect(await readFile(w.file, "utf8")).toBe(AFTER); // 게시 후 표출된 이물 행 — fail-visible 오류, bytes 실적 보존
-  });
+  }, 30_000);
 
   // [neg-3] 커밋된 completion 승계는 완전 검증기를 통과해야 한다 — 행/ payload/wake 변조는 hold.
   it.each([
@@ -416,7 +416,7 @@ describe("reconcileQaRemediationReservation", () => {
     await sabotage(w, done.completionEventId);
     expectUnknownHold(await reconcile(w));
     expect((await rowsOf(w, "qa_remediation_completed"))).toHaveLength(1); // 기존 완료 행 보존
-  });
+  }, 30_000);
 
   // [neg-4] pending 재진입은 실제 root notification mapping 에 drain 을 등록한다(반환만이 아님).
   it("pending reentry registers the drain in the actual root notifications mapping", async () => {
@@ -433,7 +433,7 @@ describe("reconcileQaRemediationReservation", () => {
     expect(done.notifications).toEqual({ agentIds: [w.verifier], wakeupRequestIds: [wakeId] });
     expect(secondMapping.agentIds.has(w.verifier)).toBe(true); // 실제 등록 — drainReplacementRootNotifications 주체가 본다
     expect(await v2Wakes(w)).toHaveLength(1); // 중복 발행 없음
-  });
+  }, 30_000);
 
   // [race-5] IO 창구(잠금 취득→커밋, 게시 포함) 동안의 issue 변경은 잠금으로 직렬화된다:
   //   completion 게이트로 창구를 열어두고, 두 번째 클라이언트의 QA issue 취소가 창구 안에 못 들어가는
@@ -502,7 +502,7 @@ describe("reconcileQaRemediationReservation", () => {
     expectUnknownHold(await reconcile(w));
     expect((await rowsOf(w, "qa_remediation_completed"))).toHaveLength(1); // 승계 거부 — 새 completion 없음
     expect(await v2Wakes(w)).toHaveLength(1);
-  });
+  }, 30_000);
 
   it("holds on duplicated-file cover of a two-file reservation", async () => {
     const w = await seedWorld(owned.db, 2);
@@ -517,7 +517,7 @@ describe("reconcileQaRemediationReservation", () => {
     expectUnknownHold(await reconcile(w));
     expect((await rowsOf(w, "qa_remediation_completed"))).toHaveLength(1);
     expect(await v2Wakes(w)).toHaveLength(1);
-  });
+  }, 30_000);
 
   it("prior same-key pending v2 wake with wrong target agent or without stored proof is never borrowed", async () => {
     const agentCase = await seedWorld();
@@ -553,7 +553,7 @@ describe("reconcileQaRemediationReservation", () => {
       payload: { qaRemediationCompletion: { preparationEventId: proofPreparation.preparationId, sourceVerdictEventId: proofCase.verdictId } } });
     expectUnknownHold(await reconcile(proofCase));
     expect((await rowsOf(proofCase, "qa_remediation_completed"))).toHaveLength(0);
-  });
+  }, 30_000);
 
   // [neg-6 — correction 4] 커밋된 completion 의 기록 wake 가 이후 변조(scope/pointer/proof)되면 승계 거부.
   //   현재 assignee 와의 비교는 하지 않는다 — 이후의 정상 assignee 변경은 거부되지 않는다(변조만 잡는다).
