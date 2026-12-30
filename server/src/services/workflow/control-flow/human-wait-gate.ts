@@ -19,11 +19,18 @@ import {
  */
 export const HUMAN_WAIT_APPROVE_OPTION_ID = "approve";
 export const HUMAN_WAIT_REJECT_OPTION_ID = "reject";
+/**
+ * [S3-5 request changes] 세 번째 선택지 id — 사람이 "수정 요청"을 회신할 때만 result 에
+ * 실린다. 브리프 결정 2: 재작업 권위는 이 구조화 option id(해결된 카드 행)에만 있고,
+ * 코멘트 텍스트·에이전트 판정은 결코 권위가 아니다.
+ */
+export const HUMAN_WAIT_REQUEST_CHANGES_OPTION_ID = "request_changes";
 
 /** Gate verdict without card identity; classifyHumanWaitDecisionRow returns this shape. */
 export type HumanWaitGateOutcome =
   | { action: "pause"; reason: "awaiting_human_decision" }
   | { action: "resume"; resolution: "approved" }
+  | { action: "rework"; resolution: "request_changes" }
   | { action: "fail"; resolution: "rejected" | "expired" };
 
 /** Gate verdict enriched with the structured card identity. */
@@ -46,6 +53,9 @@ export type HumanWaitGateInput = HumanWaitDecisionCardParams;
  * over (status, result) only:
  * - pending → pause (awaiting human decision)
  * - resolved with approval outcome or approval selection → resume
+ * - resolved with a single request_changes selection (and no approve/reject) → rework:
+ *   rounds remaining → the step stays pending and the sync's request-changes pass owns
+ *   the region reset; no rounds left → the executor fails the step at the limit
  * - resolved without structured approval authority (reject outcome/selection, hold,
  *   empty selection, or a missing result row) → fail closed as rejected
  * - cancelled → fail as rejected (operator withdrawal of the wait)
@@ -65,6 +75,14 @@ export function classifyHumanWaitDecisionRow(row: HumanWaitDecisionRowShape): Hu
     // selection; that selection is the structured approval authority for this card type.
     if (selected.has(HUMAN_WAIT_APPROVE_OPTION_ID) && !selected.has(HUMAN_WAIT_REJECT_OPTION_ID)) {
       return { action: "resume", resolution: "approved" };
+    }
+    // [S3-5] request_changes selection is the structured rework authority. Only a pure
+    // single request_changes selection classifies as rework; any mixture fails closed
+    // as rejected (single-select cards cannot produce it through the resolve contract).
+    if (selected.has(HUMAN_WAIT_REQUEST_CHANGES_OPTION_ID)
+      && !selected.has(HUMAN_WAIT_APPROVE_OPTION_ID)
+      && !selected.has(HUMAN_WAIT_REJECT_OPTION_ID)) {
+      return { action: "rework", resolution: "request_changes" };
     }
     return { action: "fail", resolution: "rejected" };
   }

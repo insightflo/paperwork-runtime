@@ -40,11 +40,14 @@ export interface OperatorDecisionOverlayRow {
 
 const workflowRunIdExpression = sql<string | null>`${operatorDecisions.sourceContext} ->> 'workflowRunId'`;
 
-/** structured (status, result) → 표시용 상태. pause→pending, resume→approved, fail→resolution. */
+/** structured (status, result) → 표시용 상태. pause→pending, resume→approved, rework→pending,
+ *   fail→resolution. [S3-5] request_changes 로 해결된 카드는 지역 재작업이 도는 동안 스텝이
+ *   pending 으로 남으므로 rejected 가 아닌 pending 으로 표시한다(결함 아님 — 의도된 재작업). */
 function toDisplayStatus(row: Pick<OperatorDecisionOverlayRow, "status" | "result">): StepRunHumanWaitStatus {
   const outcome = classifyHumanWaitDecisionRow(row);
   if (outcome.action === "pause") return "pending";
   if (outcome.action === "resume") return "approved";
+  if (outcome.action === "rework") return "pending";
   return outcome.resolution;
 }
 
