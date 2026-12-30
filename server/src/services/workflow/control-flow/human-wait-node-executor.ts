@@ -13,7 +13,16 @@ import { workflowStepRuns } from "@paperwork/db";
 import { workflowHumanWaitDecisionTemplateSchema } from "@paperwork/shared/validators/workflow";
 import type { WorkflowExecutionContext, WorkflowStep } from "../dag-engine.js";
 import { evaluateHumanWaitGate } from "./human-wait-gate.js";
-import { buildHumanWaitStepDirective, type HumanWaitStepAction } from "./human-wait-resume.js";
+import {
+  buildHumanWaitStepDirective,
+  type HumanWaitStepAction,
+  type HumanWaitStepReasonCode,
+} from "./human-wait-resume.js";
+import {
+  HUMAN_WAIT_REQUEST_CHANGES_REFUSAL_TEXT,
+  resolveHumanWaitRequestChangesRounds,
+  type HumanWaitRoundsState,
+} from "./human-wait-rework.js";
 
 type WorkflowStepRunRow = typeof workflowStepRuns.$inferSelect;
 
@@ -53,6 +62,22 @@ function failedDispatchSummary(reasonCode: string): string {
 }
 
 /**
+ * [S3-5] request_changes 한도/거부 실패 요약(표시 전용). 결정 7 — 사유는 한도를 명명하고,
+ *   결정 8 — 거부는 거부 코드를 명명한다. rounds == null(옵트인 없음)에도 같은 한도 문구로
+ *   fail-closed 한다(엔진 카드는 옵트인 없이는 request_changes 선택지를 만들지 않는다).
+ */
+function requestChangesFailureSummary(rounds: HumanWaitRoundsState | null): string {
+  if (rounds?.refusedCode) {
+    const refusalText = HUMAN_WAIT_REQUEST_CHANGES_REFUSAL_TEXT[
+      rounds.refusedCode as keyof typeof HUMAN_WAIT_REQUEST_CHANGES_REFUSAL_TEXT
+    ] ?? `refused: ${rounds.refusedCode}`;
+    return `Workflow human wait request changes refused: ${refusalText}`;
+  }
+  const maxRounds = rounds?.maxRounds ?? 0;
+  return `Workflow human wait request changes limit reached (max rounds ${maxRounds})`;
+}
+
+/**
  * One human_wait node evaluation on the launch loop. The structured gate verdict governs
  * the transition: pause → no step-run write at all (the card was already ensured
  * idempotently by the gate), otherwise claim the pending step with a run-scoped CAS and
@@ -85,6 +110,27 @@ export async function executeHumanWaitNode(input: {
   });
   if (directive.stepAction === "hold_waiting_approval") return directive.stepAction;
 
+  // [S3-5 request changes] 사람이 수정을 요청했다 — 결정 3: 라운드가 남는 동안 실행자는
+  //   아무 것도 쓰지 않고 대기한다(스텝 pending 유지, failed 아님). 지역 리셋·세대 진행·라운드
+  //   카운터는 sync 의 전용 pass(human-wait-rework.applyHumanWaitRequestChanges)가 소유한다.
+  //   남은 라운드가 없거나(한도 소진) 거부 기록이 있으면 결정 7/8대로 반려와 동일하게 실패 —
+  //   사유는 한도 또는 거부 코드를 이름없이 지정하지 않고 정확히 명명한다.
+  let terminalReasonCode: HumanWaitStepReasonCode = directive.reasonCode;
+  let failureSummary = failedDispatchSummary(directive.reasonCode);
+  if (directive.stepAction === "request_changes_rework") {
+    const rounds = resolveHumanWaitRequestChangesRounds({
+      template: readDecisionTemplate(step),
+      stepRunMetadata: stepRun.metadata,
+    });
+    if (rounds !== null && rounds.roundsLeft > 0) {
+      return "hold_waiting_approval";
+    }
+    terminalReasonCode = rounds !== null && rounds.refusedCode !== null
+      ? "human_decision_request_changes_refused"
+      : "human_decision_request_changes_limit";
+    failureSummary = requestChangesFailureSummary(rounds);
+  }
+
   const claimed = await db
     .update(workflowStepRuns)
     .set({ status: "running", startedAt: stepRun.startedAt ?? new Date(), completedAt: null })
@@ -102,7 +148,7 @@ export async function executeHumanWaitNode(input: {
     schemaVersion: 1,
     decisionId: directive.decisionId,
     requestKey: directive.requestKey,
-    reasonCode: directive.reasonCode,
+    reasonCode: terminalReasonCode,
     resolvedAt: now.toISOString(),
   };
 
@@ -131,7 +177,7 @@ export async function executeHumanWaitNode(input: {
       status: "failed",
       completedAt: now,
       lastDispatchErrorAt: now,
-      lastDispatchErrorSummary: failedDispatchSummary(directive.reasonCode),
+      lastDispatchErrorSummary: failureSummary,
       metadata,
     })
     .where(and(
@@ -139,5 +185,7 @@ export async function executeHumanWaitNode(input: {
       eq(workflowStepRuns.workflowRunId, context.run.id),
       eq(workflowStepRuns.status, "running"),
     ));
-  return directive.stepAction;
+  // [S3-5] 실패 경로의 반환은 fail_step 로 고정 — request_changes_rework 지시문도 종결
+  //   전환을 일으켰으므로 launch 루프의 continuedAfterHumanWaitNode 판정에 반영되어야 한다.
+  return "fail_step";
 }
