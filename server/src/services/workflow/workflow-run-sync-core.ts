@@ -29,6 +29,7 @@ import { logActivity } from "../activity-log.js";
 import { logger } from "../../middleware/logger.js";
 import { workflowHasConditionalEdges } from "./control-flow/edge-condition.js";
 import { applyBackEdgeReworkPass } from "./control-flow/loop-driver.js";
+import { applyHumanWaitRequestChanges } from "./control-flow/human-wait-rework.js";
 import { cancelResolvedQaSourceDefectOwnerCards } from "./qa-source-defect-owner-card.js";
 import { closeResolvedWorkflowUnblocks } from "./resolved-unblock-closeout.js";
 import { closeStaleToolFailureOwnerActions } from "./tool-failure-owner-action-closeout.js";
@@ -380,6 +381,23 @@ async function syncWorkflowRunStateCore(
         return { kind: "synced", result: durable };
       }
       revivalProofLost = true;
+    }
+  }
+
+  // [S3-5 request changes] 사람 반려 재작업 pass — 아래 applyBackEdgeReworkPass 블록 "직전",
+  //   그 if (hasConditionalEdges) 게이트 "바깥"에서 실행한다(브리프 결정 3: 조건 엣지 없는 opt-in
+  //   워크플로도 재작업해야 하고, back-edge 누출로 agent QA 루프·한도·cap 수용을 오염시키지 않는다).
+  //   결정 3/5: resetStepRunForRework·재작업 계약·launch wake 를 재사용하고, 라운드가 남는 동안
+  //   human_wait 스텝은 pending 유지(never failed), 세대만 진행해 새 카드는 지역 재완료 후 발급된다.
+  if (!revivalProofLost && context.run.status !== "cancelled") {
+    const humanWaitRequestChanges = await applyHumanWaitRequestChanges({
+      db,
+      run: context.run,
+      steps: context.steps,
+      stepRuns,
+    });
+    if (humanWaitRequestChanges.reworkedCount > 0) {
+      stepRuns = humanWaitRequestChanges.stepRuns;
     }
   }
 

@@ -98,9 +98,28 @@ export const workflowHumanWaitDecisionTemplateSchema = z.object({
   allowReject: z.boolean().optional(),
   approvalLabel: z.string().trim().min(1).max(100).optional(),
   rejectLabel: z.string().trim().min(1).max(100).optional(),
+  /**
+   * [S3-5 request changes] 이 스텝의 카드에 "수정 요청" 세 번째 선택지를 내는 opt-in.
+   *   absent = 기존 동작 그대로(바이트 불변). 통제 흐름의 권위는 카드 result 의
+   *   구조화 option id(request_changes) 에만 있고, 사람 코멘트 텍스트는 결코 파싱하지
+   *   않는다(규칙 8/9). producerStepId 는 되돌릴 생산자 스텝, maxRounds 는 사람 라운드
+   *   상한(1~5) — agent QA back-edge 의 maxIterations 와는 독립 카운터다.
+   */
+  allowRequestChanges: z.object({
+    producerStepId: z.string().trim().min(1).max(200),
+    maxRounds: z.number().int().min(1).max(5),
+  }).strict().optional(),
 }).strict();
 
 export type WorkflowHumanWaitDecisionTemplate = z.infer<typeof workflowHumanWaitDecisionTemplateSchema>;
+
+/** [S3-5] allowRequestChanges 서브 스키마(저장 검증·런타임 판독 공용). */
+export const workflowHumanWaitRequestChangesSchema = z.object({
+  producerStepId: z.string().trim().min(1).max(200),
+  maxRounds: z.number().int().min(1).max(5),
+}).strict();
+
+export type WorkflowHumanWaitRequestChanges = z.infer<typeof workflowHumanWaitRequestChangesSchema>;
 
 const nullableUuidSchema = z.string().uuid().nullable();
 const nullableDateTimeStringSchema = z.string().datetime().nullable();

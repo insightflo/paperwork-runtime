@@ -77,16 +77,40 @@ export interface QaReworkCapBoost {
 export const QA_REWORK_CAP_BOOST_KEY = "qaReworkCapBoost";
 
 /**
+ * [S3-5 request changes] 사람 라운드 리셋이 이 스텝에 저장하는 cap base 키.
+ *   값 = 리셋 직후의 새 iterationIndex(정수). QA cap 판정은 maxIterations + base 로
+ *   계산되므로 리셋된 스텝은 agent QA 라운드를 전부 되찾는다(브리프 결정 6). 사람 리셋은
+ *   옛 operator boost(qaReworkCapBoost) 를 삭제한다 — 이후 부여가 정확히 1회씩만 더해진다.
+ */
+export const QA_REWORK_CAP_BASE_KEY = "qaReworkCapBase";
+
+/**
  * [목적] step_run.metadata 에서 operator cap boost 를 안전하게 읽는다.
  *   스키마 검증 실패/음수/비정수면 0(부여 없음)으로 수렴 — cap 판정을 느슨하게 만들지 않는다.
  */
-export function readCapBoostAmount(metadata: unknown): number {
+export function readOperatorCapBoostAmount(metadata: unknown): number {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return 0;
   const raw = (metadata as Record<string, unknown>)[QA_REWORK_CAP_BOOST_KEY];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return 0;
   const amount = (raw as Record<string, unknown>).amount;
   if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1) return 0;
   return amount;
+}
+
+/** [S3-5] 사람 라운드 리셋이 남긴 cap base(양수 정수가 아니면 0)를 읽는다. */
+export function readCapBaseAmount(metadata: unknown): number {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return 0;
+  const raw = (metadata as Record<string, unknown>)[QA_REWORK_CAP_BASE_KEY];
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) return 0;
+  return raw;
+}
+
+/**
+ * [목적] step_run.metadata 에서 cap 판정에 더할 총량을 읽는다: operator 부여 + 사람 리셋 base.
+ *   QA cap readers 는 이 값 하나를 maxIterations 에 더해 판정한다(결정 6).
+ */
+export function readCapBoostAmount(metadata: unknown): number {
+  return readOperatorCapBoostAmount(metadata) + readCapBaseAmount(metadata);
 }
 
 /**
