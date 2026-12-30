@@ -7,7 +7,9 @@ type Row = Record<string, unknown>;
 
 /**
  * 최소 인메모리 DB 픽스처 — instanceSettingsService 가 사용하는 select/insert/update
- * 체인만 흉내낸다. 객체 컬럼은 저장 시 JSON 직렬화를 거치게 해서(undefined 키 삭제,
+ * 체인과 (updateExperimental 의) transaction / .for("update") 패스스루만 흉내낸다.
+ * transaction 은 콜백에 자기 자신(db)을 넘겨 그대로 실행하고, .for 는 체인을
+ * 그대로 반환한다(단일 행 픽스처라 잠금 시맨틱스는 흉내내지 않는다). 객체 컬럼은 저장 시 JSON 직렬화를 거치게 해서(undefined 키 삭제,
  * JSONB 저장 동작) 운영 저장 의미를 맞춘다. 조건/정렬은 단일 행 픽스처로 제어한다.
  */
 function makeInstanceSettingsDb() {
@@ -19,7 +21,7 @@ function makeInstanceSettingsDb() {
       then: (onFulfilled: (rows: Row[]) => unknown, onRejected?: unknown) =>
         Promise.resolve(result).then(onFulfilled, onRejected as never),
     };
-    for (const link of ["where", "orderBy", "limit"]) query[link] = () => query;
+    for (const link of ["where", "orderBy", "limit", "for"]) query[link] = () => query;
     return query as never;
   };
   const serializeObjects = (values: Row): Row => {
@@ -31,6 +33,7 @@ function makeInstanceSettingsDb() {
     return serialized;
   };
   const db = {
+    transaction: (fn: (tx: unknown) => unknown) => fn(db),
     select: () => ({
       from: (table: unknown) => rowsQuery([...(tableRows.get(table) ?? [])]),
     }),
