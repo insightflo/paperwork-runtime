@@ -3,7 +3,7 @@ import { and, eq, inArray, is, or } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, qualityActions,
   qualityActionGroups, qualityPolicyVersions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
-import { qualityPolicySchema, retryEnvelopeSchema } from "@paperwork/shared";
+import { AGENT_NON_INVOKABLE_STATUSES, qualityPolicySchema, retryEnvelopeSchema } from "@paperwork/shared";
 import { conflict } from "../errors.js";
 import { budgetBlockers } from "./workflow/resume/preview-facts.js";
 import { budgetService } from "./budgets.js";
@@ -276,7 +276,7 @@ async function assertRuntime(tx: Db, run: Run, plan: Discovery, receipt: PauseRe
   const [agent] = await tx.select().from(agents).where(eq(agents.id, run.agentId));
   if (!company || !agent || budgetBlockers(company).length || budgetBlockers(agent).length
     || agent.companyId !== run.companyId || !same(agent.permissions, i.observedPermissions)
-    || ["paused", "terminated", "pending_approval"].includes(agent.status)) return reject();
+    || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) return reject();
   if (await budgetService(tx).getInvocationBlock(run.companyId, run.agentId, {
     issueId: i.issueId, projectId: typeof parseObject(run.contextSnapshot).projectId === "string"
       ? parseObject(run.contextSnapshot).projectId as string : null })) return reject();

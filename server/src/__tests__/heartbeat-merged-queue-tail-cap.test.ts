@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { activityLog, agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
+import { logger } from "../middleware/logger.js";
 import { enrichWakeContextSnapshot } from "../services/heartbeat-wake-context.js";
 import { isWorkflowStepResumeWake } from "../services/heartbeat-workflow-resume-wake.js";
 import { promoteQueuedWakeupRequest as runWakePromotion, type HeartbeatFollowupPromotionDeps } from "../services/heartbeat-followup-promotion.js";
@@ -18,6 +19,7 @@ import { promoteStoredDeferredWakes } from "../services/heartbeat-stored-recover
 import type { HeartbeatFollowupQueueDeps } from "../services/heartbeat-followup-queue.js";
 import { createHeartbeatQueueClaim } from "../services/heartbeat-queue-claim.js";
 import { claimAvailableHeartbeatRuns, type MergedQueueRunCandidate, type QueueClaims } from "../services/heartbeat-recovery-guard.js";
+import { QaCorrectionRootOwnerRequired } from "../services/issue-assignment-wakeup.js";
 import type { QaFileOwnerRuntime } from "../services/workflow/control-flow/qa-remediation-runtime.js";
 import { globalUsageLimitGate, type UsageLimitKey } from "../services/usage-limit-gate.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
@@ -249,4 +251,135 @@ describe("merged heartbeat queue tail wait cap (rework r1)", () => {
     expect(claims).toEqual([dOldRun, dNewRun]); // 오래된 requestedAt 순서로 두 슬롯을 모두 채운다
     expect(await agentRunIds(agentId)).toHaveLength(2);
   });
+});
+
+// [S1-5] 꼬리(promoteTail) 증분 승격이 일시적 DB 오류를 던질 때의 가드 계약. 기준 코드는 꼬리 호출에
+//   try/catch 가 없어 slots>=2 + claimed>0 상태에서 예외가 그대로 이스케이프 → 호출자의 catch 가
+//   이미 running 으로 클레임된 run 을 실행 없이 버리고 pacing 자리(만료 없음)까지 샌다. 수정은
+//   wake 승격(rework r2 item 3)과 같은 격리다: QaCorrectionRootOwnerRequired 제어 신호는 즉시 전파,
+//   나머지 오류는 경고 후 꼬리만 멈추고(c5-off refresh 재읽기도 차단) exit 계약이 재던짐/반환을 정한다.
+describe("merged heartbeat queue tail promotion transient error guard (S1-5)", () => {
+  const stubRun = () => ({ id: randomUUID() }) as unknown as RunRow;
+
+  it("[a] claimed>0: a transient tail error resolves the claimed runs, warns, and stops further tail promotion", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const run = stubRun();
+    const tailError = new Error("tail promotion db hiccup");
+    const promoteTail = vi.fn(async (): Promise<RunRow[]> => { throw tailError; });
+    const claim = vi.fn(async (): Promise<{ kind: "claimed"; run: RunRow }> => ({ kind: "claimed", run }));
+    const deps: QueueClaims = {
+      c5QueueOptIn: true,
+      selectRuns: async () => [{ run, id: run.id, queueClass: 1, queueRequestedAt: minutesAgo(10) }],
+      selectWakeCandidates: async () => [],
+      promoteWake: async () => null,
+      promoteTail,
+      claim,
+      publish: () => {},
+    };
+
+    const claimed = await claimAvailableHeartbeatRuns(deps, 2);
+
+    expect(claimed).toEqual([run]);               // 클레임된 run 은 그대로 반환 — 실행·자리 반납은 호출자가 한다
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(promoteTail).toHaveBeenCalledTimes(1); // 실패 후 꼬리 승격은 더 일어나지 않는다(break)
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: tailError }), "heartbeat_queue_tail_promotion_failed");
+    warn.mockRestore();
+  }, 30_000);
+
+  it("[b] c5 off, refresh set during the tail then a transient tail error: no unguarded selectRuns re-read", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const run = stubRun();
+    const tailRun = stubRun();
+    const tailError = new Error("tail promotion db hiccup");
+    const selectRuns = vi.fn(async (): Promise<MergedQueueRunCandidate[]> =>
+      [{ run, id: run.id, queueClass: 1, queueRequestedAt: minutesAgo(10) }]);
+    const claim = vi.fn(async (candidate: RunRow): Promise<{ kind: "claimed"; run: RunRow } | { kind: "correction_rejected" }> =>
+      candidate === run ? { kind: "claimed", run } : { kind: "correction_rejected" });
+    let tailCall = 0;
+    const promoteTail = vi.fn(async (): Promise<RunRow[]> => {
+      tailCall += 1;
+      if (tailCall === 1) return [tailRun];
+      throw tailError;
+    });
+    const deps: QueueClaims = {
+      c5QueueOptIn: false,
+      selectRuns,
+      selectWakeCandidates: async () => [],
+      promoteWake: async () => null,
+      promoteTail,
+      claim,
+      publish: () => {},
+    };
+
+    const claimed = await claimAvailableHeartbeatRuns(deps, 3);
+
+    expect(claimed).toEqual([run]);                // walk 클레임은 그대로 반환한다
+    expect(promoteTail).toHaveBeenCalledTimes(2);  // tail 1(승격→correction_rejected) + tail 2(throw)
+    expect(claim).toHaveBeenCalledTimes(2);        // walk 1회 + 꼬리 1회
+    expect(selectRuns).toHaveBeenCalledTimes(1);   // 꼬리 실패 후 비보호 DB 재읽기는 일어나지 않는다
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: tailError }), "heartbeat_queue_tail_promotion_failed");
+    warn.mockRestore();
+  }, 30_000);
+
+  it("[c] claimed===0: a transient tail error rethrows that error (existing failure contract kept)", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const tailError = new Error("tail promotion db hiccup");
+    const deps: QueueClaims = {
+      c5QueueOptIn: true,
+      selectRuns: async () => [],
+      selectWakeCandidates: async () => [],
+      promoteWake: async () => null,
+      promoteTail: vi.fn(async (): Promise<RunRow[]> => { throw tailError; }),
+      claim: vi.fn(async (): Promise<{ kind: "not_claimed" }> => ({ kind: "not_claimed" })),
+      publish: () => {},
+    };
+
+    await expect(claimAvailableHeartbeatRuns(deps, 1)).rejects.toBe(tailError);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: tailError }), "heartbeat_queue_tail_promotion_failed");
+    warn.mockRestore();
+  }, 30_000);
+
+  it("[d] QaCorrectionRootOwnerRequired from the tail propagates immediately even with a claimed run, without the tail warn", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const run = stubRun();
+    const claim = vi.fn(async (): Promise<{ kind: "claimed"; run: RunRow }> => ({ kind: "claimed", run }));
+    const deps: QueueClaims = {
+      c5QueueOptIn: true,
+      selectRuns: async () => [{ run, id: run.id, queueClass: 1, queueRequestedAt: minutesAgo(10) }],
+      selectWakeCandidates: async () => [],
+      promoteWake: async () => null,
+      promoteTail: vi.fn(async (): Promise<RunRow[]> => { throw new QaCorrectionRootOwnerRequired(); }),
+      claim,
+      publish: () => {},
+    };
+
+    await expect(claimAvailableHeartbeatRuns(deps, 2)).rejects.toBeInstanceOf(QaCorrectionRootOwnerRequired);
+    expect(claim).toHaveBeenCalledTimes(1); // claimed run 이 있어도 제어 신호는 즉시 전파된다
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), "heartbeat_queue_tail_promotion_failed");
+    warn.mockRestore();
+  }, 30_000);
+
+  it("[e] both wake and tail fail with nothing claimed: the first failure (wake) is rethrown by identity; both warn", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const wakeError = new Error("wake promotion exploded");
+    const tailError = new Error("tail promotion exploded");
+    const promoteWake = vi.fn(async (): Promise<RunRow | null> => { throw wakeError; });
+    const promoteTail = vi.fn(async (): Promise<RunRow[]> => { throw tailError; });
+    const deps: QueueClaims = {
+      c5QueueOptIn: true,
+      selectRuns: async () => [],
+      selectWakeCandidates: async () => [{ id: "wake-fail", queueClass: 1, queueRequestedAt: minutesAgo(30) }],
+      promoteWake,
+      promoteTail,
+      claim: vi.fn(async (): Promise<{ kind: "not_claimed" }> => ({ kind: "not_claimed" })),
+      publish: () => {},
+    };
+
+    await expect(claimAvailableHeartbeatRuns(deps, 1)).rejects.toBe(wakeError);
+    expect(promoteWake).toHaveBeenCalledTimes(1);
+    expect(promoteTail).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ wakeupRequestId: "wake-fail" }), "heartbeat_queue_wake_promotion_failed");
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: tailError }), "heartbeat_queue_tail_promotion_failed");
+    warn.mockRestore();
+  }, 30_000);
 });

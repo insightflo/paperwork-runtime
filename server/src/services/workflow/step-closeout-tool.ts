@@ -19,6 +19,7 @@ import {
   type CloseoutArtifactPinningHooks,
   type PinnedCloseoutArtifact,
 } from "./step-closeout-artifact-pin.js";
+import { hasWorkflowValidationCompletionLedger } from "./validation-verdict-ledger.js";
 import { ACTIVE_WORKFLOW_STEP_STATUS_CONDITION } from "./workflow-step-active-clause.js";
 
 const absolutePathError = "step_closeout_artifact_invalid";
@@ -170,6 +171,16 @@ export async function executeStepCloseoutTool(input: {
       if (!issue) return fail(404, "issue_not_found");
       if (issue.assigneeAgentId && issue.assigneeAgentId !== agentId) {
         return fail(403, "issue_assignee_mismatch");
+      }
+
+      // [QA closeout verdict gate] a QA validation step must hold an official verdict ledger before
+      //   the tool may mark its issue done. Checked before any artifact/comment/status write so the
+      //   422 rejection leaves zero persisted side effects (the catch below converts HttpError(422)).
+      if (status === "done" && issue.status !== "done") {
+        const verdictGate = await hasWorkflowValidationCompletionLedger({ db: tx as unknown as Db, issue });
+        if (verdictGate.isCandidate && !verdictGate.satisfied) {
+          throw unprocessable("step_closeout_verdict_required");
+        }
       }
 
       let verifiedArtifacts = declaredArtifacts;

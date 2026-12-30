@@ -23,6 +23,18 @@ describe("classifyPiProviderErrorCode account-level codes", () => {
     ).toBe("provider_entitlement_required");
   });
 
+  it("classifies messages carrying both an auth trigger and entitlement wording as provider_entitlement_required", () => {
+    expect(
+      classifyPiProviderErrorCode({ errors: ["403 Forbidden: upgrade to pro to access this model"], stdout: "", stderr: "", exitCode: null }),
+    ).toBe("provider_entitlement_required");
+    expect(
+      classifyPiProviderErrorCode({ errors: ["Unauthorized: upgrade your plan to use this model"], stdout: "", stderr: "", exitCode: null }),
+    ).toBe("provider_entitlement_required");
+    expect(
+      classifyPiProviderErrorCode({ errors: [], stdout: "", stderr: "Unauthorized: upgrade your plan to use this model", exitCode: 1 }),
+    ).toBe("provider_entitlement_required");
+  });
+
   it("emits the codes from failed-run stderr only, never from a successful run's stderr", () => {
     expect(
       classifyPiProviderErrorCode({ errors: [], stdout: "", stderr: ENTITLEMENT_STDERR, exitCode: 1 }),

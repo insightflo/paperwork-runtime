@@ -317,7 +317,12 @@ export function createHeartbeatQueueClaim(deps: HeartbeatQueueClaimDeps) {
           publish: publishQueuedRun,
         }, availableSlots);
       } catch (error) {
-        for (const claimedRunId of claimedProbeRunIds) globalUsageLimitGate.releaseProviderProbeForRun(claimedRunId);
+        // [PR-1672 review item 3] 프로브 리스와 함께 pacing inflight 슬롯도 반납한다 — 실행을
+        //   타지 않은 claimed run 이 executeRun 의 finally(L328) 대신 여기서 슬롯을 놓아야 한다.
+        for (const claimedRunId of claimedProbeRunIds) {
+          globalUsageLimitGate.releaseProviderProbeForRun(claimedRunId);
+          globalProviderPacingTracker.release(claimedRunId);
+        }
         throw error;
       }
 

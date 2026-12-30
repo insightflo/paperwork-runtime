@@ -45,6 +45,7 @@ import { normalizeMissionOwnerDecisionWakeupDispatchResult,
   type MissionOwnerSupervisionRecommendation } from "./supervision-types.js";
 import { activePlanRecoveryGateReason, resolveProducerStepIdFromDag, type DagStepLike } from "./supervision-helpers.js";
 import { requeueStaleValidationGateBeforeOwnerRetry } from "./validation-gate-requeue.js";
+import { runOwnerRetryTransientOutagePhase } from "./owner-retry-transient-outage.js";
 import { applyReassignSourceIssueDecision } from "./mission-owner-reassign-source.js";
 import { applyOwnerReplanDecision, isOwnerReplanDecisionAlreadySatisfied } from "./owner-replan-application.js";
 import { resolveRecoveryOwnership, isQaRecoveryLive } from "./recovery-ownership-guard.js";
@@ -472,6 +473,26 @@ export async function runMissionOwnerDecisionPhases({
                       wakeupDispatchStatus: ownerWakeupStatus,
                     });
                     break;
+                  }
+                  // [S2-5 bounded transient-outage retry] 자동 grace 기본값의 retry 가 이미 기록됐고 최근
+                  //   실패가 transient 면 세대 키로 같은 native resume 을 재발사하고 bound 소진 시 미션당
+                  //   1장의 사람 카드를 올린다(producer rework·명시적 결정·결정 id 없는 발사는 기존 경로 유지).
+                  //   카드 claim 키와 앵커는 backstop 과 같은 (oversight, stale_native_run, source none)
+                  //   조합이므로 anchors 의 첫 비종결(카드 앵커)도 oversight 를 먼저 준다.
+                  if (autoDefaulted && !isProducerRework && input.dispatchOwnerDecisionWakeups
+                    && sourceCandidate.assigneeAgentId && deps.onOwnerDecisionRetrySourceIssueApplied) {
+                    const outagePhase = await runOwnerRetryTransientOutagePhase({
+                      db, mission, ownerActionIssue: issue, sourceIssue: sourceCandidate, sourceLabel: sourceCandidateLabel,
+                      targetAgentId: sourceCandidate.assigneeAgentId, sourceRuns,
+                      sourceHasActiveHeartbeat,
+                      idempotencyKey, now, dispatch: deps.onOwnerDecisionRetrySourceIssueApplied,
+                      escalationAnchorIssueIds: [oversightIssue, issue],
+                      oversightIssueId: oversightIssue.id,
+                    });
+                    if (outagePhase) {
+                      findings.push(...outagePhase.findings);
+                      break;
+                    }
                   }
                   if (input.dispatchOwnerDecisionWakeups && !retryWakeupRecorded) {
                     let wakeupDispatchStatus: MissionOwnerDecisionWakeupDispatchStatus = "skipped_no_assignee";

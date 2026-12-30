@@ -52,6 +52,8 @@ const ORDERED_FALLBACK_CONFIG = {
 };
 
 type Db = ReturnType<typeof createDb>;
+// [flaky-tests-1224 항목4] 회사별 1씩 증가하는 카운터로 prefix 유일성을 보장한다(text 컬럼 — 길이·문자 규칙 위반 없음).
+let seedCounter = 0;
 
 async function seedStaleRun(db: Db, input: {
   adapterConfig?: Record<string, unknown>;
@@ -65,7 +67,7 @@ async function seedStaleRun(db: Db, input: {
   const runId = randomUUID();
   const wakeupRequestId = randomUUID();
   const missionId = input.mission ? randomUUID() : null;
-  const prefix = `ST${companyId.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
+  const prefix = `ST${String(++seedCounter)}${companyId.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
   const staleAt = new Date(Date.now() - ACTIVE_TIMEOUT_MS - 1_000);
   await db.insert(companies).values({
     id: companyId, name: "Stale Fallback Co", issuePrefix: prefix, requireBoardApprovalForNewAgents: false,

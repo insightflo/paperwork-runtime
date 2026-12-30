@@ -28,6 +28,13 @@ function normalizeBriefFindingText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
+// [S1-50] findings 의 괄호 안 id 는 항목 구별용 라벨이다 — 생산자가 이를 코드/파일 검색어로
+//   오해해 재귀 grep 을 돌려 시간 퓨즈 초과·런 종료까지 간 사고 예방. 생산자 전용 영문 고정
+//   한 줄(브리프는 영문만, 줄 단위 조립 — joinPromptSections 는 trim 만 하므로 개행 금지).
+//   id 는 재검수 재발 판정에 재사용되므로 무의미하다고 쓰지 않고, 런타임이 이 텍스트를 파싱하지 않는다.
+const REWORK_FINDING_LABEL_NOTE =
+  "  Note: the finding name in parentheses below is only a label that tells the findings apart — do not search files or code for it; correct the work product from the finding description.";
+
 type BriefFinding = { id: string; summary: string; layer: "source_data" | "artifact" };
 
 /** [rework findings delivery] 저장 findings 의 방어적 항목별 판독 — 깨진 항목만 버린다(계약 reader 와 동일 규칙). */
@@ -160,7 +167,7 @@ export function buildWorkflowReworkTaskHeader(value: unknown): readonly string[]
     "=== CURRENT REWORK TASK (highest priority — resolve before anything else) ===",
     `- Target step: ${producerStepId}${iterationLabel ? ` | iteration ${iterationLabel}` : ""}`,
     ...(fixLines.length > 0
-      ? ["- QA rework findings — fix EVERY artifact item below (all rejecting QAs, full text, never truncated):", ...fixLines]
+      ? ["- QA rework findings — fix EVERY artifact item below (all rejecting QAs, full text, never truncated):", REWORK_FINDING_LABEL_NOTE, ...fixLines]
       : []),
     ...(outOfScopeLines.length > 0
       ? ["- Out of producer scope (source_data — not your work; do not rework these):", ...outOfScopeLines]

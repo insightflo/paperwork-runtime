@@ -120,10 +120,6 @@ async function acknowledgeRetryObligation(deps: RetryDrainDeps, eventId: string,
   effectKey: string): Promise<TerminalRegistrationRetryDrainResult> {
   const ack = await acknowledgeTerminalReleaseObligation(deps.db, eventId, effectKey);
   if (ack.kind === "held") return { kind: "held", reason: ack.reason };
-  const reread = await readTerminalReleaseAcknowledgment(deps.db, eventId, effectKey);
-  if (reread.kind !== "acknowledged") {
-    return { kind: "held", reason: reread.kind === "held" ? reread.reason : "terminal_registration_retry_ack_not_durable" };
-  }
   return { kind: "handled" };
 }
 

@@ -128,6 +128,7 @@ describe("QA rubric renders the review intensity policy per intensity", () => {
       expect(rubric).toContain("Report every finding from the first review at once");
       expect(rubric).toContain("note remaining nonblocking observations in `reason`");
       expect(rubric).toContain("Read each file under review once, in sections");
+      expect(rubric).toContain("Within a single review");
       expect(rubric).toContain("missing or unverifiable evidence blocks at every intensity");
       expect(rubric).toContain("A newly seen defect outside the re-review scope is raised only if it is on the Always blocking list");
     }

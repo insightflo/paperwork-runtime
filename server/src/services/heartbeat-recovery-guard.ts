@@ -1,5 +1,6 @@
 import { and, eq, inArray, is, or } from "drizzle-orm";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { isQaCorrectionRootOwnerRequired } from "./issue-assignment-wakeup.js";
 import { captureQaCorrectionExecutionIdentity, isClaimDiscoveryHold, QaCorrectionClaimRejected, withQaCorrectionClaimRoot,
@@ -87,7 +88,7 @@ export async function assertHeartbeatRecoveryAdmission(db: Db, input: Scope) {
   const [company] = await db.select().from(companies).where(eq(companies.id, input.companyId)).for("share");
   const [agent] = await db.select().from(agents).where(and(eq(agents.id, input.agentId), eq(agents.companyId, input.companyId))).for("share");
   if (!company || !agent || budgetBlockers(company).length || budgetBlockers(agent).length) throw conflict("heartbeat_workflow_budget_hard_stop");
-  if (["paused", "terminated", "pending_approval"].includes(agent.status)) throw conflict("heartbeat_agent_not_invokable");
+  if ((AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) throw conflict("heartbeat_agent_not_invokable");
   const block = await budgetService(db).getInvocationBlock(input.companyId, input.agentId, {
     issueId: input.issueId ?? text(context.issueId), projectId: text(context.projectId),
   });
@@ -98,7 +99,7 @@ export async function assertHeartbeatRecoveryAdmission(db: Db, input: Scope) {
 async function claimWithinAdmission(t: Db, run: typeof heartbeatRuns.$inferSelect, claimedAt: Date,
   pause: PauseChildAdmission | null) {
   const [agent] = await t.select().from(agents).where(eq(agents.id, run.agentId));
-  if (!agent || ["paused", "terminated", "pending_approval"].includes(agent.status)) throw conflict("Cancelled because the agent is not invokable");
+  if (!agent || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) throw conflict("Cancelled because the agent is not invokable");
   const context = record(run.contextSnapshot);
   const block = await budgetService(t).getInvocationBlock(run.companyId, run.agentId, { issueId: text(context.issueId), projectId: text(context.projectId) });
   if (block) throw conflict(block.reason);
@@ -358,11 +359,12 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
   let stopped = false;
   let refresh = false;
   let tailDone = false;
-  // [rework r2 item 3 / rework r3] wake 승격 중 던져진 첫 비-제어신호 오류(객체 래핑으로 throw undefined 구분).
+  // [rework r2 item 3 / rework r3 / S1-5] wake·꼬리 승격 중 던져진 첫 비-제어신호 오류(객체 래핑으로 throw undefined 구분).
   //   재던짐은 클레임된 run 이 없을 때만 한다 — claimed run 이 있는 채로 던지면 호출자의
   //   catch 경로가 run 을 running 인 채 실행 없이 버리고 pacing 자리까지 샌다. 병합 순서로
   //   wake 가 run 앞에 와도 하나의 실패 wake 가 뒤 항목을 막지 않게 하는 취지(r2)는 유지된다.
   let wakePromotionFailure: { error: unknown } | null = null;
+  let tailPromotionFailed = false; // [S1-5] 꼬리 실패 전용 표시 — wakePromotionFailure 는 walk 중 실패로 채워질 수 있어 추론하지 않는다.
 
   const recordOutcome = (result: ClaimOutcome) => {
     if (result.kind === "claimed") { claimed.push(result.run); return; }
@@ -453,20 +455,31 @@ export async function claimAvailableHeartbeatRuns(deps: QueueClaims, slots: numb
       if (stopped || claimed.length >= slots || promotions >= slots || waitingBlocked >= slots) break;
       // [rework r2 item 2] 읽기 창은 기준처럼 4×남은 슬롯으로 유지한다(증분 승격 limit=1 과 별개).
       //   창을 넘기지 않으면 막힌 deferred wake 4개 뒤의 claimable 5번째를 슬롯 2개에서 못 읽는다.
-      const [run] = await deps.promoteTail(1, (slots - claimed.length) * 4);
+      // [S1-5] 꼬리 승격의 일시적 오류도 wake(r2 item 3)과 같은 격리: 제어 신호는 즉시 전파하고 나머지는
+      //   경고 후 꼬리만 멈춘다 — refresh 재읽기는 tailPromotionFailed 가, 재던짐·반환은 exit 계약이 정한다.
+      let run: Run | undefined;
+      try {
+        [run] = await deps.promoteTail(1, (slots - claimed.length) * 4);
+      } catch (error) {
+        if (isQaCorrectionRootOwnerRequired(error)) throw error;
+        logger.warn({ err: error }, "heartbeat_queue_tail_promotion_failed");
+        if (!wakePromotionFailure) wakePromotionFailure = { error };
+        tailPromotionFailed = true;
+        break;
+      }
       if (!run) break;
       promotions += 1;
       deps.publish(run);
       await claimItem(run);
     }
-    if (refresh) continue; // tail 클레임 중 refresh — 다시 run 을 읽어 마저 시도한다.
+    if (refresh && !tailPromotionFailed) continue; // tail 클레임 중 refresh — 다시 run 을 읽어 마저 시도한다(꼬리 승격 실패 후 재읽기는 막는다).
     break;
   }
   // [rework r3] claimed run 이 있으면 재던지지 않고 정상 반환한다: 호출자(startNextQueuedRunForAgent)
   //   의 catch 는 프로브만 반납하고 executeRun 루프에 도달하지 않으므로, 재던지면 이미 running 으로
   //   클레임된 run 이 실행 없이 버려지고 실행 경로에서만 놓아주는 pacing 자리(만료 없음)까지 샌다.
-  //   경고는 tryPromoteWake 에서 이미 기록했다. 클레임된 run 이 없을 때만 기준처럼 재던져,
-  //   호출자가 실패 wake 를 failed 로 처리하는 기존 보호(promoteOrphanCandidates 등)를 유지한다.
+  //   경고는 tryPromoteWake 와 꼬리 가드(S1-5)에서 이미 기록한다. 클레임된 run 이 없을 때만 기준처럼
+  //   첫 오류를 재던져, 호출자가 실패 승격(wake/꼬리)을 failed 로 처리하는 기존 보호(promoteOrphanCandidates 등)를 유지한다.
   if (wakePromotionFailure && claimed.length === 0) throw wakePromotionFailure.error;
   return claimed;
 }

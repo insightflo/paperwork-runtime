@@ -117,6 +117,35 @@ describe("buildHumanWaitDecisionInput", () => {
     expect(input.definition.selection).toEqual({ min: 1, max: 1 });
   });
 
+  it("labels the submit action 'Submit' independently of default and custom option labels", () => {
+    const defaults = buildHumanWaitDecisionInput(cardParams());
+    expect(defaults.definition.actions[0]).toMatchObject({ id: "submit", label: "Submit" });
+
+    const custom = buildHumanWaitDecisionInput(cardParams({
+      decisionTemplate: { approvalLabel: "승인", rejectLabel: "거절" },
+    }));
+    expect(custom.definition.options.map((option) => option.label)).toEqual(["승인", "거절"]);
+    expect(custom.definition.actions[0]).toMatchObject({ id: "submit", label: "Submit" });
+  });
+
+  it("labels the submit action '제출' for Korean language without changing options", () => {
+    const defaults = buildHumanWaitDecisionInput(cardParams(), "ko");
+    expect(defaults.definition.options.map((option) => option.label)).toEqual(["Approve", "Reject"]);
+    expect(defaults.definition.actions[0]).toMatchObject({ id: "submit", label: "제출" });
+
+    const custom = buildHumanWaitDecisionInput(cardParams({
+      decisionTemplate: { approvalLabel: "승인", rejectLabel: "거절" },
+    }), "ko");
+    expect(custom.definition.options.map((option) => option.label)).toEqual(["승인", "거절"]);
+    expect(custom.definition.actions[0]).toMatchObject({ id: "submit", label: "제출" });
+
+    const oneOption = buildHumanWaitDecisionInput(cardParams({
+      decisionTemplate: { allowReject: false },
+    }), "ko");
+    expect(oneOption.definition.options.map((option) => option.id)).toEqual(["approve"]);
+    expect(oneOption.definition.actions[0]).toMatchObject({ id: "submit", label: "제출" });
+  });
+
   it("maps requiredRole and timeoutMinutes into structured option facts", () => {
     const input = buildHumanWaitDecisionInput(cardParams({
       decisionTemplate: { requiredRole: "compliance-lead", timeoutMinutes: 90 },
@@ -166,9 +195,14 @@ describeDb("ensureHumanWaitDecisionCard", () => {
     await db.delete(companies);
   });
 
-  async function seedCompany(): Promise<string> {
+  async function seedCompany(language?: string): Promise<string> {
     const id = randomUUID();
-    await db.insert(companies).values({ id, name: "HW", issuePrefix: `H${id.slice(0, 4)}` });
+    await db.insert(companies).values({
+      id,
+      name: "HW",
+      issuePrefix: `H${id.slice(0, 4)}`,
+      ...(language != null ? { defaultLanguage: language } : {}),
+    });
     return id;
   }
 
@@ -203,5 +237,64 @@ describeDb("ensureHumanWaitDecisionCard", () => {
     expect(rows).toHaveLength(2);
     const persistedGeneration = (first.card.sourceContext as { targetSnapshot?: { executionGeneration?: number } }).targetSnapshot;
     expect(persistedGeneration).toEqual({ executionGeneration: 1 });
+  });
+
+  it("labels the submit action in the company system language while keeping template options", async () => {
+    const koCompany = await seedCompany("ko");
+    const koInput = buildHumanWaitDecisionInput(cardParams({
+      companyId: koCompany,
+      decisionTemplate: { approvalLabel: "승인", rejectLabel: "거절" },
+    }));
+    const ko = await ensureHumanWaitDecisionCard(db, koInput);
+    expect(ko.created).toBe(true);
+    expect(ko.card.requestKey).toBe(koInput.requestKey);
+    expect(ko.card.definition.options.map((option) => option.label)).toEqual(["승인", "거절"]);
+    expect(ko.card.definition.actions[0]).toMatchObject({ id: "submit", label: "제출", outcome: "submit" });
+
+    const enCompany = await seedCompany("en");
+    const en = await ensureHumanWaitDecisionCard(db, buildHumanWaitDecisionInput(cardParams({
+      companyId: enCompany,
+      decisionTemplate: { approvalLabel: "승인", rejectLabel: "거절" },
+    })));
+    expect(en.created).toBe(true);
+    expect(en.card.definition.actions[0]).toMatchObject({ id: "submit", label: "Submit" });
+
+    const oneOption = await ensureHumanWaitDecisionCard(db, buildHumanWaitDecisionInput(cardParams({
+      companyId: koCompany,
+      decisionTemplate: { allowReject: false },
+    })));
+    expect(oneOption.card.definition.options.map((option) => option.id)).toEqual(["approve"]);
+    expect(oneOption.card.definition.actions[0]).toMatchObject({ id: "submit", label: "제출" });
+  });
+
+  it("reuses a pending card created with the old submit label without duplicating or rejecting it", async () => {
+    const companyId = await seedCompany("ko");
+    const params = cardParams({
+      companyId,
+      decisionTemplate: { approvalLabel: "승인", rejectLabel: "거절" },
+    });
+    const built = buildHumanWaitDecisionInput(params);
+    // 구 서버가 남긴 카드: 제출 액션 라벨이 승인 선택지 라벨("승인")과 같았다.
+    const { companyId: oldCompanyId, ...oldCreate } = {
+      ...built,
+      definition: {
+        ...built.definition,
+        actions: built.definition.actions.map((action) => ({ ...action, label: "승인" })),
+      },
+    };
+    const { input: oldValidated, requestHash } = validateAndHashOperatorDecisionCreate(oldCreate);
+    const [oldCard] = await db.insert(operatorDecisions).values({
+      companyId: oldCompanyId, ...oldValidated, requestHash,
+    }).returning();
+    expect(oldCard.definition.actions[0]).toMatchObject({ id: "submit", label: "승인" });
+
+    const replay = await ensureHumanWaitDecisionCard(db, buildHumanWaitDecisionInput(params));
+    expect(replay.created).toBe(false);
+    expect(replay.card.id).toBe(oldCard.id);
+    expect(replay.card.status).toBe("pending");
+    expect(replay.card.result).toBeNull();
+    expect(replay.card.definition.actions[0]).toMatchObject({ id: "submit", label: "승인" });
+    const rows = await db.select().from(operatorDecisions);
+    expect(rows).toHaveLength(1);
   });
 });

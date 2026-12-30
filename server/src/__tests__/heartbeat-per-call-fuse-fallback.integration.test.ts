@@ -261,7 +261,7 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
     await invokeAndSettle(db, exhausted);
     const exhaustedSecond = await invokeAndSettle(db, exhausted, { fallbackAttempt: 1 });
     expect(await successorsOf(db, exhaustedSecond.run.id)).toHaveLength(0);
-    const suppressedEvents = await waitForRunEvent(db, exhaustedSecond.run.id, (e) => e.message?.includes("adapter fallback suppressed"));
+    const suppressedEvents = await waitForRunEvent(db, exhaustedSecond.run.id, (e) => e.message?.includes("adapter fallback suppressed") ?? false);
     expect(suppressedEvents.some((e) => e.message?.includes("adapter fallback suppressed"))).toBe(true);
   });
 

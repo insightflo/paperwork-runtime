@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, heartbeatRuns, withTxTimeout, type Db } from "@paperwork/db";
+import { AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import { notifyHeartbeatRunTerminalObservability } from "./heartbeat-queue-lifecycle.js";
 import { logger } from "../middleware/logger.js";
 import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
@@ -106,7 +107,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
     for (const request of candidates) {
       if (attempted.has(request.agentId)) continue;
       const [agent] = await deps.db.select().from(agents).where(and(eq(agents.id, request.agentId), eq(agents.companyId, request.companyId))).limit(1);
-      if (!agent || ["paused", "terminated", "pending_approval"].includes(agent.status)) continue;
+      if (!agent || (AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(agent.status)) continue;
       const slots = deps.maxConcurrentRuns(agent) - await deps.countActiveRunsForAgent(agent.id);
       if (slots <= 0) continue;
       try {

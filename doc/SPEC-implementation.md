@@ -325,6 +325,65 @@ The same consumer row then pins a newly verified official product; manual status
 counter edits alone cannot authorize replacement. Reset and pin writers share scoped
 row locks. Ordinary no-seed pin behavior and manual-resume behavior are unchanged.
 
+### 6.4.4 Completed-mission plan promotion to reusable workflow
+
+`POST /api/companies/:companyId/missions/:missionId/plan/promote-workflow`
+promotes a completed ad-hoc mission's PAQO execution graph into a reusable draft
+workflow definition. The route is board-only: agent keys are rejected, and board
+actors must also pass company write access (active membership at role `member` or
+higher; local implicit and instance-admin actors bypass). The request body is a
+strict `{ name?, description? }` (`name` trimmed to 1-200 chars, `description`
+trimmed to at most 2000); a missing or empty body is treated as `{}` and unknown
+keys fail with `400`.
+
+Promotion is create-only — it never updates or deletes existing definitions,
+schedules, or runs — and fails closed through five structured gates that read only
+table rows, never comments or prose:
+
+1. The mission exists in the company scope with status `completed` (`404` missing,
+   `409 mission_not_completed`).
+2. The latest mission plan artifact (highest revision, status-agnostic because
+   terminal cleanup flips plans to `completed`) carries both the `paqoWorkflow`
+   ref (non-null `workflowDefinitionId` and `workflowRunId`) and the PLAN-QA ref;
+   a missing or incomplete ref fails closed with `409`.
+3. Post-completion structured PLAN-QA PASS: the QA issue's
+   `qualityPlanQaBinding` marker must parse with the canonical marker schema
+   (raw-but-unparseable or superseded markers are `409`), and the latest
+   structured verdict row matching the mission, plan-QA issue, and `decisionHash`
+   with `sourceCommentId IS NULL` must be `pass` (`409` otherwise). Comment-derived
+   verdict rows are display-only and never authorize promotion.
+4. The referenced PAQO run exists in the same company and mission with `workflowId`
+   exactly equal to the referenced definition id and status `completed` (`409`).
+5. The referenced immutable definition exists with `sourceKind = 'paqo'` (`409`),
+   and its step graph is non-empty with at least one `qa` step
+   (`422 mission_plan_promote_steps_missing_qa`).
+
+On success the server creates a new `workflow_definitions` row as a paused,
+unscheduled, mission-unbound draft: `status = 'paused'`, `schedule = null`,
+`missionId = null`, `sourceKind = 'mission_plan_promote'`, `executionMode =
+'static_dag'`, the canonical PAQO `definitionHash` computed over the
+already-normalized steps (re-normalization is a fixed point), and
+`legacyMetadata.promotedFrom` storing `{ missionId, workflowDefinitionId,
+workflowRunId }` lineage. The name defaults to `` `${mission.title} (Workflow)` ``
+when omitted; the description falls back to the request value, then the source
+PAQO description, then the mission description. Creation records revision `number = 1` with
+source `create` and the requesting actor (`agentId`/`userId`) inside the creation
+transaction. The scheduler never picks up the draft (candidates require
+`status = 'active'` with a schedule); operators review and activate it through
+`PATCH /workflows/:workflowId`.
+
+Responses are `201` (created) or `200` (reused) with the serialized definition, a
+`reused` flag, and the source definition/run ids. Idempotency is app-level
+sequential best-effort: a repeat POST finds the oldest non-archived
+`(companyId, sourceKind, definitionHash)` draft and reuses it, returning the
+stored `promotedFrom` lineage. Because such drafts are `missionId IS NULL` rows
+without a database unique constraint, concurrent POSTs may create duplicate rows;
+only sequential idempotency is guaranteed. The mutation writes a metadata-only
+activity log entry (`mission.plan_promoted_workflow`) recording the mission,
+source and promoted definition ids, step count, and reused flag. Other failures
+use the shared error semantics: `400` validation, `403` auth, `404` mission
+missing, `409` gate conflicts, `422` QA-step violation.
+
 ## 6.5 Cross-Company Mission Delegation
 
 Cross-company collaboration is mission-scoped, not issue-mirror scoped. A source

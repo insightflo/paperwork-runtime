@@ -25,7 +25,7 @@ import { registerWorkflowArtifact } from "../services/workflow/agent-api.js";
 import { executeStepCloseoutTool } from "../services/workflow/step-closeout-tool.js";
 import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
-import { expectNoStepCloseout, invokeStepCloseout, seedStepCloseoutWorld, stepCloseoutProducts } from "./helpers/step-closeout-scenario.js";
+import { expectNoStepCloseout, invokeStepCloseout, seedStepCloseoutWorld, stepCloseoutProducts, submitStepCloseoutVerdict } from "./helpers/step-closeout-scenario.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -60,7 +60,8 @@ describeDb("step-closeout workProduct registration", () => {
 
   afterAll(async () => { await tempDb?.cleanup(); });
 
-  const seed = (options: { required?: boolean; contract?: boolean } = {}) => seedStepCloseoutWorld(db, tempDirs, options);
+  const seed = (options: { required?: boolean; contract?: boolean; qaCandidate?: boolean } = {}) =>
+    seedStepCloseoutWorld(db, tempDirs, options);
   const invoke = (w: Awaited<ReturnType<typeof seed>>, parameters: Record<string, unknown>) => invokeStepCloseout(db, w, parameters);
   const products = (w: Awaited<ReturnType<typeof seed>>) => stepCloseoutProducts(db, w);
   const expectNoCloseout = (w: Awaited<ReturnType<typeof seed>>) => expectNoStepCloseout(db, w);
@@ -229,6 +230,50 @@ describeDb("step-closeout workProduct registration", () => {
     const results = await Promise.all([invoke(w, { artifactPaths: [artifact] }), invoke(w, { artifactPaths: [artifact] })]);
     expect(results.map((result) => result.status)).toEqual([200, 200]);
     expect(await products(w)).toHaveLength(1);
+  });
+
+  it("rejects a QA candidate done closeout without an official verdict before any writes", async () => {
+    const w = await seed({ qaCandidate: true });
+    const result = await invoke(w, { status: "done", comment: "must not persist" });
+    expect(result).toMatchObject({ status: 422, body: { error: "step_closeout_verdict_required" } });
+    await expectNoCloseout(w);
+  });
+
+  it("rejects a QA candidate done closeout whose latest official verdict is insufficient_evidence", async () => {
+    const w = await seed({ qaCandidate: true });
+    await submitStepCloseoutVerdict(db, w, "insufficient_evidence");
+    const result = await invoke(w, { status: "done" });
+    expect(result).toMatchObject({ status: 422, body: { error: "step_closeout_verdict_required" } });
+    await expectNoCloseout(w);
+  });
+
+  it.each(["pass", "request_changes"] as const)("completes a QA candidate done closeout after a %s verdict", async (verdict) => {
+    const w = await seed({ qaCandidate: true, required: false });
+    await submitStepCloseoutVerdict(db, w, verdict);
+    expect((await invoke(w, { status: "done" })).status).toBe(200);
+    expect((await db.select().from(issues).where(eq(issues.id, w.issue)))[0]?.status).toBe("done");
+    expect((await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, w.stepRun)))[0]?.status).toBe("completed");
+  });
+
+  it("still allows a QA candidate without a verdict to move its issue to review", async () => {
+    const w = await seed({ qaCandidate: true, required: false });
+    expect((await invoke(w, { status: "in_review" })).status).toBe(200);
+    expect((await db.select().from(issues).where(eq(issues.id, w.issue)))[0]?.status).toBe("in_review");
+    expect((await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, w.stepRun)))[0]?.status).toBe("running");
+  });
+
+  it("keeps an already-done QA candidate idempotent on re-closeout without re-checking the verdict", async () => {
+    const w = await seed({ qaCandidate: true, required: false });
+    await submitStepCloseoutVerdict(db, w, "pass");
+    expect((await invoke(w, { status: "done" })).status).toBe(200);
+    expect((await invoke(w, { status: "done" })).status).toBe(200);
+    expect((await db.select().from(issues).where(eq(issues.id, w.issue)))[0]?.status).toBe("done");
+  });
+
+  it("leaves a non-QA step done closeout unchanged without any verdict", async () => {
+    const w = await seed({ required: false });
+    expect((await invoke(w, { status: "done" })).status).toBe(200);
+    expect((await db.select().from(issues).where(eq(issues.id, w.issue)))[0]?.status).toBe("done");
   });
 
   it("documents why POST /workflow/complete cannot use the registration helper", async () => {

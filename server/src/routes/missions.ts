@@ -19,6 +19,7 @@
  */
 import { Router } from "express";
 import { mountMissionRevisionStart } from "./mission-revision-start.js";
+import { mountMissionPlanPromotion } from "./mission-plan-promotion.js";
 import { heartbeatRuns, type Db } from "@paperwork/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { missionService } from "../services/missions.js";
@@ -924,5 +925,7 @@ export function missionRoutes(db: Db) { const router = Router();
     res.send(html);
   });
 
-  mountMissionRevisionStart(router, db); return router;
+  mountMissionRevisionStart(router, db);
+  mountMissionPlanPromotion(router, db);
+  return router;
 }

@@ -11,6 +11,7 @@
 //   tool recovery no_op 처리). 카드 생성: mission-owner-human-input-card.ts(moi1:{eventId} 멱등).
 // [수정시 주의] 마커/claim 키는 (company, owner-action, 결정종류, 대상) 조합으로만 구성 — 특정
 //   이슈 하드코딩 금지. 살아있는 대상 재시도·owner 수동 결정 자유·감시 주기는 이 모듈이 바꾸지 않는다.
+import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { issues, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
@@ -26,6 +27,12 @@ import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit
 import { canEmitSystemBackstopCard, preBackstopScopeKey } from "./dead-target-owner-liveness.js";
 
 export { hasNewerActiveMissionWorkflowRun };
+
+/** [S2-5 rework 1] 종결 카드 재개약용 호출자 실패 근거의 해시 — findNewDeadTargetGenerationAfter
+ *  근거와 같은 성격(결정적, 동일 근거면 같은 세대키)으로 만든다. */
+function hashNewFailureEvidence(evidence: { id: string; observedAt: Date }): string {
+  return createHash("sha256").update(`${evidence.id}:${evidence.observedAt.toISOString()}`).digest("hex").slice(0, 16);
+}
 
 export const OWNER_DECISION_NOT_APPLIED_EVENT = "mission_owner_decision_not_applied";
 export const OWNER_DEAD_TARGET_ESCALATION_EVENT = "mission_owner_dead_target_escalation";
@@ -124,6 +131,12 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
   readonly sourceIssueId: string | null;
   readonly workflowRunId?: string | null;
   readonly failureObservedAt?: Date | null;
+  /** [S2-5 rework 1] 종결 카드 재개약 근거: claimed 카드가 종결됐고 findNewDeadTargetGenerationAfter
+ *    근거(terminal run·not_applied)가 비어 있을 때, 이 관측이 종결 시각보다 나중이면 :after: 세대를
+ *    이 근거로 연다. null(기본)이면 기존 동작 그대로 — 다른 호출자는 영향 없다. live 경로의 native
+ *    workflow run 은 running 을 유지해 failed row 가 없으므로, 모듈이 마지막 transient 실패
+ *    run(id·관측 시각)을 넘긴다. 종결 이후의 실패만 인정한다. */
+  readonly newFailureEvidence?: { id: string; observedAt: Date } | null;
   readonly now?: Date;
   readonly reason: string;
   readonly evidence: string;
@@ -243,14 +256,18 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     } else if (existing.cardStatus === "pending") {
       return { ensured: true, reason: "card-exists" };
     } else {
-      // 카드가 resolved/cancelled 로 종결됐다 — 그 종결 이후의 새 실패 신호(terminal run 또는
-      //   not_applied 마커)가 있을 때만 `:after:` 세대키로 새 에스컬레이션·카드를 연다.
-      const genHash = await findNewDeadTargetGenerationAfter(db, {
+      // 카드가 resolved/cancelled 로 종결됐다 — 그 종결 이후의 새 실패 신호(terminal run, not_applied
+      //   마커, 또는 호출자의 newFailureEvidence)가 있을 때만 `:after:` 세대키로 새 에스컬레이션·
+      //   카드를 연다. newFailureEvidence 는 종결 시각보다 나중에 관측된 실패만 인정한다.
+      const cutoffAt = existing.cardResolvedAt ?? existing.eventCreatedAt;
+      const genHash = (await findNewDeadTargetGenerationAfter(db, {
         companyId: input.companyId,
         missionId: input.missionId,
         ownerActionIssueId: input.ownerActionIssueId,
-        cutoffAt: existing.cardResolvedAt ?? existing.eventCreatedAt,
-      });
+        cutoffAt,
+      })) ?? (input.newFailureEvidence && input.newFailureEvidence.observedAt.getTime() > cutoffAt.getTime()
+        ? hashNewFailureEvidence(input.newFailureEvidence)
+        : null);
       if (!genHash) return { ensured: false, reason: "card-already-resolved" };
       const reclaimed = await db
         .insert(workflowTransitionEvents)

@@ -31,7 +31,7 @@ import { recoverTerminalRun } from "../services/workflow/run-recovery-authority.
 import { cancelWorkflowRunWithCleanup, cancelMissionWorkflowRuns } from "../services/workflow/workflow-cancellation.js";
 import { commitPauseInvalidation } from "../services/heartbeat-pause-invalidation.js";
 import { withQaCorrectionExecutionRoot } from "../services/workflow/control-flow/qa-correction-claim-root.js";
-import { createReplacementRootNotifications } from "../services/issue-assignment-wakeup.js";
+import { createReplacementRootNotifications, withReplacementRootNotificationDb } from "../services/issue-assignment-wakeup.js";
 import {
   QA_REMEDIATION_SUPERSEDED_EVENT_TYPE,
   isQaRemediationPreparationSuperseded,
@@ -39,7 +39,8 @@ import {
 } from "../services/workflow/control-flow/qa-remediation-superseded.js";
 import { parseQaRemediationPreparation, qaRemediationPreparationKey } from "../services/workflow/control-flow/qa-remediation-preparation-contract.js";
 import { hashQaCorrectionPayload } from "../services/workflow/control-flow/qa-correction-contract.js";
-import { legacyQaRemediationRefireWakeKey } from "../services/workflow/control-flow/qa-remediation-completion.js";
+import { QA_REMEDIATION_COMPLETION_EVENT_TYPE, completeQaRemediationReservation, legacyQaRemediationRefireWakeKey,
+  qaRemediationCompletionKey, qaRemediationRefireV2WakeKey } from "../services/workflow/control-flow/qa-remediation-completion.js";
 import { createQaFileOwnerRuntime } from "../services/workflow/control-flow/qa-remediation-runtime.js";
 import type { QaRemediationSharedAdmissionRuntime } from "../services/workflow/control-flow/qa-remediation-admission-root.js";
 import { WORKFLOW_ATTEMPT_PROOF_KEY } from "../services/heartbeat-finalization/workflow-attempt-proof.js";
@@ -291,6 +292,34 @@ describeEP("qa remediation superseded admission (stage 1a)", () => {
     ));
   }
 
+  // [CANCEL-COMPLETED-RESERVATION] describe 전체가 공유하는 setStatus 기록기 — 서비스가 주입하는
+  //   StatusWriter 계약(기대 상태 안에서만 취소로 전이)을 그대로 흉내 낸다.
+  const setStatus = vi.fn(async (tx: Db, id: string, status: string,
+    patch: Partial<typeof heartbeatRuns.$inferInsert>, options: { expectedStatuses: string[] }) => {
+    const { inArray } = await import("drizzle-orm");
+    const [updated] = await tx.update(heartbeatRuns).set({ status, ...patch, updatedAt: new Date() })
+      .where(and(eq(heartbeatRuns.id, id), inArray(heartbeatRuns.status, options.expectedStatuses)))
+      .returning();
+    return updated ?? null;
+  });
+
+  /** 실제 완료 API 로 예약을 정산한다(파일 bytes 는 발행된 after 상태가 된다). */
+  async function settleCompletion(ctx: Awaited<ReturnType<typeof seed>>) {
+    await writeFile(ctx.file, AFTER, "utf8");
+    const preparation = parseQaRemediationPreparation(ctx.preparation);
+    await db.transaction(tx => withReplacementRootNotificationDb(tx, createReplacementRootNotifications(),
+      () => completeQaRemediationReservation(tx, { preparation,
+        publication: { files: [{ file: ctx.file, status: "applied" as const, detail: "test publication" }] } })));
+    return preparation;
+  }
+
+  /** pending/corrupt 예약은 종료 요청이 여전히 409 로 붙잡힌다(fail-closed 보존). */
+  async function expectHeldUnproven(ctx: Awaited<ReturnType<typeof seed>>) {
+    await expect(commitPauseInvalidation(db, { kind: "run", id: ctx.activeNewCycleRunId! },
+      "user_cancel", "completed reservation hold test", setStatus))
+      .rejects.toMatchObject({ message: "heartbeat_pause_revocation_scope_unproven", status: 409 });
+  }
+
   it("(a) rerun + sync succeed for a superseded reservation, the marker is committed, and (c) file bytes stay untouched", async () => {
     const ctx = await seed();
     const rerun = await rerunCheckpointStep(db, { companyId: ctx.companyId, runId: ctx.workflowRunId,
@@ -330,14 +359,6 @@ describeEP("qa remediation superseded admission (stage 1a)", () => {
 
   it("(b2) pause invalidation and mission cancel end cancelled for a superseded reservation", async () => {
     const ctx = await seed({ newCycleRunningProducer: true });
-    const setStatus = vi.fn(async (tx: Db, id: string, status: string,
-      patch: Partial<typeof heartbeatRuns.$inferInsert>, options: { expectedStatuses: string[] }) => {
-      const { inArray } = await import("drizzle-orm");
-      const [updated] = await tx.update(heartbeatRuns).set({ status, ...patch, updatedAt: new Date() })
-        .where(and(eq(heartbeatRuns.id, id), inArray(heartbeatRuns.status, options.expectedStatuses)))
-        .returning();
-      return updated ?? null;
-    });
     // [RED 지점] 오늘날 코드: discoverRevocationPreparations 의 버전 검사가
     //   heartbeat_pause_revocation_scope_unproven 을 던져 mission cancel 이 갇힌다.
     const committed = await commitPauseInvalidation(db, { kind: "run", id: ctx.activeNewCycleRunId! },
@@ -356,6 +377,70 @@ describeEP("qa remediation superseded admission (stage 1a)", () => {
       .where(eq(missions.id, ctx.missionId));
     const [missionAfter] = await db.select().from(missions).where(eq(missions.id, ctx.missionId));
     expect(missionAfter?.status).toBe("cancelled");
+  }, 120_000);
+
+  // ── [CANCEL-COMPLETED-RESERVATION] 완료된(completed) 예약은 취소를 붙잡지 않는다 ──
+  //   양성: 증명된 완료(실제 완료 API 정산)가 있으면 남은 취소 잔여가 없다(inventoryForRun 의
+  //   settled 제외와 같은 배치). 음성: 양성 픽스처에서 정확히 한 조건만 뒤집고 전부 여전히 409.
+
+  it("(b3) pause invalidation cancels the new-cycle run for a proven completed reservation (version clause)", async () => {
+    // (a1) 버전 조항(:164): 권한 버전만 3으로 옮기고(소진 사슬 없는 이동 — 스텝 행은 gen 0 그대로라
+    //   sameAttempt 는 통과) 완료 판독보다 앞선 버전 검사가 취소를 갇힌다.
+    const ctx = await seed({ newCycleRunningProducer: true, resume: false });
+    await settleCompletion(ctx);
+    // [RED 지점] 오늘날 코드: heartbeat_pause_revocation_scope_unproven 으로 취소가 갇힌다.
+    const committed = await commitPauseInvalidation(db, { kind: "run", id: ctx.activeNewCycleRunId! },
+      "user_cancel", "completed reservation cancel test", setStatus);
+    expect(committed.changed).toHaveLength(1);
+    expect(committed.changed[0]!.original.id).toBe(ctx.activeNewCycleRunId);
+    const [cancelled] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, ctx.activeNewCycleRunId!));
+    expect(cancelled?.status).toBe("cancelled");
+    // 완료된 발행은 취소가 되돌리지 않는다(bytes 는 after 그대로).
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(ctx.file, "utf8")).toBe(AFTER);
+  }, 120_000);
+
+  it("(b3-gen) same cancel freedom when only the producer attempt generation advanced (generation clause)", async () => {
+    // (a2) 세대 조항(:165): 권한 버전은 예약과 같게(2) 두고 producer 스텝 시도를 gen 1/retry 1 로
+    //   올려 sameAttempt 만 튕기게 한다(버전 조항은 통과). 증명된 완료가 있으면 역시 취소된다.
+    const ctx = await seed({ newCycleRunningProducer: true, resume: false });
+    await db.update(workflowRuns).set({ dispatchAuthorityVersion: 2 }).where(eq(workflowRuns.id, ctx.workflowRunId));
+    await db.update(workflowStepRuns).set({ executionGeneration: 1, retryCount: 1 })
+      .where(eq(workflowStepRuns.id, ctx.producerStep.id));
+    await settleCompletion(ctx);
+    const committed = await commitPauseInvalidation(db, { kind: "run", id: ctx.activeNewCycleRunId! },
+      "user_cancel", "completed reservation cancel test", setStatus);
+    expect(committed.changed).toHaveLength(1);
+    expect(committed.changed[0]!.original.id).toBe(ctx.activeNewCycleRunId);
+    const [cancelled] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, ctx.activeNewCycleRunId!));
+    expect(cancelled?.status).toBe("cancelled");
+  }, 120_000);
+
+  it("(b3-pending) a pending twin without the completion row still holds unproven", async () => {
+    // (b) (b3) 에서 완료 행 하나만 뺀 pending twin — bytes 는 after(조건 5 로 superseded 아님).
+    const ctx = await seed({ newCycleRunningProducer: true, fileAlreadyAfter: true, resume: false });
+    await expectHeldUnproven(ctx);
+  }, 120_000);
+
+  it("(b3-key) a completion row with a mismatched idempotency key still holds unproven", async () => {
+    // (c1) 정산 후 완료 행의 idempotencyKey 만 다른 verdict id 로 뒤섞는다(키 불일치).
+    const ctx = await seed({ newCycleRunningProducer: true, resume: false });
+    const preparation = await settleCompletion(ctx);
+    const wrong = { ...preparation, verdicts: [{ ...preparation.verdicts[0]!, eventId: randomUUID() }] };
+    await db.update(workflowTransitionEvents).set({ idempotencyKey: qaRemediationCompletionKey(wrong) })
+      .where(and(eq(workflowTransitionEvents.companyId, ctx.companyId),
+        eq(workflowTransitionEvents.eventType, QA_REMEDIATION_COMPLETION_EVENT_TYPE)));
+    await expectHeldUnproven(ctx);
+  }, 120_000);
+
+  it("(b3-evidence) a well-keyed completion with broken evidence still holds unproven", async () => {
+    // (c2) 올바른 키의 완료 행이라도 증거가 깨졌으면(정산 후 refire wake 행 삭제) 여전히 409.
+    const ctx = await seed({ newCycleRunningProducer: true, resume: false });
+    const preparation = await settleCompletion(ctx);
+    await db.delete(agentWakeupRequests).where(and(eq(agentWakeupRequests.companyId, ctx.companyId),
+      eq(agentWakeupRequests.idempotencyKey, qaRemediationRefireV2WakeKey(preparation,
+        preparation.verdicts[0]!.qa.stepRunId, preparation.verdicts[0]!.eventId))));
+    await expectHeldUnproven(ctx);
   }, 120_000);
 
   it("superseded plus a RUNNING new-cycle producer run still admits the new producer claim and adapter start", async () => {

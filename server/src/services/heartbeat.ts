@@ -35,7 +35,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, is, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { withTxTimeout, type Db } from "@paperwork/db";
-import type { BillingType, HeartbeatRunStatus } from "@paperwork/shared";
+import { type BillingType, type HeartbeatRunStatus, AGENT_NON_INVOKABLE_STATUSES } from "@paperwork/shared";
 import {
   agents,
   agentRuntimeState,
@@ -324,7 +324,7 @@ const NONWORKFLOW_EXECUTION_SCOPES = new Set([
 
 
 import { selectQueuedAgentIds, selectDeferredWakeupRequest, failFollowupWake, type HeartbeatFollowupQueueDeps } from "./heartbeat-followup-queue.js";
-import { isStoredOperatorDecisionWake, promoteStoredDeferredWakes } from "./heartbeat-stored-recovery-admission.js";
+import { deferredWakeTerminalIssueRejectionError, isStoredOperatorDecisionWake, promoteStoredDeferredWakes } from "./heartbeat-stored-recovery-admission.js";
 import { promoteQueuedWakeupRequest, promoteDeferredWakeupRequest, insertInitialWakeupRun, type HeartbeatFollowupPromotionDeps } from "./heartbeat-followup-promotion.js";
 import { enqueueHeartbeatWakeup, type HeartbeatEnqueueWakeupDeps } from "./heartbeat-enqueue-wakeup.js";
 import { readQaCorrectionWakeRef } from "./work-products/qa-correction-producer-attempt.js";
@@ -658,7 +658,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         pausedAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(and(eq(agents.id, agentId), not(inArray(agents.status, ["paused", "terminated", "pending_approval"]))))
+      .where(and(eq(agents.id, agentId), not(inArray(agents.status, [...AGENT_NON_INVOKABLE_STATUSES]))))
       .returning()
       .then((rows) => rows[0] ?? null);
 
@@ -2071,7 +2071,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       const runningAgent = await db
         .update(agents)
         .set({ status: "running", updatedAt: new Date() })
-        .where(and(eq(agents.id, agent.id), not(inArray(agents.status, ["paused", "terminated", "pending_approval"]))))
+        .where(and(eq(agents.id, agent.id), not(inArray(agents.status, [...AGENT_NON_INVOKABLE_STATUSES]))))
         .returning()
         .then((rows) => rows[0] ?? null);
 
@@ -4954,14 +4954,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           return { promotedRun: null, correctionCandidate: { wakeupRequestId: deferred.id } };
         }
 
-        if (
-          !deferredAgent ||
-          deferredAgent.companyId !== issue.companyId ||
-          deferredAgent.status === "paused" ||
-          deferredAgent.status === "terminated" ||
-          deferredAgent.status === "pending_approval"
-        ) {
-          await failFollowupWake(tx, deferred.id, "Deferred wake could not be promoted: agent is not invokable");
+        // [S1-51] agent 실행 불가와 이슈 terminal 가드를 하나의 reject 사유로 합친다(승격 전 실패는 기존과 같이 continue).
+        const rejectReason = (!!deferredAgent && deferredAgent.companyId === issue.companyId
+          && !(AGENT_NON_INVOKABLE_STATUSES as readonly string[]).includes(deferredAgent.status))
+          ? deferredWakeTerminalIssueRejectionError({ request: deferred, issue,
+            issueRunStartStatuses: followupPromotionDeps.issueRunStartStatuses })
+          : "Deferred wake could not be promoted: agent is not invokable";
+        if (rejectReason) {
+          await failFollowupWake(tx, deferred.id, rejectReason);
           continue;
         }
 
