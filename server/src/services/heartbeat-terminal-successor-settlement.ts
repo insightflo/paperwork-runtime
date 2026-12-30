@@ -39,9 +39,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const held = (reason: string) => ({ kind: "held" as const, reason });
 
-/** [S1-7] 원본 run 이 자신의 재확인(re-request) 행을 남겼고 아직 시도 카운터가 그대로인지 — 드레인 완화 판정. */
+/** [S1-7] 원본 run 이 자신의 재확인(re-request) 행 또는 미제출 차단 행을 남겼고 아직 시도 카운터가 그대로인지 — 드레인 완화 판정. */
 type VerdictRerequestRelaxation = {
   readonly rerequested: boolean;
+  readonly blockedBySource: boolean;
   readonly wakeId: string | null;
   readonly wakeRunId: string | null;
 };
@@ -60,7 +61,18 @@ async function readWorkflowVerdictRerequestRelaxation(
     const details = isRecord(row.details) ? row.details : null;
     return details?.workflowStepRunId === source.workflowStepRunId && details?.generation === source.executionGeneration;
   });
-  if (!rerequested) return { rerequested: false, wakeId: null, wakeRunId: null };
+  // [S1-7 rework 1] 두 번째 미제출: 원본 run 이 이 step run 에 대해 structured 차단 행을 남겼으면
+  //   그 run 의 드레인도 running step 을 수용한다(차단 행은 runId 로 원본에 묶여 있으므로 안전).
+  const blockRows = await readDb.select({ details: activityLog.details }).from(activityLog).where(and(
+    eq(activityLog.companyId, source.companyId), eq(activityLog.entityType, "issue"),
+    eq(activityLog.entityId, source.issueId), eq(activityLog.runId, source.heartbeatRunId),
+    eq(activityLog.action, "issue.workflow_validation_verdict_missing_auto_blocked"),
+  ));
+  const blockedBySource = blockRows.some((row) => {
+    const details = isRecord(row.details) ? row.details : null;
+    return details?.workflowStepRunId === source.workflowStepRunId;
+  });
+  if (!rerequested) return { rerequested: false, blockedBySource, wakeId: null, wakeRunId: null };
   const [wake] = await readDb.select({ id: agentWakeupRequests.id, runId: agentWakeupRequests.runId })
     .from(agentWakeupRequests).where(and(
       eq(agentWakeupRequests.companyId, source.companyId),
@@ -68,7 +80,7 @@ async function readWorkflowVerdictRerequestRelaxation(
         issueId: source.issueId, workflowStepRunId: source.workflowStepRunId, generation: source.executionGeneration,
       })),
     )).limit(1);
-  return { rerequested: true, wakeId: wake?.id ?? null, wakeRunId: wake?.runId ?? null };
+  return { rerequested: true, blockedBySource, wakeId: wake?.id ?? null, wakeRunId: wake?.runId ?? null };
 }
 
 type ReadDb = Pick<Db, "select">;
@@ -106,13 +118,15 @@ export async function readTerminalContinuationSource(eventId: string, readDb: Re
   ));
   const verdictRerequest = await readWorkflowVerdictRerequestRelaxation(readDb, source);
   // [S1-7] verdict re-request relaxation: step status `running` and a dispatch/issue owner bound to
-  //   the verdict-key wake are accepted ONLY while the source run's own re-request row exists and
-  //   the step attempt counters (generation/retry/iteration) are unchanged. No other relaxation.
+  //   the verdict-key wake are accepted ONLY while the source run's own re-request row OR its own
+  //   structured missing-verdict block row for this step run exists and the step attempt counters
+  //   (generation/retry/iteration) are unchanged. No other relaxation.
   const stepAttemptUnchanged = step.retryCount === source.retryCount && step.iterationIndex === source.iterationIndex
     && step.executionGeneration === source.executionGeneration;
   const verdictWakeOwner = verdictRerequest.rerequested && verdictRerequest.wakeRunId !== null;
   const stepStatusOk = step.status === "completed"
-    || (verdictRerequest.rerequested && step.status === "running" && stepAttemptUnchanged);
+    || ((verdictRerequest.rerequested || verdictRerequest.blockedBySource)
+      && step.status === "running" && stepAttemptUnchanged);
   const dispatchOwnerOk = (step.dispatchOwnerHeartbeatRunId === source.heartbeatRunId
     && step.dispatchOwnerWakeupRequestId === source.wakeupRequestId)
     || (verdictWakeOwner && stepAttemptUnchanged && step.dispatchOwnerHeartbeatRunId === verdictRerequest.wakeRunId

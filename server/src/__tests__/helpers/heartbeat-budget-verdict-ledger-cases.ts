@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, like } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { agents, activityLog, agentWakeupRequests, companies, heartbeatRuns, instanceSettings, operatorDecisions, workflowTransitionEvents, issueComments, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { recordWorkflowValidationVerdict } from "../../services/workflow/validation-verdict-ledger.ts";
+import { reconcileWorkflow } from "../../services/workflow/reconciler.js";
 import { createTerminalReleaseManifest, writeTerminalReleaseManifest, TERMINAL_RELEASE_EVENT_TYPE, type TerminalReleaseObligationInput } from "../../services/heartbeat-terminal-release-continuation.js";
 import type { HeartbeatActualDrainIdentity } from "../../services/heartbeat-actual-drain.js";
 import { WORKFLOW_ATTEMPT_PROOF_KEY } from "../../services/heartbeat-finalization/workflow-attempt-proof.js";
@@ -125,6 +126,13 @@ async function setFinalizationFlag(ctx: HeartbeatBudgetCaseContext, enabled: boo
   await ctx.getDb().delete(instanceSettings);
   await ctx.getDb().insert(instanceSettings).values({ singletonKey: "default", experimental: {
     enableHeartbeatFinalizationV1: enabled, enableRunTerminalBoundaryV1: enabled } } as never);
+}
+
+/** [g] 용 공통: 재확인 행을 지워 rerequested 완화를 끈다(차단 행 완화 경계 케이스 전처리). */
+async function deleteRerequestRow(ctx: HeartbeatBudgetCaseContext, w: VerdictWorld) {
+  await ctx.getDb().delete(activityLog).where(and(
+    eq(activityLog.entityId, w.validatorIssueId), eq(activityLog.action, "issue.workflow_validation_verdict_rerequested"),
+  ));
 }
 
 /** [f]/[g] 용: 재확인이 적용된 직후의 내구 상태(v1 run + completed wake + manifest + 영수증)를 직접 시드한다. */
@@ -481,7 +489,7 @@ export function registerHeartbeatVerdictLedgerCases({ getDb, heartbeatService, e
     const db = getDb();
     const ctx = { getDb, heartbeatService, executeSpy, successfulAdapterResult, waitForRunTerminal, waitForIssueStatus };
     ctx.executeSpy.mockImplementation(async () => ctx.successfulAdapterResult());
-    const cases: Array<[string, (t: { w: VerdictWorld }) => Promise<void>]> = [
+    const cases: Array<[string, (t: { w: VerdictWorld; runId: string }) => Promise<void>]> = [
       ["no rerequest activity row", async (t) => {
         await db.delete(activityLog).where(and(
           eq(activityLog.entityId, t.w.validatorIssueId), eq(activityLog.action, "issue.workflow_validation_verdict_rerequested"),
@@ -497,6 +505,30 @@ export function registerHeartbeatVerdictLedgerCases({ getDb, heartbeatService, e
         await ctx.getDb().update(activityLog).set({ runId: otherRunId }).where(and(
           eq(activityLog.entityId, t.w.validatorIssueId), eq(activityLog.action, "issue.workflow_validation_verdict_rerequested"),
         ));
+      }],
+      // [S1-7 rework 1] structured 차단 행 완화는 원본 run·step run 에 정확히 묶인 행만 인정한다.
+      ["missing-verdict block row from another run", async (t) => {
+        await deleteRerequestRow(ctx, t.w);
+        await db.update(workflowStepRuns).set({ status: "running", completedAt: null })
+          .where(eq(workflowStepRuns.id, t.w.validateStepRunId));
+        const otherRunId = randomUUID();
+        await ctx.getDb().insert(heartbeatRuns).values({ id: otherRunId, companyId: t.w.companyId, agentId: t.w.validatorAgentId,
+          issueId: t.w.validatorIssueId, invocationSource: "on_demand", status: "succeeded", processPid: null });
+        await ctx.getDb().insert(activityLog).values({ companyId: t.w.companyId, actorType: "system", actorId: "heartbeat",
+          action: "issue.workflow_validation_verdict_missing_auto_blocked", entityType: "issue", entityId: t.w.validatorIssueId,
+          agentId: t.w.validatorAgentId, runId: otherRunId,
+          details: { previousStatus: "in_progress", nextStatus: "blocked", reason: "workflow_validation_verdict_missing",
+            workflowRunId: t.w.workflowRunId, workflowStepRunId: t.w.validateStepRunId, stepId: "validate-ai-news-note" } });
+      }],
+      ["missing-verdict block row for another step run", async (t) => {
+        await deleteRerequestRow(ctx, t.w);
+        await db.update(workflowStepRuns).set({ status: "running", completedAt: null })
+          .where(eq(workflowStepRuns.id, t.w.validateStepRunId));
+        await ctx.getDb().insert(activityLog).values({ companyId: t.w.companyId, actorType: "system", actorId: "heartbeat",
+          action: "issue.workflow_validation_verdict_missing_auto_blocked", entityType: "issue", entityId: t.w.validatorIssueId,
+          agentId: t.w.validatorAgentId, runId: t.runId,
+          details: { previousStatus: "in_progress", nextStatus: "blocked", reason: "workflow_validation_verdict_missing",
+            workflowRunId: t.w.workflowRunId, workflowStepRunId: randomUUID(), stepId: "send-telegram" } });
       }],
     ];
     for (const [name, mutate] of cases) {
@@ -529,6 +561,14 @@ export function registerHeartbeatVerdictLedgerCases({ getDb, heartbeatService, e
       expect(blocks[0]!.runId, `markDone=${markDone}`).toBe(second.id);
       expect(await verdictWakes(ctx, w), `markDone=${markDone}`).toHaveLength(1);  // 세 번째 웨이크 없음
       expect((await rerequestActivities(ctx, w)).filter(row => row.runId === second.id), `markDone=${markDone}`).toHaveLength(0);
+      // [S1-7 rework 1·P1] 두 번째 미제출 run 이 structured 차단 행을 남긴 뒤에도 그 드레인이
+      //   sync_issue 까지 도달해야 한다 — 검증 step 은 failed 로 마감되고 워크플로우 run 은
+      //   오늘의 차단과 같은 경로(reconciler stuck 정리)로 종말에 도달한다. running 에 남지 않는다.
+      await pollFor(() => stepRow(ctx, w.validateStepRunId), row => row?.status === "failed",
+        `validator step failed after the second miss (markDone=${markDone})`);
+      await reconcileWorkflow(db);
+      expect((await stepRow(ctx, w.laterStepRunId))?.status, `markDone=${markDone}`).toBe("skipped");
+      expect((await workflowRow(ctx, w))?.status, `markDone=${markDone}`).toBe("failed");
     }
   }, 120_000);
 }
