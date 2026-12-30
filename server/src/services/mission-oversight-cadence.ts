@@ -13,7 +13,13 @@ export interface CadenceSnapshot {
     readySince: Date | null; waiting?: boolean; stepDrainInterrupted?: boolean; stepDrainInterruptedAt?: Date | null }>;
   heartbeats: Array<{ id: string; stepId: string | null; status: string; current: boolean;
     observedAt: Date; allowedIntervalMs: number; startedAt: Date | null; finishedAt: Date | null;
-    waiting?: boolean; drainInterrupted?: boolean }>;
+    waiting?: boolean; drainInterrupted?: boolean;
+    /** [S1-48 rework 1] Set by the reader only while this queued admission is awaiting the
+     * present start of exactly this step (heartbeat finalization V1 enabled — rework 2 —
+     * typed wake binding, startable agent, freshness window, and a generation that is not
+     * behind the restart counters — rework 3). The orphan exemption below trusts only this
+     * field, never plain queued+current. */
+    awaitingStartStepId?: string | null }>;
   events: Array<{ id: string; at: Date; type: string; layer: string;
     fromStatus: string | null; toStatus: string | null }>;
   waits: Array<{ id: string; kind: "retry_backoff" | "approval" | "operator_decision" | "control_node_grace" | "child_start";
@@ -110,9 +116,25 @@ export function evaluateMissionOversightCadence(s: CadenceSnapshot, now: Date): 
     // policy never gets a heartbeat row, so a step that just started (age < WINDOW_MS) is
     // not a ghost yet; a step without startedAt keeps the immediate verdict, and stale
     // heartbeats keep their own rule below.
-    const orphaned = runningSteps.filter((step) => !live.some((hb) => hb.stepId === step.id)
+    const orphanable = runningSteps.filter((step) => !live.some((hb) => hb.stepId === step.id)
       && (step.startedAt === null || now.getTime() - step.startedAt.getTime() >= WINDOW_MS));
-    if (!stale.length && !orphaned.length) return verdict("RUNNING", "none", "running_with_fresh_heartbeat");
+    // [S1-48 rework 1] A queued admission exempts its step from the orphan rule only while it
+    // is awaiting the PRESENT start of exactly this step, proven by the reader through the
+    // wake request's typed step identity, the agent's ability to start runs, and the 60s
+    // freshness window around the step's startedAt (see the reader constant for the clock
+    // reason). Plain `current && queued` rows are not proof: an issue-fallback binding (a
+    // wake without a typed step), a superseded same-generation row (legacy rework/retry), or
+    // a paused agent's row would silently hide a real ghost, and stale recovery skips paused
+    // agents so their wait has no 900s bound. No cadence upper bound is invented here:
+    // heartbeat-queued-stale-recovery (900s once capacity frees) stays the bound.
+    const awaitingStartSteps = new Set(s.heartbeats
+      .flatMap((hb) => hb.awaitingStartStepId != null ? [hb.awaitingStartStepId] : []));
+    const orphaned = orphanable.filter((step) => !awaitingStartSteps.has(step.id));
+    if (!stale.length && !orphaned.length) {
+      // The queued run of this step is the only reason it is not a ghost.
+      if (orphanable.length) return verdict("RUNNING", "none", "running_with_queued_heartbeat");
+      return verdict("RUNNING", "none", "running_with_fresh_heartbeat");
+    }
     const ghostEntities: NonNullable<CadenceVerdict["ghostEntities"]> = [
       ...stale.map((hb) => ({ kind: "heartbeat" as const, id: hb.id })), ...orphaned.map((step) => ({ kind: "step" as const, id: step.id }))];
     ghostEntities.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
