@@ -51,8 +51,28 @@ export function isWorkflowVerdictRerequestEntry(
   return typeof (entry as WorkflowVerdictRerequestEntry).verdictRerequestKey === "string";
 }
 
+/** [S1-7 carve-out] qa-remediation 재점검 디스패치의 구조화 actor 식별자(insert 사이트 전용). */
+const QA_REMEDIATION_DISPATCH_ACTOR_ID = "workflow:qa-remediation";
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+type VerdictRerequestWake = Pick<typeof agentWakeupRequests.$inferSelect,
+  "requestedByActorId" | "idempotencyKey" | "payload">;
+
+/**
+ * [S1-7 carve-out] correction followup / v2 refire 재점검 디스패치 판별.
+ *   이 wake 들은 verdict 권위가 이미 기록된 원천 verdict + correction 소비 계약에 있고 자체
+ *   bounded 재배달(followup-reconcile)을 가진다. 판별은 기계 생성 컬럼(actor·멱등 키·payload 키)
+ *   만 읽는다(규칙 9 — 자연어·코멘트 아님).
+ */
+function isQaRemediationRecheckDispatchWake(wake: VerdictRerequestWake): boolean {
+  return wake.requestedByActorId === QA_REMEDIATION_DISPATCH_ACTOR_ID
+    || wake.idempotencyKey?.startsWith("qa-remediation-refire-v2:") === true
+    || wake.idempotencyKey?.startsWith("qa-correction-wake:") === true
+    || (isRecord(wake.payload) && (Object.hasOwn(wake.payload, "qaRemediationCompletion")
+      || Object.hasOwn(wake.payload, "qaCorrectionFollowup")));
+}
 
 type VerdictRerequestTx = Pick<Db, "select" | "insert" | "update">;
 type VerdictRerequestIssue = Pick<typeof issues.$inferSelect,
@@ -93,6 +113,25 @@ export async function queueWorkflowVerdictRerequest(
   const { issue, run, ledger } = input;
   const workflowStepRunId = ledger.workflowStepRunId;
   if (!workflowStepRunId) return null;
+  // [S1-7 carve-out] 원천 run 이 qa-remediation 재점검 디스패치(correction followup·v2 refire)면
+  //   재확인하지 않는다: 이 흐름의 verdict 권위는 이미 기록된 원천 verdict 와 correction 소비
+  //   계약이고 자체 bounded 재배달이 있으므로, 재확인 웨이크를 얹으면 같은 검증자가 이중으로
+  //   재파견된다. 첫 미제출도 오늘의 차단 경로(호출부 blocked 폴백)를 그대로 따른다.
+  const [sourceRun] = await tx.select({ wakeupRequestId: heartbeatRunsTable.wakeupRequestId })
+    .from(heartbeatRunsTable)
+    .where(and(eq(heartbeatRunsTable.id, run.id), eq(heartbeatRunsTable.companyId, issue.companyId)))
+    .limit(1);
+  if (sourceRun?.wakeupRequestId) {
+    const [sourceWake] = await tx.select({
+      requestedByActorId: agentWakeupRequests.requestedByActorId,
+      idempotencyKey: agentWakeupRequests.idempotencyKey,
+      payload: agentWakeupRequests.payload,
+    }).from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.id, sourceRun.wakeupRequestId),
+      eq(agentWakeupRequests.companyId, issue.companyId),
+    )).limit(1);
+    if (sourceWake && isQaRemediationRecheckDispatchWake(sourceWake)) return null;
+  }
   const [step] = await tx.select({ stepId: workflowStepRuns.stepId, executionGeneration: workflowStepRuns.executionGeneration })
     .from(workflowStepRuns).where(and(
       eq(workflowStepRuns.id, workflowStepRunId), eq(workflowStepRuns.issueId, issue.id),
