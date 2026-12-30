@@ -18,6 +18,10 @@ import type { Db } from "@paperwork/db";
 import { agentWakeupRequests, qualityActions } from "@paperwork/db";
 import { insertWorkflowWakeRequest } from "../heartbeat-workflow-wake.js";
 import { preserveWorkflowAttemptProof } from "../heartbeat-finalization/workflow-attempt-proof.js";
+import { deriveTaskKey } from "../heartbeat-run-context.js";
+import { mergeCoalescedContextSnapshot, mergeCoalescedPayloadSnapshot } from "../heartbeat-wake-context.js";
+import { refreshStepInputManifest } from "../wake-context-hygiene.js";
+import { parseObject } from "../../adapters/utils.js";
 export {
   nextPlanQaResubmissionExecutionEpoch,
   planQaResubmissionPromotionAcceptancePatch,
@@ -143,6 +147,18 @@ export async function queuePausedAgentWakeupRequest(
     wakeupRequestId = existing?.id ?? null;
     recordWaiting = !existing;
   } else if (input.typedQueueColumns.issueId) {
+    // [S1-20] 대기 행은 같은 task identity(같은 step run + 같은 execution generation)일 때만
+    //   흡수한다. 새 요청이 step run id 를 안 가지면 대기 행의 identity 를 그대로 잇는다.
+    //   조건을 SELECT 안에 두어 다른 task 의 오래된 대기 행이 같은 task 의 젊은 행을
+    //   가리지 않게 한다(기존 ASC/LIMIT 1 조회 의미는 유지).
+    const incomingStepRunId = input.typedQueueColumns.workflowStepRunId ?? null;
+    const incomingGeneration = input.typedQueueColumns.workflowExecutionGeneration ?? null;
+    const sameTaskIdentityCondition = incomingStepRunId === null
+      ? sql`true`
+      : sql`(
+        ${agentWakeupRequests.workflowStepRunId} is not distinct from ${incomingStepRunId}
+        and ${agentWakeupRequests.workflowExecutionGeneration} is not distinct from ${incomingGeneration}
+      )`;
     const existingQueuedWake = await db
       .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
       .from(agentWakeupRequests)
@@ -153,15 +169,33 @@ export async function queuePausedAgentWakeupRequest(
         eq(agentWakeupRequests.issueId, input.typedQueueColumns.issueId),
         sql`${agentWakeupRequests.runId} is null`,
         mergeableWakeupKeyCondition(input.idempotencyKey),
+        sameTaskIdentityCondition,
       ))
       .orderBy(asc(agentWakeupRequests.requestedAt))
       .limit(1)
       .then((rows) => rows[0] ?? null);
     if (existingQueuedWake) {
+      // [S1-20] 실행 경로(heartbeat-enqueue-wakeup)와 같은 함수·같은 순서로 병합한다.
+      //   identity 키는 대기 행 값이 유지되고 free content(comment 등)는 incoming 이 이긴다.
+      const existingQueuedPayload = parseObject(existingQueuedWake.payload);
+      const existingQueuedContext = parseObject(
+        input.contextSnapshotKey ? existingQueuedPayload[input.contextSnapshotKey] : null,
+      );
+      const mergedQueuedContext = mergeCoalescedContextSnapshot(
+        existingQueuedContext,
+        input.contextSnapshot ?? {},
+      );
+      refreshStepInputManifest(mergedQueuedContext, deriveTaskKey(mergedQueuedContext, null));
+      const mergedQueuedPayload = preserveWorkflowAttemptProof(
+        existingQueuedWake.payload,
+        mergeCoalescedPayloadSnapshot(existingQueuedWake.payload, input.contextSnapshotKey
+          ? { ...(input.payload ?? {}), [input.contextSnapshotKey]: mergedQueuedContext }
+          : input.payload),
+      );
       await db
         .update(agentWakeupRequests)
         .set({
-          payload: preserveWorkflowAttemptProof(existingQueuedWake.payload, storedPayload),
+          payload: mergedQueuedPayload,
           coalescedCount: (existingQueuedWake.coalescedCount ?? 0) + 1,
           updatedAt: new Date(),
         })
