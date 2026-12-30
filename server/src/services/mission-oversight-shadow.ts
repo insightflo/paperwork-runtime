@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import { activityLog, agentWakeupRequests, agents, approvals, heartbeatRuns, issueApprovals, issues, missions,
+import { activityLog, agentWakeupRequests, agents, approvals, heartbeatRuns, instanceSettings, issueApprovals, issues, missions,
   operatorDecisions, toolExecutionHeartbeats, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { toolProgressPolicySchema } from "@paperwork/shared";
 import { evaluateMissionOversightCadence, inDrainInterruptedLookback, type CadenceSnapshot, type CadenceVerdict } from "./mission-oversight-cadence.js";
@@ -33,6 +33,24 @@ export const QUEUED_AWAITING_START_CLOCK_TOLERANCE_MS = 60_000;
  * must not hide a liveness ghost. */
 const AGENT_CANNOT_START = new Set(["paused", "terminated", "pending_approval"]);
 
+/** [S1-48 rework 5 — Option B] The finalization V1 switch anchor persisted by
+ * instance-settings.ts `updateExperimental` inside the `instance_settings.experimental`
+ * JSONB. It is NOT a schema key and never appears in a normalized projection, so this
+ * reader selects the raw column — keep the literal in sync with the writer. */
+const HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY = "heartbeatFinalizationV1EnabledAt";
+const INSTANCE_SETTINGS_SINGLETON_KEY = "default";
+
+/** [S1-48 rework 5 — Option B] Strict anchor read: `date` parses only finite ISO-ish
+ * strings, so an absent or invalid anchor (pre-upgrade `true`, direct DB edit) is null —
+ * exactly the value the awaiting-start proof fails closed on. Select-only, same singleton
+ * row heartbeat-finalization/flag.ts reads. */
+const readHeartbeatFinalizationV1EnabledAt = async (db: Pick<Db, "select">): Promise<Date | null> => {
+  const row = await db.select({ experimental: instanceSettings.experimental }).from(instanceSettings)
+    .where(eq(instanceSettings.singletonKey, INSTANCE_SETTINGS_SINGLETON_KEY))
+    .then((rows) => rows[0] ?? null);
+  return date(record(row?.experimental)[HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY]);
+};
+
 /** [S1-48 rework 1] A queued admission (heartbeat row, or a queued/deferred wake request
  * without a row yet) is awaiting the PRESENT start of its step only when every binding fact
  * holds: heartbeat finalization V1 is enabled for this database (rework 2 — see the
@@ -42,22 +60,38 @@ const AGENT_CANNOT_START = new Set(["paused", "terminated", "pending_approval"])
  * agent can still start runs; and the admission was created no earlier than the step's
  * present start minus the clock tolerance. Everything else — an issue-fallback binding (wake
  * without a typed step), a superseded same-generation row, a paused agent's row — stays null
- * so the cadence rule can still ghost the step. This is the only new judgment; step lookup,
- * `current` and `stepId` below are byte-for-byte the code of main 5ef4b97bd. */
+ * so the cadence rule can still ghost the step. [S1-48 rework 5 — Option B] The runtime
+ * switch is recorded as data too: the writer mints heartbeatFinalizationV1EnabledAt at the
+ * off→on transition, and only admissions created at or after that anchor count as
+ * post-switch — an admission older than the anchor is pre-switch even when every other
+ * check passes, a missing or invalid anchor (pre-upgrade `true`, direct DB edit) fails
+ * closed to main's exact ghost behavior, and the anchor comparison is strict with NO clock
+ * tolerance (the 60s tolerance stays bound to step.startedAt only). Step lookup, `current`
+ * and `stepId` below are byte-for-byte the code of main 5ef4b97bd. */
 function awaitingStartStepId(input: {
-  finalizationV1Enabled: boolean;
+  finalizationV1Enabled: boolean; finalizationV1EnabledAt: Date | null;
   queued: boolean; wakeStepId: string | null; wakeGeneration: number | null; at: Date;
   issueId: string | null; issueDoneOrCancelled: boolean; waitingForHuman: boolean; agentCanStart: boolean;
   step: Pick<CadenceSnapshot["steps"][number], "id" | "current" | "status" | "generation" | "retryCount" | "iterationIndex" | "startedAt"> | undefined;
   stepIssueId: string | null; stepRetryWaiting: boolean;
 }): string | null {
-  // [S1-48 rework 2] With finalization V1 off a legacy rework/retry does not advance
-  // executionGeneration, so the wake generation cannot separate a superseded row from the
-  // present admission, and the 60s clock cannot either (a fast rework restarts within the
-  // window). The proof is then disabled for the whole snapshot: the field stays null for
-  // every row and the verdict is exactly main 5ef4b97bd's — a queued row never hides a
-  // liveness ghost on a configuration where admissions cannot be told apart.
-  if (!input.finalizationV1Enabled) return null;
+  // [S1-48 rework 2 + rework 5] With finalization V1 off a legacy rework/retry does not
+  // advance executionGeneration, so the wake generation cannot separate a superseded row
+  // from the present admission, and the 60s clock cannot either (a fast rework restarts
+  // within the window). The proof is then disabled for the whole snapshot: the field stays
+  // null for every row and the verdict is exactly main 5ef4b97bd's — a queued row never
+  // hides a liveness ghost on a configuration where admissions cannot be told apart. The
+  // same fail-closed applies when the flag is `true` but the switch anchor is missing or
+  // invalid (pre-upgrade `true`, direct DB edit): without a timestamp no admission can be
+  // proven post-switch, so the exemption must not exist at all.
+  if (!input.finalizationV1Enabled || !input.finalizationV1EnabledAt) return null;
+  // [S1-48 rework 5 — Option B] Switch anchor, strict: an admission created before the
+  // switch timestamp predates the configuration in which the generation is advanced, so
+  // its wake generation proves nothing about the present attempt — exactly the
+  // slack-carrying restart of advisor-g3-1713-r2 that survived every other check. NO
+  // clock tolerance is applied against the anchor (only step.startedAt keeps one below):
+  // a few ms of clock skew must never move a pre-switch admission across the switch.
+  if (input.at.getTime() < input.finalizationV1EnabledAt.getTime()) return null;
   if (!input.queued || input.wakeStepId === null || input.wakeGeneration === null || !input.step) return null;
   if (!input.step.current || input.step.status !== "running" || input.step.generation !== input.wakeGeneration) return null;
   // [S1-48 rework 3] The flag is a runtime switch, so "V1 on now" does not prove the
@@ -186,7 +220,11 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
     // transaction, immediately before its only consumers below: with finalization V1 off
     // a legacy rework/retry never advances executionGeneration, so awaitingStartStepId is
     // null for every row and the verdict is exactly main 5ef4b97bd's.
+    // [S1-48 rework 5 — Option B] The switch anchor is read in the same snapshot: the
+    // flag alone cannot separate pre-switch from post-switch admissions, and a missing
+    // or invalid anchor fails the proof closed (see readHeartbeatFinalizationV1EnabledAt).
     const finalizationV1Enabled = await isHeartbeatFinalizationV1Enabled(tx as unknown as Db);
+    const finalizationV1EnabledAt = await readHeartbeatFinalizationV1EnabledAt(tx as unknown as Db);
     const wakes = await tx.select({ id: agentWakeupRequests.id, issueId: agentWakeupRequests.issueId, reason: agentWakeupRequests.reason,
       agentId: agentWakeupRequests.agentId, status: agentWakeupRequests.status,
       stepId: agentWakeupRequests.workflowStepRunId, generation: agentWakeupRequests.workflowExecutionGeneration,
@@ -240,7 +278,7 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       const wakeStep = s.steps.find((sr) => sr.id === hb.wakeStepId);
       const wakeStepRaw = stepRows.find((sr) => sr.id === hb.wakeStepId);
       const awaitingStart = awaitingStartStepId({
-        finalizationV1Enabled,
+        finalizationV1Enabled, finalizationV1EnabledAt,
         queued: hb.status === "queued", wakeStepId: hb.wakeStepId, wakeGeneration: hb.wakeGeneration,
         at: hb.createdAt, issueId: hb.issueId, issueDoneOrCancelled: ["done", "cancelled"].includes(issue?.status ?? ""),
         waitingForHuman: hb.issueId !== null && waitingIssueIds.has(hb.issueId), agentCanStart: agentCanStart.has(hb.agentId),
@@ -264,7 +302,7 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       // with requestedAt as the admission clock and the wake's own agent as the actor.
       const wakeStepRaw = stepRows.find((sr) => sr.id === wake.stepId);
       const awaitingStart = awaitingStartStepId({
-        finalizationV1Enabled,
+        finalizationV1Enabled, finalizationV1EnabledAt,
         queued: wake.status === "queued" || wake.status === "deferred_issue_execution",
         wakeStepId: wake.stepId, wakeGeneration: wake.generation,
         at: wake.requestedAt, issueId: wake.issueId,

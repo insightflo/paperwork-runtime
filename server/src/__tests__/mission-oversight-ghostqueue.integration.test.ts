@@ -20,6 +20,15 @@
 // database — the only configuration in which a rework/retry advances executionGeneration.
 // With V1 off the field is null for every row and every verdict equals main 5ef4b97bd's;
 // the flag is toggled through the real instanceSettings row, never by mocking the reader.
+// Rework 5 (Option B, advisor-g3-1713-r2/r3): the flag is switchable at runtime, and a
+// slack-carrying step (generation 2, iterationIndex 0, retryCount 0 — production writers
+// bump executionGeneration without the restart counters) reworked while V1 was off still
+// passes rework 3's generation accounting after the switch, so the pre-switch
+// same-generation row hid a real ghost on rework 3. The switch is now recorded AS DATA:
+// updateExperimental mints an internal heartbeatFinalizationV1EnabledAt anchor at the
+// off→on transition (never in the public API response, never mutating a step row), and
+// the reader rejects admissions created before that anchor — a missing anchor fails
+// closed to main's ghost. The last three tests prove exactly those three directions.
 // The liveness-lane world() fixture is deliberately not reused: its hand-written rows would
 // prove neither the production clock order nor the wake binding.
 import { randomUUID } from "node:crypto";
@@ -35,6 +44,7 @@ import { resetStepRunForRework } from "../services/workflow/control-flow/step-re
 import { scheduleWorkflowStepRetry } from "../services/workflow/step-retry-scheduler.js";
 import { markRetryDispatching } from "../services/workflow/retry-dispatch-state.js";
 import { evaluateMissionOversightForMission, readMissionCadenceSnapshot } from "../services/mission-oversight-shadow.js";
+import { instanceSettingsService } from "../services/instance-settings.js";
 import { createMissionOversightLivenessLane } from "../services/mission-oversight-liveness-lane.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -68,9 +78,16 @@ const snapshotFor = async (w: StepWorld) => {
 
 /** [S1-48 rework 2] Toggle finalization V1 through the real instanceSettings row — the
  * same row the flag's own read path selects (heartbeat-finalization/flag.ts). The reader
- * is never mocked: the flag is flipped only through the settings path production uses. */
-const setFinalizationV1 = async (enabled: boolean) => {
-  await database().update(instanceSettings).set({ experimental: { enableHeartbeatFinalizationV1: enabled } });
+ * is never mocked: the flag is flipped only through the settings path production uses.
+ * [S1-48 rework 5 — Option B] A raw DB write cannot run the production transition, so it
+ * must also write the switch anchor the reader now requires: enabled defaults to an hour
+ * BEFORE the freshly-created admissions of the V1-on worlds (exactly the post-switch
+ * eligibility those tests assert), or an explicit value when a test models a specific
+ * switch time. Disabled clears the anchor, like the production writer. */
+const setFinalizationV1 = async (enabled: boolean, enabledAt?: string) => {
+  const experimental: Record<string, unknown> = { enableHeartbeatFinalizationV1: enabled };
+  if (enabled) experimental.heartbeatFinalizationV1EnabledAt = enabledAt ?? new Date(Date.now() - 3_600_000).toISOString();
+  await database().update(instanceSettings).set({ experimental });
 };
 const verdictFor = (w: StepWorld, now: Date = new Date()) =>
   evaluateMissionOversightForMission(database(), w.company.id, w.mission.id, now);
@@ -516,6 +533,111 @@ describe("S1-48 a queued run of the running step is not a ghost (embedded Postgr
     // V1 on, wake generation 1 === step generation 1: rework 2's gate alone accepts the
     // row (the RED state on 9c3a493d1); generation 1 < iterationIndex 1 + retryCount 1 is
     // what must reject it now (the legacy retry never wrote its generation).
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
+  });
+
+  it("c: a slack-carrying legacy rework then the runtime V1 switch cannot hide the ghost — the anchor rejects the pre-switch row (rework 5, Option B)", async () => {
+    // advisor-g3-1713-r2: rework 3's generation accounting cannot reject a slack-carrying
+    // step — five production writers bump executionGeneration without the restart
+    // counters, so generation 2 with iterationIndex 0 + retryCount 0 already exceeds the
+    // accounting, and after the legacy rework (2 >= 1 + 0) every rework-3 check still
+    // accepts the same-generation queued row inside the 60s window (the RED state on
+    // 571abb042). Option B records the switch AS DATA: the real writer mints
+    // heartbeatFinalizationV1EnabledAt at the off→on transition, and an admission created
+    // BEFORE that timestamp is pre-switch — with zero mutation of any step row.
+    await setFinalizationV1(false);
+    // Slack-carrying world: generation 2, iterationIndex 0, retryCount 0.
+    const w = await seedStepWorld({ stepGeneration: 2, iterationIndex: 0, retryCount: 0 });
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    // Attempt 0's real queued row: own typed columns NULL, the wake carries generation 2.
+    expect(promoted).toMatchObject({ status: "queued", workflowStepRunId: null, workflowExecutionGeneration: null });
+    // Real legacy rework (V1 off at restart time): iterationIndex 0→1, generation stays 2.
+    await resetStepRunForRework({ db: database(), companyId: w.company.id, stepRun: await readStep(w.stepRun.id) });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "pending",
+      executionGeneration: 2, iterationIndex: 1, startedAt: null });
+    // The new attempt starts through the same single step writer a promoted rework wake uses.
+    await markPromotedWorkflowStepRunning(database(), { companyId: w.company.id, issueId: w.issue.id,
+      runId: w.run.id, stepRunId: w.stepRun.id, workflowExecutionGeneration: 2, now: new Date() });
+    expect(await readStep(w.stepRun.id)).toMatchObject({ status: "running", executionGeneration: 2 });
+    // Same rapid timing as rework 3's probes: the superseded row was created 1 s before
+    // the present start (inside the 60s tolerance), the step has run 30 minutes. From here
+    // generation, accounting and freshness all accept the row — only the anchor can reject.
+    await database().update(workflowStepRuns).set({ startedAt: RUNNING_30MIN }).where(eq(workflowStepRuns.id, w.stepRun.id));
+    await database().update(heartbeatRuns).set({ createdAt: new Date(RUNNING_30MIN.getTime() - 1_000) })
+      .where(eq(heartbeatRuns.id, promoted!.id));
+    // The runtime switch through the REAL writer: the false→true transition mints the
+    // anchor NOW — after the pre-switch admission above — and mutates no step row.
+    const switched = await instanceSettingsService(database()).updateExperimental({ enableHeartbeatFinalizationV1: true });
+    expect(await readStep(w.stepRun.id))
+      .toMatchObject({ status: "running", executionGeneration: 2, iterationIndex: 1, retryCount: 0 });
+    const [stored] = await database().select().from(instanceSettings);
+    expect(typeof stored?.experimental.heartbeatFinalizationV1EnabledAt).toBe("string");
+    // The internal anchor never leaks through the public settings response.
+    expect(switched.experimental).not.toHaveProperty("heartbeatFinalizationV1EnabledAt");
+
+    const snapshot = await snapshotFor(w);
+    // The row predates the anchor (created 30 minutes before the switch): pre-switch
+    // admissions never gain the post-switch exemption. On 571abb042 (no anchor) this same
+    // snapshot exempted the row and suppressed the ghost.
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
+      current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: true, triggerKind: "liveness_ghost",
+        reasonCode: "heartbeat_stale_while_running", ghostEntities: [{ kind: "step", id: w.stepRun.id }] });
+  });
+
+  it("c: a post-switch admission is exempt while true→true and unrelated PATCHes preserve the anchor (rework 5, Option B)", async () => {
+    await setFinalizationV1(false);
+    const w = await seedStepWorld();
+    // Default world (generation 3 >= iterationIndex 0 + retryCount 1) running 40 minutes.
+    await database().update(workflowStepRuns).set({ status: "running", startedAt: ago(40 * 60_000) })
+      .where(eq(workflowStepRuns.id, w.stepRun.id));
+    // The real writer mints the anchor at the off→on transition.
+    await instanceSettingsService(database()).updateExperimental({ enableHeartbeatFinalizationV1: true });
+    const [afterSwitch] = await database().select().from(instanceSettings);
+    const enabledAt = afterSwitch?.experimental.heartbeatFinalizationV1EnabledAt;
+    expect(typeof enabledAt).toBe("string");
+    // A fresh admission created AFTER the anchor: the row-less queued wake of the running
+    // step, requested now. The in-flight step is exempt — not a ghost.
+    const fresh = await insertQueuedStepWake(w, { requestedAt: new Date() });
+    let snapshot = await snapshotFor(w);
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: fresh.id, status: "queued",
+      current: true, stepId: w.stepRun.id, awaitingStartStepId: w.stepRun.id }));
+    expect(await verdictFor(w))
+      .toMatchObject({ state: "RUNNING", wouldTrigger: false, triggerKind: "none",
+        reasonCode: "running_with_queued_heartbeat" });
+
+    // true→true and an unrelated PATCH must preserve the exact same anchor: a forward
+    // reset would silently un-exempt legitimate post-switch admissions.
+    await instanceSettingsService(database()).updateExperimental({ enableHeartbeatFinalizationV1: true });
+    await instanceSettingsService(database()).updateExperimental({ enableIsolatedWorkspaces: true });
+    const [afterPatches] = await database().select().from(instanceSettings);
+    expect(afterPatches?.experimental.heartbeatFinalizationV1EnabledAt).toBe(enabledAt);
+    // The same post-switch admission stays exempt after the PATCHes.
+    snapshot = await snapshotFor(w);
+    expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: fresh.id, status: "queued",
+      current: true, stepId: w.stepRun.id, awaitingStartStepId: w.stepRun.id }));
+  });
+
+  it("c: finalization V1 true without a stored anchor fails closed — the queued run is a ghost (rework 5, Option B)", async () => {
+    // Pre-upgrade `true` (or a direct DB edit) carries no heartbeatFinalizationV1EnabledAt:
+    // the raw write below deliberately bypasses the production transition. The reader
+    // cannot prove ANY admission is post-switch, so the awaiting-start proof fails closed
+    // to main 5ef4b97bd's ghost behavior — exactly the (a) scenario without the anchor.
+    await database().update(instanceSettings).set({ experimental: { enableHeartbeatFinalizationV1: true } });
+    const w = await seedStepWorld();
+    const wake = await insertQueuedStepWake(w);
+    const promoted = await promoteViaQueue(queueDeps(), w.agent, wake.id);
+    const promotedStep = await readStep(w.stepRun.id);
+    expect(promoted!.createdAt.getTime()).toBeLessThan(promotedStep.startedAt!.getTime());
+    await ageFortyMinutes(promoted!.id, w.stepRun.id);
+
+    const snapshot = await snapshotFor(w);
     expect(snapshot.heartbeats).toContainEqual(expect.objectContaining({ id: promoted!.id, status: "queued",
       current: false, stepId: w.stepRun.id, awaitingStartStepId: null }));
     expect(await verdictFor(w))

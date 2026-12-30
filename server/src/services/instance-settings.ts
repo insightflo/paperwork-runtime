@@ -21,6 +21,14 @@ import {
 } from "./instance-social-auth.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
+/** [S1-48 rework 5 — Option B] Internal switch-anchor key for heartbeat finalization V1.
+ * Persisted INSIDE the `instance_settings.experimental` JSONB next to the normalized
+ * keys by `updateExperimental`'s locked off→on transition, but deliberately NOT a
+ * schema key: `normalizeExperimentalSettings` strips it before the strict schema parse,
+ * so the public GET/PATCH response shape stays byte-identical. Read back only via
+ * SQL/JSONB by mission-oversight-shadow.ts; a flag set to `true` without this anchor
+ * (pre-upgrade row or direct DB edit) fails closed there to main's ghost behavior. */
+const HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY = "heartbeatFinalizationV1EnabledAt";
 type StoredGeneralSettings = Omit<InstanceGeneralSettings, "socialAuth" | "emailDelivery" | "authMethods"> & {
   socialAuth?: StoredSocialAuthSettings; emailDelivery?: StoredEmailDeliverySettings; authMethods?: InstanceAuthMethodsSettings;
 };
@@ -110,8 +118,17 @@ async function resolveLlmRuntimeConfig(general: Record<string, unknown>, provide
 
 // [소비 하드닝 4단계 — 플래그 쓰기 경로] 스키마와 이 투영이 함께 있어야 PATCH 로 저장된다.
 // [소비 하드닝 4단계] 파싱 실패 폴백 기본값도 스키마 전체 키와 일치시킨다(fail-open).
+// [S1-48 rework 5 — Option B] The internal switch anchor shares the experimental JSONB
+// with the public keys but is NOT a schema key, and the schema is strict: without this
+// strip a stored anchor would make the whole object unparsable and fail-open every flag
+// to defaults on the next read. Stripping keeps the anchor invisible to the public
+// projection while a genuinely malformed value (e.g. enableHeartbeatFinalizationV1:
+// "invalid") still fails open exactly as before.
 function normalizeExperimentalSettings(raw: unknown): InstanceExperimentalSettings {
-  const parsed = instanceExperimentalSettingsSchema.safeParse(raw ?? {});
+  const source = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+    ? { ...(raw as Record<string, unknown>) } : {};
+  delete source[HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY];
+  const parsed = instanceExperimentalSettingsSchema.safeParse(source);
   return parsed.success ? parsed.data : instanceExperimentalSettingsSchema.parse({});
 }
 
@@ -252,12 +269,53 @@ export function instanceSettingsService(db: Db) {
     },
 
     updateExperimental: async (patch: PatchInstanceExperimentalSettings): Promise<InstanceSettings> => {
-      const current = await getOrCreateRow();
-      const nextExperimental = normalizeExperimentalSettings({ ...normalizeExperimentalSettings(current.experimental), ...patch });
-      const [updated] = await db.update(instanceSettings)
-        .set({ experimental: { ...nextExperimental }, updatedAt: new Date() })
-        .where(eq(instanceSettings.id, current.id)).returning();
-      return toInstanceSettings(updated ?? current);
+      // [S1-48 rework 5 — Option B, advisor-g3-1713-r2/r3] The flag is a runtime switch,
+      // and a step reworked while V1 was off can still satisfy the shadow reader's
+      // generation accounting after the switch (slack-carrying steps), so the pre-switch
+      // same-generation queued row hid a real liveness ghost on 571abb042. Bumping
+      // executionGeneration on the switch (rework 4) was rejected because that column is
+      // the global attempt-identity fence; instead the transition is recorded AS DATA:
+      // an internal heartbeatFinalizationV1EnabledAt anchor is minted exactly once at the
+      // off→on transition, so pre-switch and post-switch admissions are separated with
+      // ZERO mutation of any workflow_step_runs row. The read-modify-write (normalize,
+      // transition, persist) runs in one db.transaction under .for("update") on the
+      // settings singleton (the same safe lock pattern as rework 4, zero lock on
+      // workflow_step_runs): concurrent PATCHes serialize on the row, so exactly one
+      // off→on writer mints the anchor and no later PATCH can clobber or forward-reset
+      // it. The anchor is stored alongside the normalized keys and stripped on every
+      // read by normalizeExperimentalSettings, so the public API shape is unchanged.
+      return db.transaction(async (tx) => {
+        const [locked] = await tx.select().from(instanceSettings)
+          .where(eq(instanceSettings.singletonKey, DEFAULT_SINGLETON_KEY)).for("update");
+        let current = locked ?? null;
+        if (!current) {
+          const now = new Date();
+          const [created] = await tx.insert(instanceSettings)
+            .values({ singletonKey: DEFAULT_SINGLETON_KEY, general: {}, experimental: {}, createdAt: now, updatedAt: now })
+            .onConflictDoUpdate({ target: [instanceSettings.singletonKey], set: { updatedAt: now } })
+            .returning();
+          current = created!;
+        }
+        const prevExperimental = normalizeExperimentalSettings(current.experimental);
+        const nextExperimental = normalizeExperimentalSettings({ ...prevExperimental, ...patch });
+        // Raw record read: the anchor is not a schema key, so it survives only in the
+        // stored JSONB — never in a normalized projection.
+        const prevEnabledAt = typeof current.experimental[HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY] === "string"
+          ? current.experimental[HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY] : undefined;
+        const nextEnabled = nextExperimental.enableHeartbeatFinalizationV1 === true;
+        // Mint exactly once at off→on; preserve through true→true and unrelated PATCHes
+        // (a forward reset would un-exempt legitimate post-switch admissions); drop the
+        // anchor once the flag is no longer true. `true` with no anchor (pre-upgrade row
+        // or direct DB edit) stays anchor-less: the reader fails closed.
+        const enabledAt = prevExperimental.enableHeartbeatFinalizationV1 !== true && nextEnabled
+          ? new Date().toISOString()
+          : nextEnabled && typeof prevEnabledAt === "string" ? prevEnabledAt : undefined;
+        const [updated] = await tx.update(instanceSettings)
+          .set({ experimental: { ...nextExperimental, ...(enabledAt ? { [HEARTBEAT_FINALIZATION_V1_ENABLED_AT_KEY]: enabledAt } : {}) },
+            updatedAt: new Date() })
+          .where(eq(instanceSettings.id, current.id)).returning();
+        return toInstanceSettings(updated ?? current);
+      });
     },
 
     listCompanyIds: async (): Promise<string[]> =>
