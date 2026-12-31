@@ -1,7 +1,9 @@
 import express from "express";
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../middleware/index.js";
+import { logger } from "../middleware/logger.js";
 import { workflowRoutes } from "../routes/workflows.js";
 import {
   CONFIG_HYGIENE_WARNINGS_HEADER,
@@ -20,6 +22,15 @@ const mockWorkflowService = vi.hoisted(() => ({
 vi.mock("../services/workflow/engine.js", () => ({
   workflowService: mockWorkflowService,
 }));
+
+/** Restore-route service stub — workflowRoutes already mounts the history router, so the
+ * restore POST is reachable without mocking drizzle/@paperwork/db (same pattern as the
+ * engine mock above: only the service module is stubbed, the db object stays a plain fake). */
+const mockRestoreService = vi.hoisted(() => ({
+  restoreWorkflowDefinitionRevision: vi.fn(),
+}));
+
+vi.mock("../services/workflow/definition-revision-restore.js", () => mockRestoreService);
 
 vi.mock("../services/activity-log.js", () => ({
   logActivity: vi.fn(async () => undefined),
@@ -62,6 +73,25 @@ function agentRowWithSkills(desiredSkills: string[]) {
     adapterConfig: { paperclipSkillSync: { desiredSkills } },
     agentConfig: {},
   };
+}
+
+/** Minimal db fake whose single batched agents SELECT rejects — simulates a DB failure. */
+function mockDbWithFailingAgentLookup() {
+  return {
+    select: () => ({
+      from: () => ({
+        where: () => Promise.reject(new Error("simulated agents lookup failure")),
+      }),
+    }),
+  };
+}
+
+/** Deep LLM chain with a requiredCompanySkills field on the first step — base authoring
+ * warnings stay non-empty AND a qualifying skill step exists, so the loader must query. */
+function deepChainStepsWithRequiredSkill() {
+  return deepChainSteps().map((step, index) =>
+    index === 0 ? { ...step, requiredCompanySkills: ["report-for-beginners"] } : step,
+  );
 }
 
 function workflowDefinition() {
@@ -243,5 +273,77 @@ describe("missing requiredCompanySkills advisory (S6-2b)", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers[CONFIG_HYGIENE_WARNINGS_HEADER.toLowerCase()]).toBeUndefined();
+  });
+});
+
+describe("skills advisory loader guards (S6-2b follow-up)", () => {
+  it("create with no requiredCompanySkills never queries the db (zero-query short-circuit)", async () => {
+    const definition = workflowDefinition();
+    mockWorkflowService.createDefinition.mockResolvedValue(definition);
+    const db = { select: vi.fn() };
+
+    const res = await request(createApp(db))
+      .post(`/api/companies/${COMPANY_ID}/workflows`)
+      .send({ name: "Deep ops", steps: deepChainSteps() });
+
+    expect(res.status).toBe(201);
+    // Proven independently of fail-open: the save path never touches db at all.
+    expect(db.select).not.toHaveBeenCalled();
+    // Base authoring warnings are still emitted without any db access.
+    expectConfigWarningHeader(res);
+  });
+
+  it("create fails open when the skill lookup query fails: base warnings only, warn logged", async () => {
+    const definition = workflowDefinition();
+    definition.steps = deepChainStepsWithRequiredSkill();
+    mockWorkflowService.createDefinition.mockResolvedValue(definition);
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    const res = await request(createApp(mockDbWithFailingAgentLookup()))
+      .post(`/api/companies/${COMPANY_ID}/workflows`)
+      .send({ name: "Deep ops", steps: deepChainStepsWithRequiredSkill() });
+
+    // Fail-open: the save itself is never rejected by the advisory loader.
+    expect(res.status).toBe(201);
+    const warnings = expectConfigWarningHeader(res);
+    expect(warnings.map((w) => w.code)).not.toContain("missing_required_company_skill");
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: COMPANY_ID, agentIds: [SKILL_AGENT_ID] }),
+      "config hygiene advisory skipped: required-company-skill agent lookup failed (fail-open)",
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("restore returns 200 and surfaces missing_required_company_skill via the skills-aware loader", async () => {
+    const definition = workflowDefinition();
+    definition.steps = requiredSkillSteps(["report-for-beginners"]);
+    mockWorkflowService.getDefinition.mockResolvedValue(definition);
+    mockRestoreService.restoreWorkflowDefinitionRevision.mockResolvedValue({
+      definition,
+      revision: {
+        id: randomUUID(),
+        number: 2,
+        restoredFromRevisionId: randomUUID(),
+        restoredFromRevisionNumber: 1,
+        changedKeys: ["steps"],
+      },
+    });
+    const db = mockDbWithAgentRows([agentRowWithSkills(["company/other-skill"])]);
+
+    const res = await request(createApp(db))
+      .post(`/api/workflows/${WORKFLOW_ID}/revisions/${randomUUID()}/restore`)
+      .send({ expectedLatestRevisionId: randomUUID() });
+
+    // Non-breaking: the restore succeeds and now carries the same advisory header as create/update.
+    expect(res.status).toBe(200);
+    const raw = res.headers[CONFIG_HYGIENE_WARNINGS_HEADER.toLowerCase()];
+    expect(typeof raw).toBe("string");
+    const warnings = JSON.parse(raw as string) as { code: string; message: string }[];
+    expect(warnings.map((w) => w.code)).toEqual(["missing_required_company_skill"]);
+    expect(warnings[0]!.message).toContain("report-for-beginners");
+    expect(res.body).toEqual({
+      ...JSON.parse(JSON.stringify(definition)),
+      warnings: [],
+    });
   });
 });
