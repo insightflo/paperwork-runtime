@@ -9,9 +9,9 @@ import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { readProviderBackoffContract } from "./heartbeat-overload-backoff.js";
 import { isRunWaitingOnBlockedPrimary } from "./heartbeat-blocked-primary.js";
 import { unsettledFinalizationHolderRunIds } from "./heartbeat-queued-stale-unsettled-holder.js";
+import { isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
 
-type Run = typeof heartbeatRuns.$inferSelect;
-type Agent = typeof agents.$inferSelect;
+type Run = typeof heartbeatRuns.$inferSelect; type Agent = typeof agents.$inferSelect;
 
 export const FRESH_PROMOTION_HANDOFF_GRACE_MS = 30_000;
 
@@ -257,7 +257,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
           logger.warn({ error, runId: failedRun.id }, "failed to release+promote stale queued run; continuing sweep");
         }
         const terminalRun = await deps.getRun(failedRun.id);
-        if (terminalRun && ["succeeded", "failed", "cancelled", "timed_out"].includes(terminalRun.status)) {
+        if (terminalRun && isTerminalHeartbeatRunStatus(terminalRun.status)) {
           await deps.settleHeartbeatAfterExecution(deps.db, terminalRun, now).catch((error) => {
             logger.warn({ error, runId: terminalRun.id }, "failed to settle stale queued heartbeat");
           });

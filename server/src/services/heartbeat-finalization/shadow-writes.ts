@@ -4,6 +4,7 @@ import { heartbeatRuns } from "@paperwork/db";
 import { isHeartbeatFinalizationV1Enabled } from "./flag.js";
 import { readAdmittedWorkflowIdentity } from "./producer-identity.js";
 import { conflict } from "../../errors.js";
+import { isTerminalHeartbeatRunStatus } from "../heartbeat-run-status.js";
 import {
   acknowledgeHeartbeatOwnerCapability,
   claimHeartbeatRunWithOwnerCapability,
@@ -33,12 +34,8 @@ export async function acknowledgeHeartbeatRunBeforeAdapter(db: Db, run: Heartbea
 }
 
 export async function recordHeartbeatTerminalOutcomeShadow(db: Db, run: HeartbeatRun): Promise<void> {
-  if (!isTerminalOutcome(run.status) || run.finalizationVersion !== 1 || !(await isHeartbeatFinalizationV1Enabled(db))) return;
+  if (!isTerminalHeartbeatRunStatus(run.status) || run.finalizationVersion !== 1 || !(await isHeartbeatFinalizationV1Enabled(db))) return;
   await decideHeartbeatTerminalOutcomeFirstWins(db, {
     run, outcome: run.status, source: `heartbeat_status:${run.status}:${run.errorCode ?? "terminal"}`, now: new Date(),
   });
-}
-
-function isTerminalOutcome(status: string): status is "succeeded" | "failed" | "cancelled" | "timed_out" {
-  return status === "succeeded" || status === "failed" || status === "cancelled" || status === "timed_out";
 }

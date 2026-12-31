@@ -17,6 +17,7 @@ import { assertRunNotReplaced } from "./workflow/run-replacement-guard.js";
 import { budgetBlockers } from "./workflow/resume/preview-facts.js";
 import { assertMissionRuntimeAcceptsWork } from "./missions/mission-runtime-manager.js";
 import { claimQueuedHeartbeatRun } from "./heartbeat-finalization/shadow-writes.js";
+import type { QueuedWakeupOrderCandidate } from "./quality/native-wake.js";
 import { preparePauseChildAdmission, assertCurrentPauseChild, type PauseChildAdmission } from "./heartbeat-pause-admission.js";
 import { acceptOwnerHumanResponseAtClaim, assertOwnerHumanResponseDelivery,
   recordOwnerHumanAdapterStart, type OwnerResponseRun, type OwnerResponseScope,
@@ -320,17 +321,12 @@ export type MergedQueueRunCandidate = {
   queueClass: number;
   queueRequestedAt: Date;
 };
-export type MergedQueueWakeCandidate = {
-  id: string;
-  queueClass: number;
-  queueRequestedAt: Date;
-};
 export type QueueClaims = {
   c5QueueOptIn: boolean;
   /** 이 에이전트의 모든 queued run 과 순서 키(읽기 상한 없음 — 같은 미션 run 뒤의 wake 가 그 run 을 가릴 수 없게). */
   selectRuns: () => Promise<MergedQueueRunCandidate[]>;
   /** run-less queued wake 후보 — 읽기 상한 4×슬롯이 여기에만 걸린다. */
-  selectWakeCandidates: (slots: number) => Promise<MergedQueueWakeCandidate[]>;
+  selectWakeCandidates: (slots: number) => Promise<QueuedWakeupOrderCandidate[]>;
   /** walk 위치의 wake 하나를 승격한다(승격 실패 시 null). */
   promoteWake: (wakeId: string) => Promise<Run | null>;
   /** walk 뒤 꼬리: pause-resume 전달과 deferred owner wake, 오늘 순서 유지.

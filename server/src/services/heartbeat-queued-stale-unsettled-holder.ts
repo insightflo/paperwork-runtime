@@ -15,9 +15,8 @@
 // 잠금 안에서 부르면 안 된다.
 import { and, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { heartbeatRunFinalizations, heartbeatRuns, type Db } from "@paperwork/db";
+import { BLOCKED_NONCOMPENSABLE_OUTCOME, TERMINAL_HEARTBEAT_RUN_STATUS_VALUES } from "./heartbeat-run-status.js";
 import { isHeartbeatFinalizationV1Enabled } from "./heartbeat-finalization/flag.js";
-
-const TERMINAL_RUN_STATUSES = ["succeeded", "failed", "cancelled", "timed_out"] as const;
 
 /** 정산 안 된 종료 run 중 아직 슬롯을 점유하는 것의 run id 집합. 호출자가 live 점유와 run id 로 합집합한다. */
 export async function unsettledFinalizationHolderRunIds(
@@ -32,12 +31,12 @@ export async function unsettledFinalizationHolderRunIds(
     .where(and(
       eq(heartbeatRuns.companyId, input.companyId),
       eq(heartbeatRuns.agentId, input.agentId),
-      inArray(heartbeatRuns.status, [...TERMINAL_RUN_STATUSES]),
+      inArray(heartbeatRuns.status, [...TERMINAL_HEARTBEAT_RUN_STATUS_VALUES]),
       eq(heartbeatRuns.finalizationVersion, 1),
       isNull(heartbeatRuns.settledAt),
       isNotNull(heartbeatRuns.finishedAt),
       gte(heartbeatRuns.finishedAt, new Date(Date.now() - 2 * input.thresholdMs)),
-      sql`${heartbeatRunFinalizations.state} is distinct from 'blocked_noncompensable'`,
+      sql`${heartbeatRunFinalizations.state} is distinct from ${BLOCKED_NONCOMPENSABLE_OUTCOME}`,
     ));
   return new Set(rows.map((row) => row.id));
 }
