@@ -19,9 +19,9 @@ import {
 } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
-import { executeWorkflowRun, syncWorkflowRunForIssue, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
+import { executeWorkflowRun, loadWorkflowExecutionContext, syncWorkflowRunForIssue, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { loadExecutionDefinition } from "../services/workflow/execution-definition.js";
-import { resetStaleIfControlNodesForResume } from "../services/workflow/control-flow/control-node-executor.js";
+import { executeWorkflowControlNode, resetStaleIfControlNodesForResume } from "../services/workflow/control-flow/control-node-executor.js";
 import { workflowService } from "../services/workflow/engine.js";
 import { buildWorkflowReworkContract } from "../services/workflow/control-flow/rework-contract.js";
 import { secretService } from "../services/secrets.js";
@@ -135,6 +135,147 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
     const stepRuns = await db.select().from(workflowStepRuns)
       .where(eq(workflowStepRuns.workflowRunId, runId));
     return { companyId, agentId, runId, artifactPath, result, stepRuns };
+  }
+
+  /** [S6-4 gap2/gap3] tool_json 조건만 갖는 IF 게이트(producer -> clips-gate -> publish/complete).
+   *   스토리지 실측 스탠드인 HTTP 서버는 요청 수를 세어 "몇 번 평가됐는가"를 관측 가능하게 한다. */
+  async function seedToolOnlyGateRun(options: { responseDelayMs?: number } = {}) {
+    let requestCount = 0;
+    const server: Server = createServer((_req, res) => {
+      requestCount += 1;
+      const respond = () => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ result: { ok: true, count: 3 } }));
+      };
+      if (options.responseDelayMs) setTimeout(respond, options.responseDelayMs);
+      else respond();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+
+    try {
+      const companyId = randomUUID();
+      const agentId = randomUUID();
+      const runId = randomUUID();
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Tool-only Gate Company",
+        issuePrefix: `TG${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+        requireBoardApprovalForNewAgents: false,
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Clip Runner",
+        role: "researcher",
+        status: "active",
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      });
+      const secret = await secretService(db).create(companyId, {
+        name: `webhook-key-${companyId}`,
+        provider: "local_encrypted",
+        value: "test-webhook-key",
+      });
+      await db.insert(toolDefinitions).values({
+        id: randomUUID(),
+        companyId,
+        name: "shorts-storage-list",
+        description: "storage object counter (test stand-in)",
+        adapterType: "http",
+        adapterConfig: {
+          url: `http://127.0.0.1:${port}/webhook/shorts-storage`,
+          method: "POST",
+          allowInsecureUrl: true,
+          timeoutMs: 5000,
+          auth: { type: "header", headerName: "X-Papercompany-Webhook-Key", secretId: secret.id, version: "latest" },
+          response: { resultField: "result", assertions: [{ field: "ok", equals: true }] },
+        },
+        enabled: true,
+      });
+      const definition = await workflowService.createDefinition(db, {
+        companyId,
+        name: "Tool-only gate (S6-4 regression)",
+        steps: [
+          { id: "producer", name: "Clip producer", agentId, dependencies: [], graphWorkProductRequired: true },
+          {
+            id: "clips-gate",
+            name: "Clips gate",
+            type: "if",
+            dependencies: ["producer"],
+            conditionGroup: {
+              combinator: "all",
+              conditions: [{
+                source: {
+                  kind: "tool_json",
+                  stepId: "producer",
+                  toolName: "shorts-storage-list",
+                  parameters: { action: "list" },
+                  path: "$.count",
+                },
+                dataType: "number",
+                operator: "greater_than",
+                rightValue: 0,
+              }],
+            },
+          },
+          { id: "publish-work", name: "Publish", agentId, dependencies: [], conditionalDependencies: [{ stepId: "clips-gate", when: "condition_true" }] },
+          {
+            id: "complete-blocked",
+            name: "Blocked",
+            type: "complete",
+            dependencies: [],
+            conditionalDependencies: [{ stepId: "clips-gate", when: "condition_false" }],
+            completionReason: "Storage objects missing",
+          },
+        ] as never,
+      });
+      await db.insert(workflowRuns).values({
+        id: runId,
+        workflowId: definition.id,
+        companyId,
+        triggeredBy: "board",
+        status: "pending",
+        runDate: "2026-07-20",
+      });
+
+      await executeWorkflowRun(db, runId);
+      const producerRunRow = (await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, runId)))
+        .find((row) => row.stepId === "producer")!;
+      await issueService(db).update(producerRunRow.issueId!, { status: "in_progress" });
+      await syncWorkflowRunForIssue(db, producerRunRow.issueId!);
+      const artifactPath = path.join(artifactRoot, `${runId}.json`);
+      await writeFile(artifactPath, JSON.stringify({ status: "ok" }), "utf8");
+      await db.insert(issueWorkProducts).values({
+        companyId,
+        issueId: producerRunRow.issueId!,
+        type: "file",
+        provider: "local",
+        externalId: artifactPath,
+        title: "clips-result.v1.json",
+        status: "active",
+        isPrimary: true,
+        metadata: { path: artifactPath },
+      });
+      await issueService(db).update(producerRunRow.issueId!, { status: "done" });
+      await syncWorkflowRunForIssue(db, producerRunRow.issueId!);
+
+      const gateRun = (await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, runId)))
+        .find((row) => row.stepId === "clips-gate")!;
+      return {
+        companyId, agentId, runId, artifactPath,
+        producerIssueId: producerRunRow.issueId!,
+        gateRun,
+        requestCount: () => requestCount,
+        server,
+      };
+    } catch (error) {
+      await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+      throw error;
+    }
   }
 
   it("evaluates IF true synchronously, launches only the true branch, and reuses the persisted result", async () => {
@@ -483,6 +624,109 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
       ] });
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    }
+  });
+
+  it("S6-4 gap2: CAS double-claim — 두 동시 실행이 같은 pending control node 를 claim 하면 정확히 하나만 평가한다", async () => {
+    // [목적] executeWorkflowControlNode 의 run-scoped CAS(status='pending' → 'running') 방어:
+    //   두 호출자가 동일 pending control node 를 동시에 claim 시도하면 행락 직후 재평가되는
+    //   WHERE 절때문에 정확히 하나만 claim 에 성공하고, 패자(claimed.length===0)는 예외 없이
+    //   void 로 조용히 반환한다(이중 실행/이중 기록 없음). tool_json 평가는 실측 HTTP 요청을
+    //   발생시키므로 요청 카운터가 "정확히 한 번만 평가됐는가"의 관측 증거가 된다.
+    const seeded = await seedToolOnlyGateRun({ responseDelayMs: 150 });
+    try {
+      expect(seeded.gateRun.status).toBe("completed");
+      expect(seeded.gateRun.metadata).toMatchObject({ controlNodeResult: { nodeType: "if", outcome: "condition_true" } });
+      const requestsAfterSeed = seeded.requestCount();
+      expect(requestsAfterSeed).toBeGreaterThanOrEqual(1);
+
+      // 게이트를 pending 으로 되돌려 두 실행자가 동시에 claim 경쟁하게 만든다.
+      await db.update(workflowStepRuns).set({
+        status: "pending",
+        startedAt: null,
+        completedAt: null,
+        dispatchReadyAt: null,
+        metadata: {},
+      }).where(eq(workflowStepRuns.id, seeded.gateRun.id));
+
+      const context = await loadWorkflowExecutionContext(db, seeded.runId);
+      const step = context.steps.find((candidate) => candidate.id === "clips-gate")!;
+      const stepRun = context.stepRuns.find((row) => row.stepId === "clips-gate")!;
+
+      const outcomes = await Promise.all([
+        executeWorkflowControlNode({ db, context, step, stepRun }),
+        executeWorkflowControlNode({ db, context, step, stepRun }),
+      ]);
+      // 승자·패자 모두 깨끗이 void 반환 — 패자는 early return 로 어떤 예외도 던지지 않는다.
+      expect(outcomes).toEqual([undefined, undefined]);
+      // 정확히 하나의 평가만 tool 실측을 수행했다(경쟁 전 상태 대비 +1, 이중 실행 없음).
+      expect(seeded.requestCount()).toBe(requestsAfterSeed + 1);
+
+      const reloaded = await db.select().from(workflowStepRuns)
+        .where(eq(workflowStepRuns.id, seeded.gateRun.id)).then((rows) => rows[0]!);
+      expect(reloaded.status).toBe("completed");
+      expect(reloaded.completedAt).not.toBeNull();
+      expect(reloaded.metadata).toMatchObject({
+        controlNodeResult: {
+          nodeType: "if",
+          outcome: "condition_true",
+          conditionCount: 1,
+          combinator: "all",
+          sourceSummary: [{ kind: "tool_json", stepId: "producer", toolName: "shorts-storage-list", path: "$.count" }],
+        },
+      });
+      expect(reloaded.metadata.controlNodeError).toBeUndefined();
+      expect(reloaded.metadata.controlNodeReevaluation).toBeUndefined();
+
+      // 이미 completed 인 노트에 대한 재호출도 같은 early-return 경로다: 재평가·이중 기록 없음.
+      const completedAtBefore = reloaded.completedAt!.getTime();
+      const resultBefore = reloaded.metadata.controlNodeResult;
+      await executeWorkflowControlNode({ db, context, step, stepRun: reloaded });
+      expect(seeded.requestCount()).toBe(requestsAfterSeed + 1);
+      const afterReentry = await db.select().from(workflowStepRuns)
+        .where(eq(workflowStepRuns.id, seeded.gateRun.id)).then((rows) => rows[0]!);
+      expect(afterReentry.completedAt!.getTime()).toBe(completedAtBefore);
+      expect(afterReentry.metadata.controlNodeResult).toEqual(resultBefore);
+    } finally {
+      await new Promise<void>((resolve, reject) => seeded.server.close((err) => err ? reject(err) : resolve()));
+    }
+  });
+
+  it("S6-4 gap3: tool_json 전용 IF verdict 는 stale 리셋 대상이 아니다 (완료 verdict 유지)", async () => {
+    // [목적] resetStaleIfControlNodesForResume 의 work_product_json 소스 필터링:
+    //   tool_json 조건만 있는 IF(uniquePairs.size===0 → continue)는 producer 산물이
+    //   verdict 평가 시점보다 새로워져도(=work_product 소스라면 stale → 리셋) 완료된
+    //   verdict 를 그대로 유지한다. tool_json 은 평가 시점 라이브 실측이므로 stale 대상이 아니다.
+    //   (work_product 대조 시나리오는 Fix3 테스트가 이미 담당한다.)
+    const seeded = await seedToolOnlyGateRun();
+    try {
+      const gateRun = seeded.gateRun;
+      expect(gateRun.status).toBe("completed");
+      const resultBefore = gateRun.metadata.controlNodeResult;
+      const completedAtBefore = gateRun.completedAt!.getTime();
+
+      // producer 산물을 verdict 이후로 갱신 — work_product 소스라면 stale 판정 조건.
+      await writeFile(seeded.artifactPath, JSON.stringify({ status: "changed" }), "utf8");
+      await db.update(issueWorkProducts).set({ updatedAt: new Date() })
+        .where(eq(issueWorkProducts.issueId, seeded.producerIssueId));
+
+      const exec = await loadExecutionDefinition(db, seeded.runId, { requireHistorical: false });
+      const resetCount = await resetStaleIfControlNodesForResume({
+        db,
+        companyId: seeded.companyId,
+        workflowRunId: seeded.runId,
+        steps: exec.steps,
+      });
+      expect(resetCount).toBe(0);
+
+      const reloaded = await db.select().from(workflowStepRuns)
+        .where(eq(workflowStepRuns.id, gateRun.id)).then((rows) => rows[0]!);
+      expect(reloaded.status).toBe("completed");
+      expect(reloaded.metadata.controlNodeResult).toEqual(resultBefore);
+      expect(reloaded.metadata.controlNodeReevaluation).toBeUndefined();
+      expect(reloaded.completedAt!.getTime()).toBe(completedAtBefore);
+    } finally {
+      await new Promise<void>((resolve, reject) => seeded.server.close((err) => err ? reject(err) : resolve()));
     }
   });
 });

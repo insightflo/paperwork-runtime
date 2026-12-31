@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workflowCompleteControlResultSchema } from "@paperwork/shared";
 import { validateWorkflowControlNodes } from "../services/workflow/control-flow/control-node-validation.js";
 import type { ConditionalEdge } from "../services/workflow/control-flow/types.js";
 
@@ -247,5 +248,62 @@ describe("validateWorkflowControlNodes — parallel-branch rejection", () => {
       agentStep("parallel-child", ["parallel-root"]),
     ];
     expect(errors(steps)).toContainEqual(expect.stringContaining("parallel"));
+  });
+});
+
+describe("workflowCompleteControlResultSchema — Complete control-node result contract (S6-4 gap1)", () => {
+  /** [purpose] control-node-executor 가 completeNodeResult 로 parse/저장하는 persisted 결과
+   *   계약(packages/shared workflow-condition.ts) 의 직접 스키마 검증: optional reason,
+   *   whitespace trim, invalid nodeType/outcome 거부. executor 통합 경로는
+   *   workflow-control-node-execution.test.ts 의 "routes false to Complete" 가 담당한다. */
+  const validBase = {
+    nodeType: "complete",
+    outcome: "completed",
+    completedAt: "2026-07-20T10:00:00.000Z",
+  };
+
+  it("accepts a minimal result without a reason (reason is optional)", () => {
+    const parsed = workflowCompleteControlResultSchema.parse(validBase);
+    expect(parsed).toEqual(validBase);
+    expect("reason" in parsed).toBe(false);
+  });
+
+  it("accepts a reason and trims surrounding whitespace", () => {
+    const parsed = workflowCompleteControlResultSchema.parse({ ...validBase, reason: "  No processing target  " });
+    expect(parsed.reason).toBe("No processing target");
+  });
+
+  it("rejects a whitespace-only reason (trimmed below min length)", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, reason: "   " }).success).toBe(false);
+  });
+
+  it("accepts a reason of exactly 500 characters and rejects 501", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, reason: "x".repeat(500) }).success).toBe(true);
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, reason: "x".repeat(501) }).success).toBe(false);
+  });
+
+  it("rejects an invalid nodeType", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, nodeType: "if" }).success).toBe(false);
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, nodeType: "complete " }).success).toBe(false);
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, nodeType: undefined }).success).toBe(false);
+  });
+
+  it("rejects an invalid outcome", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, outcome: "failed" }).success).toBe(false);
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, outcome: "Completed" }).success).toBe(false);
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, outcome: undefined }).success).toBe(false);
+  });
+
+  it("rejects a non-ISO completedAt", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, completedAt: "2026-07-20 10:00:00" }).success).toBe(false);
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, completedAt: "not-a-date" }).success).toBe(false);
+  });
+
+  it("rejects unknown extra keys (strict object)", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, reason: "done", extra: true }).success).toBe(false);
+  });
+
+  it("rejects a non-string reason", () => {
+    expect(workflowCompleteControlResultSchema.safeParse({ ...validBase, reason: 42 }).success).toBe(false);
   });
 });
