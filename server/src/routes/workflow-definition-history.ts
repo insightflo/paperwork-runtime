@@ -10,6 +10,8 @@
 //   오류 400)로 번역되고 500 이 되지 않는다. 서비스의 HttpError 코드(404·409·422)는 그대로
 //   흐른다 — 오래된 뷰 409 는 서비스 사전검사가 먼저라 QA 정책 403 보다 먼저 나올 수 있다.
 //   QA 정책 board-only 검사는 authorizeSteps 콜백으로 주입된다(마스킹을 푼 복원 steps 를 본다).
+//   복원도 편집·생성과 같은 비차단 config-hygiene advisory(requiredCompanySkills 미부착,
+//   자격 스텝 없으면 db 미접촉, 조회 오류 시 fail-open)를 JSON 헤더에 남긴다.
 //   목록은 최신(number)순 최대 100건(라우트 절단)의 요약 필드만 내보내고 스냅싯은 없다; 상세는
 //   같은 필드에 저장된(마스킹된) 스냅싯을 더한다. 감사 로그는 복원이 행을 쓴 경우에만 한 건
 //   (workflow.definition_restored) — 리비전 번호와 변경 키만 담고 값은 담지 않는다.
@@ -28,7 +30,6 @@ import {
   summarizeDefinitionStepWarningsWithNodeFallback,
 } from "../services/workflow/workflow-core-client-s8c.js";
 import { lintWorkflowDefinitionSelectors } from "../services/workflow/workflow-definition-selector-lint.js";
-import { collectWorkflowAuthoringWarnings } from "../services/config-hygiene-warnings.js";
 import { logActivity } from "../services/activity-log.js";
 import { accessService } from "../services/access.js";
 import { validate } from "../middleware/validate.js";
@@ -41,6 +42,7 @@ import {
 } from "./workflow-qa-config-auth.js";
 import {
   canAccessRecord,
+  collectWorkflowAuthoringWarningsWithSkills,
   emitConfigHygieneWarnings,
   logDefinitionStepWarnings,
   serializeDefinition,
@@ -132,10 +134,12 @@ export function workflowDefinitionHistoryRoutes(db: Db): Router {
       // 복원은 항상 steps 를 쓴다 — 편집 라우트(steps 쓰기)와 같은 경고·응답 모양.
       const warnings = await findWorkflowDefinitionStepWarningsWithNodeFallback(result.definition.steps);
       logDefinitionStepWarnings({ workflowId, companyId: definition.companyId }, warnings);
+      // [S6-2b] 편집·생성과 같은 비차단 advisory 로더: 자격 스텝 없으면 db 미접촉, 조회 오류 시
+      //   fail-open(기본 경고만) — 복원 자체는 절대 거부되지 않는다.
       emitConfigHygieneWarnings(
         res,
         { workflowId, companyId: definition.companyId },
-        collectWorkflowAuthoringWarnings(result.definition.steps),
+        await collectWorkflowAuthoringWarningsWithSkills(db, definition.companyId, result.definition.steps),
       );
 
       // [계획 C2 4항] 행을 쓴 복원만 감사 로그 한 건: 리비전 번호와 변경 키, 값은 없다.
