@@ -4,6 +4,7 @@ import {
   LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER,
   MAX_RECOMMENDED_SERIAL_LLM_DEPTH,
   collectAgentConfigHygieneWarnings,
+  collectMissingRequiredSkillWarnings,
   collectWorkflowAuthoringWarnings,
   setConfigHygieneWarningsHeader,
 } from "../services/config-hygiene-warnings.js";
@@ -286,5 +287,93 @@ describe("collectAgentConfigHygieneWarnings", () => {
   it("handles missing fields safely", () => {
     expect(collectAgentConfigHygieneWarnings({})).toEqual([]);
     expect(collectAgentConfigHygieneWarnings({ role: null, adapterType: null, adapterConfig: null })).toEqual([]);
+  });
+});
+
+describe("collectMissingRequiredSkillWarnings", () => {
+  const attachedByAgentId = new Map<string, ReadonlySet<string>>([
+    ["agent-1", new Set(["report-for-beginners", "company/edu-deck-solo"])],
+  ]);
+
+  it("warns when a required company skill is not attached to the step's agent", () => {
+    const warnings = collectMissingRequiredSkillWarnings(
+      [{ id: "draft", agentId: "agent-1", requiredCompanySkills: ["missing-skill"] }],
+      attachedByAgentId,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ code: "missing_required_company_skill", severity: "warn" });
+    expect(warnings[0]!.message).toBe(
+      "Step 'draft' requires company skill(s) [missing-skill] not attached to agent 'agent-1'.",
+    );
+    expect(warnings[0]!.message).toMatch(/^[\x20-\x7e]+$/);
+  });
+
+  it("passes when the required skill matches an attached key exactly", () => {
+    expect(
+      collectMissingRequiredSkillWarnings(
+        [{ id: "draft", agentId: "agent-1", requiredCompanySkills: ["report-for-beginners"] }],
+        attachedByAgentId,
+      ),
+    ).toEqual([]);
+  });
+
+  it("passes when the required slug matches the last segment of a canonical prefixed key", () => {
+    expect(
+      collectMissingRequiredSkillWarnings(
+        [{ id: "deck", agentId: "agent-1", requiredCompanySkills: ["edu-deck-solo"] }],
+        attachedByAgentId,
+      ),
+    ).toEqual([]);
+  });
+
+  it("skips steps without requiredCompanySkills or with an empty array", () => {
+    expect(
+      collectMissingRequiredSkillWarnings(
+        [
+          { id: "a", agentId: "agent-1" },
+          { id: "b", agentId: "agent-1", requiredCompanySkills: [] },
+          { id: "c", agentId: "agent-1", requiredCompanySkills: ["   "] },
+          null,
+          "x",
+        ],
+        attachedByAgentId,
+      ),
+    ).toEqual([]);
+    expect(
+      collectMissingRequiredSkillWarnings(null as unknown as unknown[], attachedByAgentId),
+    ).toEqual([]);
+  });
+
+  it("skips steps without a non-empty string agentId", () => {
+    expect(
+      collectMissingRequiredSkillWarnings(
+        [
+          { id: "a", requiredCompanySkills: ["missing-skill"] },
+          { id: "b", agentId: "   ", requiredCompanySkills: ["missing-skill"] },
+          { id: "c", agentId: 42, requiredCompanySkills: ["missing-skill"] },
+        ],
+        attachedByAgentId,
+      ),
+    ).toEqual([]);
+  });
+
+  it("treats an unknown agent as an empty attachment set", () => {
+    const warnings = collectMissingRequiredSkillWarnings(
+      [{ id: "ghost", agentId: "agent-404", requiredCompanySkills: ["report-for-beginners"] }],
+      attachedByAgentId,
+    );
+    expect(warnings.map((w) => w.code)).toEqual(["missing_required_company_skill"]);
+    expect(warnings[0]!.message).toContain("agent 'agent-404'");
+  });
+
+  it("deduplicates required skill entries per step (case-insensitive)", () => {
+    const warnings = collectMissingRequiredSkillWarnings(
+      [{ id: "dupe", agentId: "agent-1", requiredCompanySkills: ["missing-skill", "missing-skill", "Missing-Skill"] }],
+      attachedByAgentId,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toBe(
+      "Step 'dupe' requires company skill(s) [missing-skill] not attached to agent 'agent-1'.",
+    );
   });
 });
