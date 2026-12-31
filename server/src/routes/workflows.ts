@@ -20,7 +20,6 @@ import {
 import { validate } from "../middleware/validate.js";
 import { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";
 import { logActivity } from "../services/activity-log.js";
-import { collectWorkflowAuthoringWarnings } from "../services/config-hygiene-warnings.js";
 import { issueService } from "../services/issues.js";
 import { missionService } from "../services/missions.js";
 import { safeMarkerForWorkflowRun } from "../services/operator-approval-wait.js";
@@ -62,6 +61,7 @@ import { workflowResumeRoutes } from "./workflow-resume.js";
 import { workflowDefinitionHistoryRoutes } from "./workflow-definition-history.js";
 import {
   canAccessRecord,
+  collectWorkflowAuthoringWarningsWithSkills,
   emitConfigHygieneWarnings,
   logDefinitionStepWarnings,
   serializeDefinition,
@@ -360,7 +360,9 @@ export function workflowRoutes(db: Db) {
     // POST는 항상 steps를 저장하므로 저장된 정의로 경고를 계산한다(빈 배열 포함, additive 필드).
     const warnings = await findWorkflowDefinitionStepWarningsWithNodeFallback(definition.steps);
     logDefinitionStepWarnings({ workflowId: definition.id, companyId }, warnings);
-    emitConfigHygieneWarnings(res, { workflowId: definition.id, companyId }, collectWorkflowAuthoringWarnings(definition.steps));
+    // [S6-2b] requiredCompanySkills 미부착 advisory도 함께 수집(자격 스텝 없으면 db 미접촉, fail-open).
+    const configWarnings = await collectWorkflowAuthoringWarningsWithSkills(db, companyId, definition.steps);
+    emitConfigHygieneWarnings(res, { workflowId: definition.id, companyId }, configWarnings);
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId,
@@ -406,7 +408,9 @@ export function workflowRoutes(db: Db) {
     const warnings = req.body.steps !== undefined ? await findWorkflowDefinitionStepWarningsWithNodeFallback(definition.steps) : undefined;
     if (warnings) logDefinitionStepWarnings({ workflowId, companyId: existing.companyId }, warnings);
     if (req.body.steps !== undefined) {
-      emitConfigHygieneWarnings(res, { workflowId, companyId: existing.companyId }, collectWorkflowAuthoringWarnings(definition.steps));
+      // [S6-2b] requiredCompanySkills 미부착 advisory도 함께 수집(fail-open, 저장 거부 없음).
+      const configWarnings = await collectWorkflowAuthoringWarningsWithSkills(db, existing.companyId, definition.steps);
+      emitConfigHygieneWarnings(res, { workflowId, companyId: existing.companyId }, configWarnings);
     }
     const actor = actorForActivity(req);
     await logActivity(db, {

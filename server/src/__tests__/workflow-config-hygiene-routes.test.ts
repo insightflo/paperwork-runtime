@@ -35,6 +35,35 @@ function deepChainSteps(count = 7) {
   }));
 }
 
+const SKILL_AGENT_ID = "77777777-7777-4777-8777-777777777777";
+
+/** One agent step with requiredCompanySkills + a QA step — no baseline authoring warnings. */
+function requiredSkillSteps(requiredCompanySkills: string[]) {
+  return [
+    { id: "s1", title: "Draft", agentId: SKILL_AGENT_ID, dependencies: [], requiredCompanySkills },
+    { id: "qa", title: "QA", type: "qa", dependencies: ["s1"] },
+  ];
+}
+
+/** Minimal db mock: the single batched read-only agents SELECT returns these rows. */
+function mockDbWithAgentRows(agentRows: Array<Record<string, unknown>>) {
+  return {
+    select: () => ({
+      from: () => ({
+        where: () => Promise.resolve(agentRows),
+      }),
+    }),
+  } as never;
+}
+
+function agentRowWithSkills(desiredSkills: string[]) {
+  return {
+    id: SKILL_AGENT_ID,
+    adapterConfig: { paperclipSkillSync: { desiredSkills } },
+    agentConfig: {},
+  };
+}
+
 function workflowDefinition() {
   return {
     id: WORKFLOW_ID,
@@ -65,7 +94,7 @@ function workflowDefinition() {
   };
 }
 
-function createApp() {
+function createApp(db: unknown = {} as never) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -78,7 +107,7 @@ function createApp() {
     };
     next();
   });
-  app.use("/api", workflowRoutes({} as never));
+  app.use("/api", workflowRoutes(db as never));
   app.use(errorHandler);
   return app;
 }
@@ -135,5 +164,84 @@ describe("workflow definition config-hygiene warning header", () => {
       ...JSON.parse(JSON.stringify(definition)),
       warnings: [],
     });
+  });
+});
+
+describe("missing requiredCompanySkills advisory (S6-2b)", () => {
+  it("create stays non-breaking and adds missing_required_company_skill when the agent lacks the skill", async () => {
+    const definition = workflowDefinition();
+    definition.steps = requiredSkillSteps(["report-for-beginners"]);
+    mockWorkflowService.createDefinition.mockResolvedValue(definition);
+    const db = mockDbWithAgentRows([agentRowWithSkills(["company/other-skill"])]);
+
+    const res = await request(createApp(db))
+      .post(`/api/companies/${COMPANY_ID}/workflows`)
+      .send({ name: "Skill ops", steps: requiredSkillSteps(["report-for-beginners"]) });
+
+    // Non-breaking: the save succeeds with the advisory in the header only.
+    expect(res.status).toBe(201);
+    const raw = res.headers[CONFIG_HYGIENE_WARNINGS_HEADER.toLowerCase()];
+    expect(typeof raw).toBe("string");
+    const warnings = JSON.parse(raw as string) as { code: string; message: string }[];
+    expect(warnings.map((w) => w.code)).toEqual(["missing_required_company_skill"]);
+    expect(warnings[0]!.message).toContain("report-for-beginners");
+    expect(warnings[0]!.message).toContain(SKILL_AGENT_ID);
+    expect(res.body).toEqual({
+      ...JSON.parse(JSON.stringify(definition)),
+      warnings: [],
+    });
+  });
+
+  it("create adds no missing_required_company_skill warning when the skill is attached", async () => {
+    const definition = workflowDefinition();
+    definition.steps = requiredSkillSteps(["report-for-beginners"]);
+    mockWorkflowService.createDefinition.mockResolvedValue(definition);
+    const db = mockDbWithAgentRows([agentRowWithSkills(["company/report-for-beginners"])]);
+
+    const res = await request(createApp(db))
+      .post(`/api/companies/${COMPANY_ID}/workflows`)
+      .send({ name: "Skill ops", steps: requiredSkillSteps(["report-for-beginners"]) });
+
+    expect(res.status).toBe(201);
+    // Canonical prefix/slug last-segment match: no warning at all, so no header.
+    expect(res.headers[CONFIG_HYGIENE_WARNINGS_HEADER.toLowerCase()]).toBeUndefined();
+    expect(res.body).toEqual({
+      ...JSON.parse(JSON.stringify(definition)),
+      warnings: [],
+    });
+  });
+
+  it("update stays non-breaking and adds missing_required_company_skill when the agent lacks the skill", async () => {
+    const definition = workflowDefinition();
+    definition.steps = requiredSkillSteps(["edu-deck-solo"]);
+    mockWorkflowService.getDefinition.mockResolvedValue(definition);
+    mockWorkflowService.updateDefinition.mockResolvedValue(definition);
+    const db = mockDbWithAgentRows([agentRowWithSkills(["report-for-beginners"])]);
+
+    const res = await request(createApp(db))
+      .patch(`/api/workflows/${WORKFLOW_ID}`)
+      .send({ steps: requiredSkillSteps(["edu-deck-solo"]) });
+
+    expect(res.status).toBe(200);
+    const raw = res.headers[CONFIG_HYGIENE_WARNINGS_HEADER.toLowerCase()];
+    expect(typeof raw).toBe("string");
+    const warnings = JSON.parse(raw as string) as { code: string; message: string }[];
+    expect(warnings.map((w) => w.code)).toEqual(["missing_required_company_skill"]);
+    expect(warnings[0]!.message).toContain("edu-deck-solo");
+  });
+
+  it("update adds no missing_required_company_skill warning when the skill is attached", async () => {
+    const definition = workflowDefinition();
+    definition.steps = requiredSkillSteps(["edu-deck-solo"]);
+    mockWorkflowService.getDefinition.mockResolvedValue(definition);
+    mockWorkflowService.updateDefinition.mockResolvedValue(definition);
+    const db = mockDbWithAgentRows([agentRowWithSkills(["company/edu-deck-solo"])]);
+
+    const res = await request(createApp(db))
+      .patch(`/api/workflows/${WORKFLOW_ID}`)
+      .send({ steps: requiredSkillSteps(["edu-deck-solo"]) });
+
+    expect(res.status).toBe(200);
+    expect(res.headers[CONFIG_HYGIENE_WARNINGS_HEADER.toLowerCase()]).toBeUndefined();
   });
 });

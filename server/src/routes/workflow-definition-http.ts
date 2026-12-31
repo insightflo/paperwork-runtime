@@ -8,9 +8,15 @@
 // [계약] 이 파일은 routes/workflows.ts 를 import 하지 않는다(순환 방지, 계획 r2 검토 질문 3).
 
 import type { Request, Response } from "express";
+import { and, eq, inArray } from "drizzle-orm";
+import type { Db } from "@paperwork/db";
+import { agents as agentsTable } from "@paperwork/db";
+import { readPaperclipSkillSyncPreference } from "@paperwork/adapter-utils/server-utils";
+import { mergeAgentConfig } from "../services/agents.js";
 import {
   setConfigHygieneWarningsHeader,
   collectWorkflowAuthoringWarnings,
+  collectMissingRequiredSkillWarnings,
   type ConfigHygieneWarning,
 } from "../services/config-hygiene-warnings.js";
 import { type WorkflowDefinitionStepWarning } from "../services/workflow/definition-step-validation.js";
@@ -103,5 +109,62 @@ export async function workflowDomainCall<T>(operation: () => Promise<T>): Promis
     return await operation();
   } catch (error) {
     translateWorkflowDomainError(error);
+  }
+}
+
+/** Unique non-empty agentIds from steps that also carry a non-empty requiredCompanySkills array. */
+function agentIdsWithRequiredSkills(steps: unknown[]): string[] {
+  if (!Array.isArray(steps)) return [];
+  const ids = new Set<string>();
+  for (const step of steps) {
+    if (typeof step !== "object" || step === null || Array.isArray(step)) continue;
+    const record = step as Record<string, unknown>;
+    const agentId = typeof record.agentId === "string" ? record.agentId.trim() : "";
+    if (!agentId || !Array.isArray(record.requiredCompanySkills)) continue;
+    const hasRequiredSkill = record.requiredCompanySkills.some(
+      (entry) => typeof entry === "string" && entry.trim().length > 0,
+    );
+    if (hasRequiredSkill) ids.add(agentId);
+  }
+  return [...ids];
+}
+
+/** [S6-2b] Authoring warnings + missing requiredCompanySkills advisory (single batched,
+ * read-only agents SELECT, only when a qualifying step exists). Fail-open: on any loader
+ * error the base warnings are returned so the save itself is never rejected. */
+export async function collectWorkflowAuthoringWarningsWithSkills(
+  db: Db,
+  companyId: string,
+  steps: unknown[],
+): Promise<ConfigHygieneWarning[]> {
+  const baseWarnings = collectWorkflowAuthoringWarnings(steps);
+  const agentIds = agentIdsWithRequiredSkills(steps);
+  // Zero-query short-circuit: definitions without requiredCompanySkills never touch db.
+  if (agentIds.length === 0) return baseWarnings;
+  try {
+    const agentRows = await db
+      .select({ id: agentsTable.id, adapterConfig: agentsTable.adapterConfig, agentConfig: agentsTable.agentConfig })
+      .from(agentsTable)
+      .where(and(eq(agentsTable.companyId, companyId), inArray(agentsTable.id, agentIds)));
+    const attachedByAgentId = new Map<string, ReadonlySet<string>>();
+    for (const row of agentRows) {
+      const desiredSkills = readPaperclipSkillSyncPreference(mergeAgentConfig(row)).desiredSkills;
+      const attached = new Set<string>();
+      for (const key of desiredSkills) {
+        const normalized = key.trim().toLowerCase();
+        if (!normalized) continue;
+        attached.add(normalized);
+        const lastSegment = normalized.split("/").pop() ?? normalized;
+        if (lastSegment) attached.add(lastSegment);
+      }
+      attachedByAgentId.set(row.id, attached);
+    }
+    return [...baseWarnings, ...collectMissingRequiredSkillWarnings(steps, attachedByAgentId)];
+  } catch (error) {
+    logger.warn(
+      { companyId, agentIds, error: error instanceof Error ? error.message : String(error) },
+      "config hygiene advisory skipped: required-company-skill agent lookup failed (fail-open)",
+    );
+    return baseWarnings;
   }
 }

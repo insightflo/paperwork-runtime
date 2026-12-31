@@ -177,3 +177,76 @@ export function collectAgentConfigHygieneWarnings(input: {
 
   return warnings;
 }
+
+/** [S6-2b] A1 live steps_json carries passthrough `requiredCompanySkills: string[]` next to
+ * `agentId`; skill keys can be bare slugs ("report-for-beginners") or canonical prefixed keys
+ * ("company/report-for-beginners"), so both sides are matched by exact key or last path segment. */
+const EMPTY_ATTACHED_SKILLS: ReadonlySet<string> = new Set();
+
+function normalizeSkillKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function lastSkillSegment(key: string): string {
+  const parts = key.split("/");
+  return parts[parts.length - 1] ?? key;
+}
+
+/** Exact key OR canonical last path segment, on either side: a bare required slug
+ * ("report-for-beginners") matches an attached prefixed key ("company/report-for-beginners")
+ * and vice versa — prevents false positives on A1 slugs vs canonical keys. */
+function requiredSkillAttached(
+  needle: string,
+  lastSegment: string,
+  attached: ReadonlySet<string>,
+): boolean {
+  if (attached.has(needle)) return true;
+  if (lastSegment !== needle && attached.has(lastSegment)) return true;
+  for (const key of attached) {
+    const attachedLast = lastSkillSegment(key);
+    if (attachedLast === needle || (lastSegment !== needle && attachedLast === lastSegment)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Non-breaking advisory for steps whose requiredCompanySkills are not attached to the
+ * step's agent. Pure: callers pass the attached-skill map; unknown agents count as empty. */
+export function collectMissingRequiredSkillWarnings(
+  steps: unknown[],
+  attachedByAgentId: ReadonlyMap<string, ReadonlySet<string>>,
+): ConfigHygieneWarning[] {
+  if (!Array.isArray(steps)) return [];
+  const warnings: ConfigHygieneWarning[] = [];
+  for (const step of steps) {
+    if (typeof step !== "object" || step === null || Array.isArray(step)) continue;
+    const record = step as Record<string, unknown>;
+    const stepId = typeof record.id === "string" ? record.id : "";
+    const agentId = typeof record.agentId === "string" ? record.agentId.trim() : "";
+    if (!agentId || !Array.isArray(record.requiredCompanySkills)) continue;
+    const required = record.requiredCompanySkills.filter(
+      (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+    );
+    if (required.length === 0) continue;
+    const attached = attachedByAgentId.get(agentId) ?? EMPTY_ATTACHED_SKILLS;
+    const seen = new Set<string>();
+    const missing: string[] = [];
+    for (const entry of required) {
+      const needle = normalizeSkillKey(entry);
+      if (!needle || seen.has(needle)) continue;
+      seen.add(needle);
+      if (!requiredSkillAttached(needle, lastSkillSegment(needle), attached)) {
+        missing.push(entry.trim());
+      }
+    }
+    if (missing.length > 0) {
+      warnings.push({
+        code: "missing_required_company_skill",
+        severity: "warn",
+        message: `Step '${stepId}' requires company skill(s) [${missing.join(", ")}] not attached to agent '${agentId}'.`,
+      });
+    }
+  }
+  return warnings;
+}
