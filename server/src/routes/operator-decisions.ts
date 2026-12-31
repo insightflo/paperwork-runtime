@@ -22,7 +22,7 @@ import {
   type OperatorDecisionActor,
 } from "../services/operator-decisions-write.js";
 import { accessService } from "../services/access.js";
-import { cardSummaryService } from "../services/card-summaries.js";
+import { cardSummaryService, type CardSummaryRow } from "../services/card-summaries.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../services/operator-decision-currentness.js";
 import { resumeHumanWaitRunAfterResolve } from "../services/workflow/human-wait-engine-card.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";
@@ -100,6 +100,23 @@ export function operatorDecisionRoutes(db: Db) {
     const list = await read.list(companyId, parsed);
     const summaryRows = await Promise.all(await attachDecisionSummaries(list.data));
     res.json({ ...list, data: list.data.map((d, i) => ({ ...d, humanSummary: serializeSummary(summaryRows[i]) })) });
+  });
+  /** [S5-1c] 자가운영 진단 봇(agent)용 순수 읽기 전용 목록 — 라우트 계층 쓰기 0.
+   *   기존 board 전용 목록과 달리 ensureSummary(행 생성·CLI 스폰)를 절대 부르지 않고
+   *   캐시된 해석 행만 읽는다. 상세(GET /operator-decisions/:id)의 요청자/담당자 제한과 달리
+   *   의도적으로 회사 전체 카드를 보여준다(읽기 전용 진단 목적 — 권한 확대 아님, 변경 불가). */
+  router.get("/companies/:companyId/operator-decisions/read-only", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const parsed = operatorDecisionListQuerySchema.parse(req.query);
+    const list = await read.list(companyId, parsed);
+    const summaryRows = list.data.length > 0
+      ? await summaries.getRows(companyId, "operator_decision", list.data.map((d) => d.id))
+      : new Map<string, CardSummaryRow>();
+    res.json({
+      ...list,
+      data: list.data.map((d) => ({ ...d, humanSummary: serializeSummary(summaryRows.get(d.id) ?? null) })),
+    });
   });
   router.get("/operator-decisions/:id", async (req, res) => {
     const decision = await read.getRequired(req.params.id as string);
