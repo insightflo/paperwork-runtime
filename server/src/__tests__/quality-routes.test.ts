@@ -462,10 +462,37 @@ describeEmbeddedPostgres("quality routes", () => {
     const blocked = await request(app).post(`/api/companies/${companyId}/quality/evaluator-versions/${version.id}/promote`).send({});
     expect(blocked.status).toBe(422);
 
-    // Run the replay (deterministic pass), then promotion succeeds.
-    const replay = await request(app).post(`/api/companies/${companyId}/quality/candidate-runs/${run.id}/replay`).send({});
+    // Empty or incomplete replay payload must fail closed (422) and keep promotion blocked.
+    const emptyReplay = await request(app).post(`/api/companies/${companyId}/quality/candidate-runs/${run.id}/replay`).send({});
+    expect(emptyReplay.status).toBe(422);
+    const badMetricsReplay = await request(app).post(`/api/companies/${companyId}/quality/candidate-runs/${run.id}/replay`).send({
+      regressions: 0,
+      metrics: { totalCases: 2, passedCases: 1, failedCases: 0 },
+    });
+    expect(badMetricsReplay.status).toBe(422);
+    const stillBlocked = await request(app).post(`/api/companies/${companyId}/quality/evaluator-versions/${version.id}/promote`).send({});
+    expect(stillBlocked.status).toBe(422);
+
+    // Legacy echo-only "passed" rows without measured metrics cannot promote.
+    await db.insert(evaluatorCandidateRuns).values({
+      id: randomUUID(),
+      companyId,
+      evaluatorVersionId: version.id,
+      status: "passed",
+      replayInput: {},
+      replayResult: { evaluatedAt: new Date().toISOString(), regressions: 0, passed: true },
+    });
+    const echoBlocked = await request(app).post(`/api/companies/${companyId}/quality/evaluator-versions/${version.id}/promote`).send({});
+    expect(echoBlocked.status).toBe(422);
+
+    // Run the replay with measured metrics, then promotion succeeds.
+    const replay = await request(app).post(`/api/companies/${companyId}/quality/candidate-runs/${run.id}/replay`).send({
+      regressions: 0,
+      metrics: { totalCases: 2, passedCases: 2, failedCases: 0 },
+    });
     expect(replay.status).toBe(200);
     expect(replay.body.status).toBe("passed");
+    expect(replay.body.replayResult.metrics).toEqual({ totalCases: 2, passedCases: 2, failedCases: 0 });
 
     const promoted = await request(app).post(`/api/companies/${companyId}/quality/evaluator-versions/${version.id}/promote`).send({});
     expect(promoted.status).toBe(200);

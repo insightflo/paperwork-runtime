@@ -162,14 +162,19 @@ describeQualityDb("generic and legacy write bypass guards", () => {
       .rejects.toMatchObject({ status: 409, message: "quality_domain_action_required" });
     await expect(svc.promoteEvaluatorVersion(f.companyId, linkedVersion!.id))
       .rejects.toMatchObject({ status: 409, message: "quality_domain_action_required" });
-    // 비연결 행은 구형 동작 유지: replay passed → promote production.
+    // 비연결 행도 실측 지표 없는 replay는 422로 거절(fail-closed), 유효 실측 지표면 passed → promote production.
     const [plainVersion] = await db().insert(evaluatorVersions).values({
       companyId: f.companyId, name: "plain candidate", status: "candidate", coverageSummary: {},
     }).returning();
     const [plainRun] = await db().insert(evaluatorCandidateRuns).values({
       companyId: f.companyId, evaluatorVersionId: plainVersion!.id, status: "queued", replayInput: {},
     }).returning();
-    expect((await svc.runCandidateReplay(f.companyId, plainRun!.id, { regressions: 0 })).status).toBe("passed");
+    await expect(svc.runCandidateReplay(f.companyId, plainRun!.id, { regressions: 0 }))
+      .rejects.toMatchObject({ status: 422 });
+    expect((await svc.runCandidateReplay(f.companyId, plainRun!.id, {
+      regressions: 0,
+      metrics: { totalCases: 1, passedCases: 1, failedCases: 0 },
+    })).status).toBe("passed");
     expect((await svc.promoteEvaluatorVersion(f.companyId, plainVersion!.id)).status).toBe("production");
   });
 

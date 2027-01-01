@@ -114,7 +114,15 @@ export const qualityApi = {
     api.get<QualityEvaluatorCandidateRun[]>(
       `/companies/${companyId}/quality/candidate-runs${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ""}`,
     ),
-  replayCandidateRun: (companyId: string, runId: string, body: { regressions?: number; resultSummary?: string }) =>
+  replayCandidateRun: (
+    companyId: string,
+    runId: string,
+    body: {
+      regressions: number;
+      metrics: { totalCases: number; passedCases: number; failedCases: number };
+      resultSummary?: string;
+    },
+  ) =>
     api.post<QualityEvaluatorCandidateRun>(`/companies/${companyId}/quality/candidate-runs/${runId}/replay`, body),
   promoteEvaluatorVersion: (companyId: string, versionId: string) =>
     api.post<QualityEvaluatorVersion>(`/companies/${companyId}/quality/evaluator-versions/${versionId}/promote`, {}),
