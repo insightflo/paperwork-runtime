@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createBroadScanToolCallGuardHandler } from "./broad-scan-tool-call-guard.js";
 import {
   createNestedCliSpawnGuardHandler,
   type PiToolCallHandler,
@@ -253,8 +254,9 @@ export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
   if (typeof pi?.on !== "function") return;
   const nestedCliGuard = createNestedCliSpawnGuardHandler();
   const oversightSleepGuard = createOversightSleepGuardHandler();
+  const broadScanGuard = createBroadScanToolCallGuardHandler(process.env);
   pi.on("tool_call", async (event) => {
-    return (await nestedCliGuard(event)) ?? (await oversightSleepGuard(event));
+    return (await nestedCliGuard(event)) ?? (await oversightSleepGuard(event)) ?? (await broadScanGuard(event));
   });
   const spill = resolveSpillStore();
   const budgets = resolvePiToolOutputBudgets();

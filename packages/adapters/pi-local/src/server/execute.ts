@@ -10,6 +10,7 @@ import {
 import { createProcessTreeTerminator, type PiProcessTreeShutdown } from "@paperwork/adapter-utils/process-tree-terminator";
 import { createProcessOwnershipTracker } from "@paperwork/adapter-utils/process-tree-tracker";
 import { asNumber, asString, asStringArray, appendWithCap, ensureAbsoluteDirectory, ensureCommandResolvable, runChildProcess } from "@paperwork/adapter-utils/server-utils";
+import { BROAD_SCAN_SCOPE_ENV, buildBroadScanScopeEnvValue } from "./broad-scan-tool-call-guard.js";
 import { awaitPiChildProcessOrFuseSettlement } from "./execute-child-settlement.js";
 import {
   buildPiExecutionResult,
@@ -225,7 +226,17 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   let proc: Awaited<ReturnType<typeof runChildProcess>>;
   let processTreeShutdown: PiProcessTreeShutdown | null = null;
   const spillDir = spillRequested ? createSpillDirectory() : null;
-  const childEnv = spillDir ? { ...runtimeEnv, PAPERWORK_PI_SPILL_DIR: spillDir } : runtimeEnv;
+  // [broad-scan pre-exec] Serialize the scope for the in-child tool_call guard using the
+  // exact server bypass rule (runtime-broad-scan-context.ts:68-71). Bypassed runs omit
+  // PAPERWORK_BROAD_SCAN_SCOPE_JSON entirely — including any inherited ambient copy — so
+  // the pre-execution guard stays inactive and the post-hoc hook remains authoritative.
+  const broadScanScopeJson = buildBroadScanScopeEnvValue(context);
+  const { [BROAD_SCAN_SCOPE_ENV]: _inheritedBroadScanScope, ...childEnvBase } = runtimeEnv;
+  const childEnv: Record<string, string> = {
+    ...childEnvBase,
+    ...(spillDir ? { PAPERWORK_PI_SPILL_DIR: spillDir } : {}),
+    ...(broadScanScopeJson !== null ? { [BROAD_SCAN_SCOPE_ENV]: broadScanScopeJson } : {}),
+  };
   try {
     const childPromise = runChildProcess(runId, command, args, {
       cwd, env: childEnv, timeoutSec, graceSec, fatalOnLogError: true,
