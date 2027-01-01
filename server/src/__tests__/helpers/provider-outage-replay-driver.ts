@@ -358,8 +358,9 @@ async function findUnsettledRuns(db: Db, companyId: string): Promise<SettlePendi
 }
 
 export async function waitCompanyRunsSettled(db: Db, companyId: string): Promise<void> {
-  // 느린 CI/공유 머신에서 실행 중 run 이 정상적으로 끝날 여유를 둔다(정상 경로는 수 초 내 반환).
-  const deadline = performance.now() + 30_000;
+  // 느린 CI/공유 머신(349 파일 샤드 + embedded PG)에서 실행 중 run 이 정상적으로 끝날 여유를 둔다
+  // (비-일시적 실패는 아래 fail-fast 로 1초 내 즉시 거부되고, 정상 경로는 수 초 내 반환).
+  const deadline = performance.now() + 90_000;
   // 상태 조건을 만족한 뒤에도 250ms 동안 그 상태가 유지돼야 한다. 상태 기반 조건이 느린 후계
   //   enqueue 를 기다리는 동안, 이 짧은 안정 구간은 이전 대기가 제공하던 비동기 실행/드레인 정착
   //   여유를 보존한다(조용한 시간만으로 반환하던 기존 버그는 상태 조건이 막는다).
