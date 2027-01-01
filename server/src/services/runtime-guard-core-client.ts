@@ -13,7 +13,7 @@ import {
   stringFromGuardCoreResponse,
   variablesFromGuardCoreResponse,
   type RuntimeGuardShellSegment,
-} from "@paperwork/adapter-utils";
+} from "@paperwork/adapter-utils/runtime-guard-core";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 const GUARD_CORE_TMP_PREFIX = "paperclip-runtime-guard-";

@@ -20,7 +20,7 @@ import {
   segmentsFromGuardCoreResponse,
   stringFromGuardCoreResponse,
   variablesFromGuardCoreResponse,
-} from "@paperwork/adapter-utils";
+} from "@paperwork/adapter-utils/runtime-guard-core";
 import { parseObject } from "@paperwork/adapter-utils/server-utils";
 import type { PiToolCallHandler } from "./nested-cli-spawn-guard.js";
 

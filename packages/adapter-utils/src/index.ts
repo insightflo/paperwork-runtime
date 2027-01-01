@@ -194,23 +194,3 @@ export type {
   ParityDiffEntry,
   ParityLeg,
 } from "./provider-parity/parity-harness.js";
-export {
-  RUNTIME_GUARD_CORE_ENV_KEYS,
-  RUNTIME_GUARD_CORE_BINARY_NAMES,
-  RUNTIME_GUARD_CORE_TIMEOUT_MS,
-  RUNTIME_GUARD_CORE_MAX_BUFFER_BYTES,
-  RUNTIME_GUARD_CORE_LEGACY_STDIN_EOF_ERROR,
-  containsWorkingDirectoryChange,
-  resolveRuntimeGuardCoreBinary,
-  runRuntimeGuardCore,
-  stringFromGuardCoreResponse,
-  nullableStringFromGuardCoreResponse,
-  segmentsFromGuardCoreResponse,
-  variablesFromGuardCoreResponse,
-} from "./runtime-guard-core.js";
-export type {
-  RuntimeGuardCoreErrorKind,
-  RuntimeGuardCoreOutcome,
-  RuntimeGuardShellSegment,
-  RunRuntimeGuardCoreOptions,
-} from "./runtime-guard-core.js";
