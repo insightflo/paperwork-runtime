@@ -322,10 +322,13 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
 
   it("fails closed on invalid JSON without persisting raw source content", async () => {
     const seeded = await seedRun("invalid-json");
-    const ifRun = seeded.stepRuns.find((row) => row.stepId === "if-decision")!;
+    const byStep = new Map(seeded.stepRuns.map((row) => [row.stepId, row]));
+    const ifRun = byStep.get("if-decision")!;
     expect(ifRun.status).toBe("failed");
     expect(ifRun.lastDispatchErrorSummary).toContain("not valid JSON");
     expect(JSON.stringify(ifRun.metadata)).not.toContain("raw-secret-not-json");
+    expect(byStep.get("selected-work")?.status).toBe("skipped");
+    expect(byStep.get("complete-empty")?.status).toBe("skipped");
     expect(seeded.result?.status).toBe("failed");
   });
 
@@ -728,5 +731,33 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
     } finally {
       await new Promise<void>((resolve, reject) => seeded.server.close((err) => err ? reject(err) : resolve()));
     }
+  });
+
+  it("S6-4 gap6: conservative catch preserves existing IF verdict when freshness lookup throws", async () => {
+    const seeded = await seedRun("empty");
+    const ifRun = seeded.stepRuns.find((row) => row.stepId === "if-decision")!;
+    const producerIssueId = seeded.stepRuns.find((row) => row.stepId === "producer")!.issueId!;
+    expect(ifRun.status).toBe("completed");
+    const resultBefore = ifRun.metadata.controlNodeResult;
+    const completedAtBefore = ifRun.completedAt!.getTime();
+
+    // Remove the producer work product so selectCurrentWorkProductCandidate throws during freshness check.
+    await db.delete(issueWorkProducts).where(eq(issueWorkProducts.issueId, producerIssueId));
+
+    const exec = await loadExecutionDefinition(db, seeded.runId, { requireHistorical: false });
+    const resetCount = await resetStaleIfControlNodesForResume({
+      db,
+      companyId: seeded.companyId,
+      workflowRunId: seeded.runId,
+      steps: exec.steps,
+    });
+    expect(resetCount).toBe(0);
+
+    const reloaded = await db.select().from(workflowStepRuns)
+      .where(eq(workflowStepRuns.id, ifRun.id)).then((rows) => rows[0]!);
+    expect(reloaded.status).toBe("completed");
+    expect(reloaded.metadata.controlNodeResult).toEqual(resultBefore);
+    expect(reloaded.metadata.controlNodeReevaluation).toBeUndefined();
+    expect(reloaded.completedAt!.getTime()).toBe(completedAtBefore);
   });
 });
