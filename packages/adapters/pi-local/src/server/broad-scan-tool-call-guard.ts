@@ -12,13 +12,19 @@
 // or the guard binary is missing/invalid/fails/times out (10s), the handler returns
 // `undefined` so the tool call proceeds. The post-hoc runtime-broad-scan-hook.ts remains
 // the authoritative audit layer.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  containsWorkingDirectoryChange,
+  nullableStringFromGuardCoreResponse,
+  resolveRuntimeGuardCoreBinary,
+  runRuntimeGuardCore,
+  segmentsFromGuardCoreResponse,
+  stringFromGuardCoreResponse,
+  variablesFromGuardCoreResponse,
+} from "@paperwork/adapter-utils/runtime-guard-core";
 import { parseObject } from "@paperwork/adapter-utils/server-utils";
 import type { PiToolCallHandler } from "./nested-cli-spawn-guard.js";
+
+export { containsWorkingDirectoryChange };
 
 /** Env var carrying the serialized broad-scan scope from `execute.ts` into the Pi child. */
 export const BROAD_SCAN_SCOPE_ENV = "PAPERWORK_BROAD_SCAN_SCOPE_JSON";
@@ -26,29 +32,10 @@ export const BROAD_SCAN_SCOPE_ENV = "PAPERWORK_BROAD_SCAN_SCOPE_JSON";
 const SHELL_TOOLS = new Set(["bash", "powershell"]);
 const BROAD_SEARCH_OVERRIDE = "experimental_allow";
 const MISSION_SEARCH_SCOPES = new Set(["workProduct", "missionOutput", "repo", "logs", "config"]);
-const GUARD_BIN_ENV_KEYS = ["PAPERWORK_RUNTIME_GUARD_CORE_BIN", "PAPERCLIP_RUNTIME_GUARD_CORE_BIN"] as const;
-const GUARD_BINARY_NAMES = ["paperwork-runtime-guard-core", "paperclip-runtime-guard-core"];
-// 5 levels up from packages/adapters/pi-local/{src|dist}/server/ -> repository root.
-const GUARD_BIN_FALLBACK_ROOT = fileURLToPath(new URL("../../../../..", import.meta.url));
-const GUARD_BIN_BASE_DIRS = [
-  path.join(GUARD_BIN_FALLBACK_ROOT, "crates", "runtime-guard-core", "target", "release"),
-  path.join(GUARD_BIN_FALLBACK_ROOT, "target", "release"),
-  path.join(GUARD_BIN_FALLBACK_ROOT, "target", "debug"),
-];
-const GUARD_CORE_TIMEOUT_MS = 10_000;
-const GUARD_CORE_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const GUARD_CORE_TMP_PREFIX = "paperwork-broad-scan-guard-";
-// Old prebuilt release binaries predate --input-file; their exact failure signature
-// ("bad stdin json: EOF while parsing a value") is the only accepted stdin fallback.
-const LEGACY_STDIN_EOF_ERROR = "bad stdin json: EOF while parsing a value";
 
 function buildBroadScanBlockReason(matched: string): string {
   return `Step Input Manifest blocked runtime broad scan command: "${matched}". Recover BEFORE retrying a broad command: call missionSearch (POST /api/agents/me/mission-search) or read a declared workProduct/dependency path first; only then retry a scan with a specific declared file path or an allowed repo broad-scan scope.`;
-}
-
-/** Ported verbatim from server/src/services/runtime-broad-scan-context.ts:74-76. */
-export function containsWorkingDirectoryChange(command: string): boolean {
-  return /(^|[\s;(])(cd|pushd|popd)\s/i.test(command);
 }
 
 export interface BroadScanScope {
@@ -56,13 +43,6 @@ export interface BroadScanScope {
   readonly allowedDirectories: readonly string[];
   readonly workingDirectory: string | null;
   readonly repoSearchRoot: string | null;
-}
-
-type GuardCoreOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
-
-interface ShellSegment {
-  readonly command: string;
-  readonly stdinFromPipe: boolean;
 }
 
 function nonEmptyStringArray(value: unknown): string[] {
@@ -167,105 +147,6 @@ export function parseBroadScanScopeEnv(raw: string | undefined): BroadScanScope 
 }
 
 /**
- * Rust binary resolver (invocation plumbing accepted per brief):
- *   1. PAPERWORK_RUNTIME_GUARD_CORE_BIN / PAPERCLIP_RUNTIME_GUARD_CORE_BIN (absolute path only).
- *   2. Repo-root fallback: crates/runtime-guard-core/target/release, target/release,
- *      target/debug x [paperwork-runtime-guard-core, paperclip-runtime-guard-core].
- * Returns null (fail-open) when nothing resolves or an env override is invalid.
- */
-function resolveGuardCoreBinary(env: Record<string, string | undefined>): string | null {
-  for (const key of GUARD_BIN_ENV_KEYS) {
-    const configured = env[key];
-    if (configured !== undefined && configured.trim() !== "") {
-      return path.isAbsolute(configured) && !configured.includes("\0") ? configured : null;
-    }
-  }
-  for (const baseDir of GUARD_BIN_BASE_DIRS) {
-    for (const name of GUARD_BINARY_NAMES) {
-      const candidate = path.join(baseDir, name);
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
-}
-
-function stringOutcome(response: unknown): GuardCoreOutcome<string> | null {
-  return typeof response === "string" ? { ok: true, value: response } : null;
-}
-
-function nullableStringOutcome(response: unknown): GuardCoreOutcome<string | null> | null {
-  return typeof response === "string" || response === null ? { ok: true, value: response } : null;
-}
-
-function variablesOutcome(response: unknown): GuardCoreOutcome<ReadonlyMap<string, string>> | null {
-  if (typeof response !== "object" || response === null || Array.isArray(response)) return null;
-  const entries = Object.entries(response as Record<string, unknown>);
-  if (!entries.every(([, value]) => typeof value === "string")) return null;
-  return { ok: true, value: new Map(entries as [string, string][]) };
-}
-
-function segmentsOutcome(response: unknown): GuardCoreOutcome<readonly ShellSegment[]> | null {
-  if (!Array.isArray(response)) return null;
-  const segments: ShellSegment[] = [];
-  for (const item of response) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
-    const record = item as Record<string, unknown>;
-    if (typeof record.command !== "string" || typeof record.stdinFromPipe !== "boolean") return null;
-    segments.push({ command: record.command, stdinFromPipe: record.stdinFromPipe });
-  }
-  return { ok: true, value: segments };
-}
-
-/**
- * Runs one runtime-guard-core subcommand with the server's exact transport:
- * mkdtemp + input.json (0o600) + `--input-file`, falling back to legacy stdin only
- * when stderr matches the old-binary EOF signature. Any spawn/exit/JSON/shape
- * error returns { ok: false } so callers fail open.
- */
-function runGuardCore<T>(
-  bin: string,
-  subcommand: string,
-  payload: unknown,
-  validate: (response: unknown) => GuardCoreOutcome<T> | null,
-): GuardCoreOutcome<T> {
-  let inputDir: string;
-  try {
-    inputDir = mkdtempSync(path.join(tmpdir(), GUARD_CORE_TMP_PREFIX));
-  } catch {
-    return { ok: false };
-  }
-  try {
-    const inputPath = path.join(inputDir, "input.json");
-    try {
-      writeFileSync(inputPath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
-    } catch {
-      return { ok: false };
-    }
-    const spawnOptions = {
-      encoding: "utf8" as const,
-      maxBuffer: GUARD_CORE_MAX_BUFFER_BYTES,
-      timeout: GUARD_CORE_TIMEOUT_MS,
-    };
-    let result = spawnSync(bin, [subcommand, "--input-file", inputPath], spawnOptions);
-    if (result.status !== 0 && String(result.stderr ?? "").includes(LEGACY_STDIN_EOF_ERROR)) {
-      result = spawnSync(bin, [subcommand], { ...spawnOptions, input: JSON.stringify(payload) });
-    }
-    if (result.error !== undefined || result.status !== 0) return { ok: false };
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(String(result.stdout));
-    } catch {
-      return { ok: false };
-    }
-    return validate(parsed) ?? { ok: false };
-  } finally {
-    try {
-      rmSync(inputDir, { recursive: true, force: true });
-    } catch {}
-  }
-}
-
-/**
  * Creates the pi `tool_call` handler that blocks broad-scan shell commands before
  * spawn. Only bash/powershell tools are inspected; every failure mode (missing or
  * malformed scope env, missing/invalid/failing binary) fails open with `undefined`.
@@ -280,14 +161,27 @@ export function createBroadScanToolCallGuardHandler(env: Record<string, string |
     if (typeof command !== "string" || command.length === 0) return undefined;
     const scope = parseBroadScanScopeEnv(env[BROAD_SCAN_SCOPE_ENV]);
     if (scope === null) return undefined;
-    const bin = resolveGuardCoreBinary(env);
+    const bin = resolveRuntimeGuardCoreBinary(env);
     if (bin === null) return undefined;
 
-    const normalized = runGuardCore(bin, "normalize", { command }, stringOutcome);
+    const runOptions = { tmpPrefix: GUARD_CORE_TMP_PREFIX };
+    const normalized = runRuntimeGuardCore(bin, "normalize", { command }, stringFromGuardCoreResponse, runOptions);
     if (!normalized.ok) return undefined;
-    const shellVariables = runGuardCore(bin, "variables", { command: normalized.value }, variablesOutcome);
+    const shellVariables = runRuntimeGuardCore(
+      bin,
+      "variables",
+      { command: normalized.value },
+      variablesFromGuardCoreResponse,
+      runOptions,
+    );
     if (!shellVariables.ok) return undefined;
-    const segments = runGuardCore(bin, "segments", { command: normalized.value }, segmentsOutcome);
+    const segments = runRuntimeGuardCore(
+      bin,
+      "segments",
+      { command: normalized.value },
+      segmentsFromGuardCoreResponse,
+      runOptions,
+    );
     if (!segments.ok) return undefined;
 
     // Server context pre-filter: a cd/pushd/popd makes the declared cwd and repo
@@ -297,7 +191,7 @@ export function createBroadScanToolCallGuardHandler(env: Record<string, string |
     const repoSearchRoot = workingDirectoryChanged ? null : scope.repoSearchRoot;
 
     for (const segment of segments.value) {
-      const matched = runGuardCore(
+      const matched = runRuntimeGuardCore(
         bin,
         "broad-scan",
         {
@@ -309,7 +203,8 @@ export function createBroadScanToolCallGuardHandler(env: Record<string, string |
           shellVariables: Object.fromEntries(shellVariables.value),
           stdinFromPipe: segment.stdinFromPipe,
         },
-        nullableStringOutcome,
+        nullableStringFromGuardCoreResponse,
+        runOptions,
       );
       if (!matched.ok) return undefined;
       if (matched.value !== null) {

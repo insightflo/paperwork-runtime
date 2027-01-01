@@ -3,14 +3,19 @@
 // [목적] crates/runtime-guard-core Rust SSOT 동기(sync) Node 브리지.
 //   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
+import { readdirSync, rmSync, statSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  nullableStringFromGuardCoreResponse,
+  runRuntimeGuardCore,
+  segmentsFromGuardCoreResponse,
+  stringFromGuardCoreResponse,
+  variablesFromGuardCoreResponse,
+  type RuntimeGuardShellSegment,
+} from "@paperwork/adapter-utils/runtime-guard-core";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
 
-const GUARD_CORE_TIMEOUT_MS = 10_000;
-const GUARD_CORE_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const GUARD_CORE_TMP_PREFIX = "paperclip-runtime-guard-";
 const GUARD_CORE_TMP_STALE_MS = 30_000;
 const GUARD_CORE_TMP_CLEANUP_INTERVAL_MS = 30_000;
@@ -42,100 +47,22 @@ function cleanupStaleRuntimeGuardInputDirsThrottled(): void {
   cleanupStaleRuntimeGuardInputDirs(tmpdir(), nowMs);
 }
 
-type RustOutcome<T> = {
-  readonly ok: true;
-  readonly value: T;
-};
-
-type RustShellSegment = {
-  readonly command: string;
-  readonly stdinFromPipe: boolean;
-};
-
 function runRustStrict<T>(
   subcommand: string,
   payload: unknown,
-  validateShape: (response: unknown) => RustOutcome<T> | null,
+  validateShape: (response: unknown) => { readonly ok: true; readonly value: T } | null,
 ): T {
   const bin = resolveRustBinary("PAPERWORK_RUNTIME_GUARD_CORE_BIN", "runtime-guard-core", "paperwork-runtime-guard-core");
   cleanupStaleRuntimeGuardInputDirsThrottled();
-  let inputDir: string;
-  try {
-    inputDir = mkdtempSync(path.join(tmpdir(), GUARD_CORE_TMP_PREFIX));
-  } catch (error) {
-    throw new Error(`[runtime-guard-core] mkdtemp_error (${subcommand}): ${(error as Error).message}`);
+  const outcome = runRuntimeGuardCore(bin, subcommand, payload, validateShape, { tmpPrefix: GUARD_CORE_TMP_PREFIX });
+  if (outcome.ok) return outcome.value;
+  if (outcome.kind === "exit_error") {
+    throw new Error(`[runtime-guard-core] exit_${outcome.exitStatus ?? "signal"} (${subcommand})${outcome.message ? `: ${outcome.message}` : ""}`);
   }
-  try {
-    const inputPath = path.join(inputDir, "input.json");
-    try {
-      writeFileSync(inputPath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
-    } catch (error) {
-      throw new Error(`[runtime-guard-core] input_write_error (${subcommand}): ${(error as Error).message}`);
-    }
-    const spawnOptions = {
-      encoding: "utf8" as const,
-      maxBuffer: GUARD_CORE_MAX_BUFFER_BYTES,
-      timeout: GUARD_CORE_TIMEOUT_MS,
-    };
-    let result = spawnSync(bin, [subcommand, "--input-file", inputPath], spawnOptions);
-    // Local prebuilt release binaries can predate --input-file. Keep Rust as the
-    // SSOT but use its legacy stdin transport only for that exact old-binary signature.
-    if (result.status !== 0 && String(result.stderr ?? "").includes("bad stdin json: EOF while parsing a value")) {
-      result = spawnSync(bin, [subcommand], { ...spawnOptions, input: JSON.stringify(payload) });
-    }
-    if (result.error) {
-      throw new Error(`[runtime-guard-core] spawn_error (${subcommand}): ${result.error.message}`);
-    }
-    if (result.status !== 0) {
-      const stderr = String(result.stderr ?? "").trim();
-      const exitStatus = result.status ?? result.signal ?? "signal";
-      throw new Error(`[runtime-guard-core] exit_${exitStatus} (${subcommand})${stderr ? `: ${stderr.slice(-512)}` : ""}`);
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(String(result.stdout));
-    } catch {
-      throw new Error(`[runtime-guard-core] bad_json (${subcommand})`);
-    }
-    const shaped = validateShape(parsed);
-    if (shaped === null) {
-      throw new Error(`[runtime-guard-core] bad_shape (${subcommand})`);
-    }
-    return shaped.value;
-  } finally {
-    try {
-      rmSync(inputDir, { recursive: true, force: true });
-    } catch {}
+  if (outcome.kind === "bad_json" || outcome.kind === "bad_shape") {
+    throw new Error(`[runtime-guard-core] ${outcome.kind} (${subcommand})`);
   }
-}
-
-function nullableStringFromResponse(response: unknown): RustOutcome<string | null> | null {
-  return typeof response === "string" || response === null
-    ? { ok: true, value: response }
-    : null;
-}
-
-function stringFromResponse(response: unknown): RustOutcome<string> | null {
-  return typeof response === "string" ? { ok: true, value: response } : null;
-}
-
-function segmentsFromResponse(response: unknown): RustOutcome<readonly RustShellSegment[]> | null {
-  if (!Array.isArray(response)) return null;
-  const segments: RustShellSegment[] = [];
-  for (const item of response) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
-    const record = item as Record<string, unknown>;
-    if (typeof record.command !== "string" || typeof record.stdinFromPipe !== "boolean") return null;
-    segments.push({ command: record.command, stdinFromPipe: record.stdinFromPipe });
-  }
-  return { ok: true, value: segments };
-}
-
-function variablesFromResponse(response: unknown): RustOutcome<ReadonlyMap<string, string>> | null {
-  if (typeof response !== "object" || response === null || Array.isArray(response)) return null;
-  const entries = Object.entries(response as Record<string, unknown>);
-  if (!entries.every(([, value]) => typeof value === "string")) return null;
-  return { ok: true, value: new Map(entries as [string, string][]) };
+  throw new Error(`[runtime-guard-core] ${outcome.kind} (${subcommand}): ${outcome.message}`);
 }
 
 /** extract-command — extractRuntimeCommand 의 Rust SSOT 실행. */
@@ -143,7 +70,7 @@ export function extractRuntimeCommandViaRust(
   adapterType: string,
   line: string,
 ): string | null {
-  return runRustStrict("extract-command", { adapterType, line }, nullableStringFromResponse);
+  return runRustStrict("extract-command", { adapterType, line }, nullableStringFromGuardCoreResponse);
 }
 
 /** broad-scan 입력 — runtime-broad-scan-command-policy.ts 의 RuntimeBroadScanCommandInput 과 동형. */
@@ -170,17 +97,17 @@ export function findRuntimeBroadScanCommandViaRust(
     shellVariables: Object.fromEntries(input.shellVariables),
     stdinFromPipe: input.stdinFromPipe ?? false,
   };
-  return runRustStrict("broad-scan", payload, nullableStringFromResponse);
+  return runRustStrict("broad-scan", payload, nullableStringFromGuardCoreResponse);
 }
 
 export function normalizeRuntimeShellCommandViaRust(command: string): string {
-  return runRustStrict("normalize", { command }, stringFromResponse);
+  return runRustStrict("normalize", { command }, stringFromGuardCoreResponse);
 }
 
-export function splitRuntimeShellSegmentsViaRust(command: string): readonly RustShellSegment[] {
-  return runRustStrict("segments", { command }, segmentsFromResponse);
+export function splitRuntimeShellSegmentsViaRust(command: string): readonly RuntimeGuardShellSegment[] {
+  return runRustStrict("segments", { command }, segmentsFromGuardCoreResponse);
 }
 
 export function extractShellVariableAssignmentsViaRust(command: string): ReadonlyMap<string, string> {
-  return runRustStrict("variables", { command }, variablesFromResponse);
+  return runRustStrict("variables", { command }, variablesFromGuardCoreResponse);
 }
