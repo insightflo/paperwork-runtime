@@ -279,15 +279,17 @@ export function qualityRoutes(db: Db) {
     }
   });
 
-  // POST run candidate replay (deterministic v1; passed unless regressions reported).
+  // POST run candidate replay (fail-closed: requires non-negative integer regressions + measured metrics).
   router.post("/companies/:companyId/quality/candidate-runs/:runId/replay", (req, res, next) => {
     try {
       assertBoard(req);
       const { companyId, runId } = req.params;
       assertCompanyAccess(req, companyId);
-      const regressions = typeof req.body?.regressions === "number" ? req.body.regressions : 0;
-      const resultSummary = typeof req.body?.resultSummary === "string" ? req.body.resultSummary.trim() : undefined;
-      svc.runCandidateReplay(companyId, runId, { regressions, resultSummary }).then((run) => res.json(run)).catch(next);
+      const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+      const regressions = body.regressions;
+      const metrics = body.metrics;
+      const resultSummary = typeof body.resultSummary === "string" ? body.resultSummary.trim() : undefined;
+      svc.runCandidateReplay(companyId, runId, { regressions, metrics, resultSummary }).then((run) => res.json(run)).catch(next);
     } catch (err) {
       next(err);
     }

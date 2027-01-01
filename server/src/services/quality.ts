@@ -1122,8 +1122,64 @@ export function qualityService(db: Db, deps: { heartbeat?: IssueAssignmentWakeup
       .orderBy(desc(evaluatorCandidateRuns.createdAt));
   }
 
-  // [목적] candidate evaluator replay 실행(v1 결정론적). regression 없으면 passed.
-  async function runCandidateReplay(companyId: string, runId: string, input: { regressions?: number; resultSummary?: string }) {
+  function parseMeasuredReplayInput(input: {
+    regressions?: unknown;
+    metrics?: unknown;
+  }): { regressions: number; metrics: { totalCases: number; passedCases: number; failedCases: number } } {
+    if (
+      typeof input.regressions !== "number" ||
+      !Number.isInteger(input.regressions) ||
+      input.regressions < 0
+    ) {
+      throw unprocessable("Candidate replay requires regressions as a non-negative integer");
+    }
+    if (!input.metrics || typeof input.metrics !== "object" || Array.isArray(input.metrics)) {
+      throw unprocessable("Candidate replay requires measured metrics (totalCases, passedCases, failedCases)");
+    }
+    const raw = input.metrics as Record<string, unknown>;
+    const { totalCases, passedCases, failedCases } = raw;
+    if (
+      typeof totalCases !== "number" || !Number.isInteger(totalCases) || totalCases < 1 ||
+      typeof passedCases !== "number" || !Number.isInteger(passedCases) || passedCases < 0 ||
+      typeof failedCases !== "number" || !Number.isInteger(failedCases) || failedCases < 0 ||
+      passedCases + failedCases !== totalCases
+    ) {
+      throw unprocessable("Candidate replay metrics must have integer totalCases >= 1 with passedCases + failedCases === totalCases");
+    }
+    return {
+      regressions: input.regressions,
+      metrics: { totalCases, passedCases, failedCases },
+    };
+  }
+
+  function isMeasuredReplayPassedResult(value: unknown): boolean {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const result = value as Record<string, unknown>;
+    if (result.passed !== true || result.regressions !== 0) return false;
+    const rawMetrics = result.metrics;
+    if (!rawMetrics || typeof rawMetrics !== "object" || Array.isArray(rawMetrics)) return false;
+    const metrics = rawMetrics as Record<string, unknown>;
+    return (
+      typeof metrics.totalCases === "number" &&
+      Number.isInteger(metrics.totalCases) &&
+      metrics.totalCases >= 1 &&
+      typeof metrics.passedCases === "number" &&
+      Number.isInteger(metrics.passedCases) &&
+      metrics.passedCases === metrics.totalCases &&
+      metrics.failedCases === 0
+    );
+  }
+
+  // [목적] candidate evaluator replay 실행(fail-closed). 실측 지표와 regressions가 모두 유효해야만 판정.
+  async function runCandidateReplay(
+    companyId: string,
+    runId: string,
+    input: {
+      regressions?: unknown;
+      metrics?: unknown;
+      resultSummary?: string;
+    },
+  ) {
     // [T5] Quality 연결 평가 실행은 신형 검증 경로에서만(구형 replay 가 신형 성공을 만들지 못한다).
     await guardQualityWrite(db, { companyId, subject: "candidate_run", subjectId: runId, operation: "run_candidate_replay" });
     const [run] = await db
@@ -1132,13 +1188,14 @@ export function qualityService(db: Db, deps: { heartbeat?: IssueAssignmentWakeup
       .where(and(eq(evaluatorCandidateRuns.id, runId), eq(evaluatorCandidateRuns.companyId, companyId)))
       .limit(1);
     if (!run) throw notFound("Evaluator candidate run not found");
-    const passed = (input.regressions ?? 0) <= 0;
+    const { regressions, metrics } = parseMeasuredReplayInput(input);
+    const passed = regressions === 0 && metrics.failedCases === 0 && metrics.passedCases === metrics.totalCases;
     const [updated] = await db
       .update(evaluatorCandidateRuns)
       .set({
         status: passed ? "passed" : "failed",
-        replayResult: { evaluatedAt: new Date().toISOString(), regressions: input.regressions ?? 0, passed },
-        resultSummary: input.resultSummary ?? (passed ? "Replay passed with no regressions." : "Replay found regressions."),
+        replayResult: { evaluatedAt: new Date().toISOString(), regressions, passed, metrics },
+        resultSummary: input.resultSummary ?? (passed ? "Replay passed with measured metrics." : "Replay found regressions or failed cases."),
         updatedAt: new Date(),
       })
       .where(eq(evaluatorCandidateRuns.id, runId))
@@ -1146,7 +1203,7 @@ export function qualityService(db: Db, deps: { heartbeat?: IssueAssignmentWakeup
     return updated;
   }
 
-  // [목적] candidate → production 승격. passed replay 가 있어야만(폐루프 8.4 가드).
+  // [목적] candidate → production 승격. 실측 지표를 갖춘 passed replay 가 있어야만(폐루프 8.4 가드).
   async function promoteEvaluatorVersion(companyId: string, versionId: string) {
     // [T5] Quality 연결 버전의 승격도 전용 경로로(연결 없는 과거 승격은 열람만 유지).
     await guardQualityWrite(db, { companyId, subject: "evaluator_version", subjectId: versionId, operation: "promote_evaluator_version" });
@@ -1156,18 +1213,17 @@ export function qualityService(db: Db, deps: { heartbeat?: IssueAssignmentWakeup
       .where(and(eq(evaluatorVersions.id, versionId), eq(evaluatorVersions.companyId, companyId)))
       .limit(1);
     if (!version) throw notFound("Evaluator version not found");
-    const passed = await db
-      .select({ id: evaluatorCandidateRuns.id })
+    const passedRuns = await db
+      .select({ id: evaluatorCandidateRuns.id, replayResult: evaluatorCandidateRuns.replayResult })
       .from(evaluatorCandidateRuns)
       .where(
         and(
           eq(evaluatorCandidateRuns.evaluatorVersionId, versionId),
           eq(evaluatorCandidateRuns.status, "passed"),
         ),
-      )
-      .limit(1);
-    if (passed.length === 0) {
-      throw unprocessable("Cannot promote evaluator before a passed replay run exists");
+      );
+    if (!passedRuns.some((r) => isMeasuredReplayPassedResult(r.replayResult))) {
+      throw unprocessable("Cannot promote evaluator before a passed replay run with measured metrics exists");
     }
     const [updated] = await db
       .update(evaluatorVersions)
