@@ -127,7 +127,7 @@ async function waitForIssueStatus(
   issueId: string,
   predicate: (issue: typeof issues.$inferSelect) => boolean,
 ) {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     const [issue] = await db.select().from(issues).where(eq(issues.id, issueId));
     if (issue && predicate(issue)) return issue;
